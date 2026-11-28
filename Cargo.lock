@@ -3285,21 +3285,21 @@ dependencies = [
 
 [[package]]
 name = "kiss-classify-vocab"
-version = "0.4.0"
+version = "0.6.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "cf7d493b39afbfd589dee2c98423a51a63fa3363ca946ffc630cf28b9041ad57"
+checksum = "23cb57f9f3e471333ce18ea38ba6c69f2a17b36af17acb867e21d9e43da23c1d"
 
 [[package]]
 name = "kiss-ops-vocab"
-version = "0.4.0"
+version = "0.6.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "37bfeaae0d9bee64e57e94baf56f4375257cdc8c36520f354160752ae31ff320"
+checksum = "6e38d5d83511cb1abf4fd4e3ae77c1b18ac00b685a1cd1abec080bb6b25b7537"
 
 [[package]]
 name = "kiss-ref-core"
-version = "0.4.0"
+version = "0.6.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "df326a4b9209369ded752cd2b1be7084a560d37da312f210318a5eabd1d9b259"
+checksum = "ea4c8d77eccffcdd0af59573a1c02aa6d6e65fc18b2b8d02b9cc3353df597982"
 dependencies = [
  "half",
  "kiss-classify-vocab",
@@ -3525,9 +3525,9 @@ dependencies = [
 
 [[package]]
 name = "mlmf-awq"
-version = "0.11.49"
+version = "0.12.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "24d0d6ce6303923a1b985943aa0f106f631445b6285100c396d2af55649dae6e"
+checksum = "29137fc33c79ca5c3250b6eabf45493cdf554dafbe78f226b63d6998c4972716"
 dependencies = [
  "mlmf-core",
  "serde_json",
@@ -3535,9 +3535,9 @@ dependencies = [
 
 [[package]]
 name = "mlmf-core"
-version = "0.11.49"
+version = "0.12.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8684808c2c9aec9f85b2f3e6c5cf092fea8d21695fe36f7d330ace9ea84d308e"
+checksum = "54b3ceff490d0d7c2ec817239c0395f544a8ddb5ebd21114b5beb6d9aff8304e"
 dependencies = [
  "bytemuck",
  "smallvec",
@@ -3546,18 +3546,18 @@ dependencies = [
 
 [[package]]
 name = "mlmf-ggml"
-version = "0.11.49"
+version = "0.12.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c6582cf9c75463eafe5095686db74b2bbaa1e5fb9c365c9707c3721d3423349b"
+checksum = "b7e37a5c1b8812a20b7c55ef8e2ea36fc091e4e109c17e0e9c916e75ea2be01d"
 dependencies = [
  "mlmf-core",
 ]
 
 [[package]]
 name = "mlmf-gguf"
-version = "0.11.49"
+version = "0.12.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "78605801a1b44728737d43591910256e6110dfbe7be6a25c88c199a5c6e55b1a"
+checksum = "7b0d4c5dffb39c38963bd820ab6d883a6ad9787d3acf6828e8b6bacd50809f79"
 dependencies = [
  "mlmf-core",
  "mlmf-ggml",
@@ -3565,9 +3565,9 @@ dependencies = [
 
 [[package]]
 name = "mlmf-safetensors"
-version = "0.11.49"
+version = "0.12.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2f9cf7932df7be5fa21b1a34be2422b788cf4bb1af6269273d156a28fd62dfd1"
+checksum = "25ca84aa2a0bc36bea91a88edd177171a107091d6dd169151f5702d9eb1b626e"
 dependencies = [
  "mlmf-core",
  "serde_json",
@@ -3575,9 +3575,9 @@ dependencies = [
 
 [[package]]
 name = "mlmf-source-file"
-version = "0.11.49"
+version = "0.12.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "48cb4e918bf2ba4f395ad0d93bfbb28fcd0789d1b1b2a32745b08d33576f5cc2"
+checksum = "d5f4e0c4e9fc50d8f107962ced418dc96d3ed65eb44c67594b52d242cab5bd9c"
 dependencies = [
  "memmap2",
  "mlmf-core",

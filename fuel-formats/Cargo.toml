@@ -21,8 +21,8 @@
     thiserror       = { workspace = true }
     memmap2         = { workspace = true }
     yoke            = { workspace = true }
-    mlmf-core        = { version = "0.11.49" }
-    mlmf-safetensors = { version = "0.11.49" }
+    mlmf-core        = { version = "0.12" }
+    mlmf-safetensors = { version = "0.12" }
     zip             = { workspace = true }
 
 [features]

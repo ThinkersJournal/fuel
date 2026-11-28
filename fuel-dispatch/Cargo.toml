@@ -30,7 +30,7 @@ fuel-kiss-ref-backend = { path = "../fuel-kiss-ref-backend", version = "0.62.0",
 # `mod ulp;` is always compiled and its unit tests run under a plain `cargo test`.
 # `no_std`, small; already present transitively via fuel-kiss-ref-backend. "0.4"
 # tracks non-breaking 0.4.z per kiss-ref's release discipline (same as the adapter).
-kiss-ref-core = "0.4"
+kiss-ref-core = "0.6"
 fuel-memory = { workspace = true }
 fuel-vulkan-backend = { workspace = true, optional = true }
 # Baracuda's shipped `structure_key` keyer (pure-Rust types crate — no nvcc).
@@ -65,7 +65,7 @@ fireline-synth = { workspace = true, optional = true }
 # "0.4" matches `fuel-kiss-ref-backend/Cargo.toml`, so the two are now in
 # lockstep via a PUBLIC registry rather than a private rev — same intent as
 # before, minus the ability to break every build for anyone outside the org.
-kiss-ops-vocab = { version = "0.4", optional = true }
+kiss-ops-vocab = { version = "0.6", optional = true }
 bytemuck = { workspace = true }
 half = { workspace = true }
 smallvec = { workspace = true }
