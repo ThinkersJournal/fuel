@@ -110,7 +110,10 @@ jobs:
           }
           "listed: jit_probe_live=$probe (floor 3), jit_ingest_live=$ingest (floor 7)"
           if ($probe -lt 3 -or $ingest -lt 7) { throw "floor: the GAP-418 tests are not all compiled in (probe $probe/3, ingest $ingest/7)" }
+      # `if: ${{ !cancelled() }}`: a failed floor (or a bug in it) must not throw away the whole CUDA test result;
+      # the floor's own failure keeps the job red.
       - name: Run (GPU mutex held)
+        if: ${{ !cancelled() }}
         shell: powershell
         run: >
           powershell -NoProfile -File scripts/gpu-run.ps1 -Project fuel --
