@@ -70,19 +70,29 @@ jobs:
           "CARGO_HOME=$env:CARGO_HOME"
           "RUSTUP_HOME=$env:RUSTUP_HOME"
           "USERPROFILE=$env:USERPROFILE"
+          "PATH entries mentioning CUDA/CUDNN/NVIDIA:"
+          $env:PATH -split ';' | Where-Object { $_ -match 'CUDA|CUDNN|NVIDIA' }
+      # Run 46150949161: 52 cuda test binaries exited 0xc0000135 (STATUS_DLL_NOT_FOUND) although the same binaries ran in
+      # 46069546492. The cuDNN runtime dir is the first suspect (it is not on the machine PATH): make it visible to the
+      # later steps when it exists, so the next dispatch proves or refutes that.
+      - name: Put the cuDNN runtime dir on PATH when present
+        shell: powershell
+        run: |
+          $d = 'C:\Program Files\NVIDIA\CUDNN\v9.23\bin\13.3\x64'
+          if (Test-Path $d) { "added $d"; $d | Out-File -Append -Encoding utf8 $env:GITHUB_PATH } else { "cuDNN dir not found: $d" }
       - name: Build (forge capped at 4 threads, as cuda-metal-compile-check does)
         shell: powershell
         run: >
           cargo test -j 4 -p fuel-dispatch -p fuel-cuda-backend -p fuel-cuda-dispatch -p fuel-tensor
           -p fuel-model-llama -p fuel-model-phi -p fuel-transformers -p fuel-inference -p fuel-parallel
-          --features fuel-dispatch/cuda,fuel-dispatch/jit,fuel-tensor/cuda,fuel-cuda-dispatch/cuda,fuel-model-llama/cuda,fuel-model-phi/cuda,fuel-transformers/cuda,fuel-inference/cuda,fuel-parallel/cuda,fuel-parallel/vulkan --no-run
+          --features fuel-dispatch/cuda,fuel-dispatch/jit,fuel-tensor/cuda,fuel-cuda-dispatch/cuda,fuel-cuda-dispatch/jit,fuel-model-llama/cuda,fuel-model-phi/cuda,fuel-transformers/cuda,fuel-inference/cuda,fuel-parallel/cuda,fuel-parallel/vulkan --no-run
       - name: Run (GPU mutex held)
         shell: powershell
         run: >
           powershell -NoProfile -File scripts/gpu-run.ps1 -Project fuel --
           cargo test --no-fail-fast -j 4 -p fuel-dispatch -p fuel-cuda-backend -p fuel-cuda-dispatch -p fuel-tensor
           -p fuel-model-llama -p fuel-model-phi -p fuel-transformers -p fuel-inference -p fuel-parallel
-          --features fuel-dispatch/cuda,fuel-dispatch/jit,fuel-tensor/cuda,fuel-cuda-dispatch/cuda,fuel-model-llama/cuda,fuel-model-phi/cuda,fuel-transformers/cuda,fuel-inference/cuda,fuel-parallel/cuda,fuel-parallel/vulkan
+          --features fuel-dispatch/cuda,fuel-dispatch/jit,fuel-tensor/cuda,fuel-cuda-dispatch/cuda,fuel-cuda-dispatch/jit,fuel-model-llama/cuda,fuel-model-phi/cuda,fuel-transformers/cuda,fuel-inference/cuda,fuel-parallel/cuda,fuel-parallel/vulkan
           -- --include-ignored --test-threads=1
 
   vulkan:
