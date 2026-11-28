@@ -5847,9 +5847,9 @@ checksum = "0b928f33d975fc6ad9f86c8f283853ad26bdd5b10b7f1542aa2fa15e2289105a"
 
 [[package]]
 name = "vulkan_gen"
-version = "0.5.0"
+version = "0.34.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "49a6cebc8e779256cba54c9c85269a738f1a5b0bab80e258e4a3bde3da278cba"
+checksum = "6b87923640081e6d68174918386a62ce90532a5d6534e03babcf39ad66b85d63"
 dependencies = [
  "regex",
  "roxmltree",
@@ -5861,9 +5861,9 @@ dependencies = [
 
 [[package]]
 name = "vulkane"
-version = "0.16.0"
+version = "0.34.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ac465b73e7225c339cda9b0cef6361284205fa3ce34f9ed322f9c35051de85fe"
+checksum = "dbc71ee558c9468ee1117cbbdc51872c1f4bbea2adaa6273ab959b8f73d840b0"
 dependencies = [
  "libloading 0.9.0",
  "ureq",
