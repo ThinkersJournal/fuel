@@ -78,8 +78,8 @@ jobs:
       - name: Put the cuDNN runtime dir on PATH when present
         shell: powershell
         run: |
-          $d = 'C:\Program Files\NVIDIA\CUDNN\v9.23\bin\13.3\x64'
-          if (Test-Path $d) { "added $d"; $d | Out-File -Append -Encoding utf8 $env:GITHUB_PATH } else { "cuDNN dir not found: $d" }
+          $d = Get-ChildItem 'C:\Program Files\NVIDIA\CUDNN\*\bin\*\x64' -Directory -ErrorAction SilentlyContinue | Sort-Object FullName -Descending | Select-Object -First 1 -ExpandProperty FullName
+          if ($d) { "cuDNN dir chosen (newest): $d"; $d | Out-File -Append -Encoding utf8 $env:GITHUB_PATH } else { "NO cuDNN runtime dir under C:\Program Files\NVIDIA\CUDNN\*\bin\*\x64 (a later 0xc0000135 means this is why)" }
       - name: Build (forge capped at 4 threads, as cuda-metal-compile-check does)
         shell: powershell
         run: >
@@ -93,6 +93,10 @@ jobs:
         shell: powershell
         run: |
           $out = cargo test -j 4 -p fuel-dispatch -p fuel-cuda-backend -p fuel-cuda-dispatch -p fuel-tensor -p fuel-model-llama -p fuel-model-phi -p fuel-transformers -p fuel-inference -p fuel-parallel --features fuel-dispatch/cuda,fuel-dispatch/jit,fuel-tensor/cuda,fuel-cuda-dispatch/cuda,fuel-cuda-dispatch/jit,fuel-model-llama/cuda,fuel-model-phi/cuda,fuel-transformers/cuda,fuel-inference/cuda,fuel-parallel/cuda,fuel-parallel/vulkan --no-run -- --list 2>&1
+          $running = @($out | Where-Object { "$_" -match 'Running ' }).Count
+          $listed = @($out | Where-Object { "$_" -match ': test$' }).Count
+          "listing self-check: $running binaries, $listed tests listed in total"
+          if ($running -lt 50 -or $listed -lt 1000) { throw "floor self-check: the listing itself looks empty or unparsed ($running binaries, $listed tests): the floor cannot be trusted" }
           $cur = ''; $probe = 0; $ingest = 0
           foreach ($l in $out) {
             if ($l -match 'Running .*?(jit_probe_live|jit_ingest_live)') { $cur = $Matches[1]; continue }
