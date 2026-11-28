@@ -92,7 +92,12 @@ jobs:
       - name: Floor - the ten GAP-418 tests are compiled in (3 + 7)
         shell: powershell
         run: |
+          # Actions' PowerShell wraps the script with ErrorActionPreference=Stop: cargo's first stderr line (a rustc
+          # warning) then becomes a terminating NativeCommandError (run 46170027155: the floor step died on
+          # `warning: unused import`). Continue, and read the exit code instead.
+          $ErrorActionPreference = 'Continue'
           $out = cargo test -j 4 -p fuel-dispatch -p fuel-cuda-backend -p fuel-cuda-dispatch -p fuel-tensor -p fuel-model-llama -p fuel-model-phi -p fuel-transformers -p fuel-inference -p fuel-parallel --features fuel-dispatch/cuda,fuel-dispatch/jit,fuel-tensor/cuda,fuel-cuda-dispatch/cuda,fuel-cuda-dispatch/jit,fuel-model-llama/cuda,fuel-model-phi/cuda,fuel-transformers/cuda,fuel-inference/cuda,fuel-parallel/cuda,fuel-parallel/vulkan --no-run -- --list 2>&1
+          if ($LASTEXITCODE -ne 0) { $out | Select-Object -Last 30; throw "floor: cargo test --list exited $LASTEXITCODE" }
           $running = @($out | Where-Object { "$_" -match 'Running ' }).Count
           $listed = @($out | Where-Object { "$_" -match ': test$' }).Count
           "listing self-check: $running binaries, $listed tests listed in total"
