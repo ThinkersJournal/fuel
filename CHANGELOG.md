@@ -3,6 +3,10 @@ This documents the main changes to the `fuel` workspace.
 
 > **0.42.0 is not a `main` version.** It is reserved for a seam-only crates.io release (`fuel-kernel-seam-types` and `fuel-kernel-seam` on `unpopped-vocab` ^0.43.2) cut from the branch `seam-vocab-043`. Versions on `main` go 0.41.x, then 0.43.0 (the vocabulary bump); do not stamp 0.42.0 on `main`.
 
+## v0.60.1 - 2026-11-28 (PM-allocated; non-breaking: the mkl/aocl backends take onemkl 0.8 and aocl-blas/-types 0.5; written by pm-assist from the diff)
+
+- `Cargo.toml`: `onemkl` `0.6` -> `0.8` (0.8.1 is on crates.io), `aocl-blas` and `aocl-types` `0.2` -> `0.5` (0.5.4 on crates.io); the lock moves 7 packages (onemkl and onemkl-sys 0.8.1, aocl-blas, -types, -sys 0.5.4 and their dependencies). Not Breaking: no `pub` item of a fuel crate names an onemkl or aocl type (git grep over `crates`/`fuel*/src` for `pub` items and re-exports naming them: 0 hits; the lane's backend check had 0 source changes). The floor moves for downstream consumers of the mkl/aocl backends, which is a dependency-floor change, not a SemVer break of fuel's own API. This lets the onemkl 0.1.0..0.7.1 and aocl 0.2.x yanks (board 528, CireSnave's) proceed without breaking fuel. Lane's checks (see the PR body): ws check, backend check, mkl 5/0 and aocl 4/0 under the PATH recipes, fuel-ir 231/0.
+
 ## v0.60.0 - 2026-11-27 (PM-allocated; BREAKING: takes baracuda 0.1.0-alpha.231, cuda-seam 0.61.0, unpopped-vocab 0.61.10 and fireline 0.12, whose types fuel re-exports; written by pm-assist from the lane's PR body and diff)
 
 - **Breaking (dependency re-pin):** `baracuda` alpha.231, `cuda-seam` 0.61.0, `unpopped-vocab` 0.61.10, `fireline` 0.12, `onemkl` 0.6.1 and the lock lags; fuel re-exports fireline types, so a consumer must take fireline 0.12 too. Not in this release: vulkane, onemkl 0.6.5 and the unpopped 0.62/0.63 take.
