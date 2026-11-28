@@ -175,9 +175,9 @@ checksum = "2cb931c189b85683d69a5cfad41d4d418671e1ac413dd209f3f2fc31e3cfd902"
 
 [[package]]
 name = "aocl-blas"
-version = "0.5.4"
+version = "0.6.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "af9f30650b4b7c79c8652ea5006fded07e61e23d2c841480ce6946559a43debd"
+checksum = "da9acd9000dc10403be27b72771b7c04afa5769010df1db0ca62394113169fdd"
 dependencies = [
  "aocl-blas-sys",
  "aocl-error",
@@ -186,36 +186,36 @@ dependencies = [
 
 [[package]]
 name = "aocl-blas-sys"
-version = "0.5.4"
+version = "0.6.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "18aff30d50c4a0c9536e0ea0aa3b15e72889b737cdec47939a9f3905651c3a6a"
+checksum = "49b7b4bc9359e7f938700f136aa93e2bdecaabf4305e44c411d6e76b2901a9dd"
 dependencies = [
  "aocl-build",
 ]
 
 [[package]]
 name = "aocl-build"
-version = "0.5.4"
+version = "0.6.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6db4b24bd9c6025f07fdbdfd65992455fe60812b1e95177d06cb53d3e4c88fef"
+checksum = "97e6b5fbbb4f6ead62e205c0b9db429a127fa74abe4cf7e0d586a7c9fb7696d0"
 dependencies = [
  "bindgen",
 ]
 
 [[package]]
 name = "aocl-error"
-version = "0.5.4"
+version = "0.6.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d5505a56e5446219aa765e9ea9f67cafa94ac2d02dc67aac2061f52dfd0e4e88"
+checksum = "79550e13abc855318fce9795c4800fa1fee20984b417655e9c45b5ad95c0667e"
 dependencies = [
  "thiserror 2.0.21",
 ]
 
 [[package]]
 name = "aocl-types"
-version = "0.5.4"
+version = "0.6.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "82b18fe509fb65d21418caedcce04fda5e4c2a801e9bdca44aa79c80e5421dbc"
+checksum = "3787e4ba62ccdcca4717217fee6c10bc8fc0964de2d856cf04b98278621b6863"
 
 [[package]]
 name = "approx"
