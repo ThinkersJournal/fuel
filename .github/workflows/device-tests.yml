@@ -86,6 +86,21 @@ jobs:
           cargo test -j 4 -p fuel-dispatch -p fuel-cuda-backend -p fuel-cuda-dispatch -p fuel-tensor
           -p fuel-model-llama -p fuel-model-phi -p fuel-transformers -p fuel-inference -p fuel-parallel
           --features fuel-dispatch/cuda,fuel-dispatch/jit,fuel-tensor/cuda,fuel-cuda-dispatch/cuda,fuel-cuda-dispatch/jit,fuel-model-llama/cuda,fuel-model-phi/cuda,fuel-transformers/cuda,fuel-inference/cuda,fuel-parallel/cuda,fuel-parallel/vulkan --no-run
+      # A job that compiles named tests EMPTY proves nothing (run 46150949161: jit_probe_live and jit_ingest_live reported
+      # "0 passed; 0 failed" because fuel-cuda-dispatch/jit was off). Floor: the ten GAP-418 tests must be listed. Same
+      # package/feature set as Build (no recompile), `-- --list` only.
+      - name: Floor - the ten GAP-418 tests are compiled in (3 + 7)
+        shell: powershell
+        run: |
+          $out = cargo test -j 4 -p fuel-dispatch -p fuel-cuda-backend -p fuel-cuda-dispatch -p fuel-tensor -p fuel-model-llama -p fuel-model-phi -p fuel-transformers -p fuel-inference -p fuel-parallel --features fuel-dispatch/cuda,fuel-dispatch/jit,fuel-tensor/cuda,fuel-cuda-dispatch/cuda,fuel-cuda-dispatch/jit,fuel-model-llama/cuda,fuel-model-phi/cuda,fuel-transformers/cuda,fuel-inference/cuda,fuel-parallel/cuda,fuel-parallel/vulkan --no-run -- --list 2>&1
+          $cur = ''; $probe = 0; $ingest = 0
+          foreach ($l in $out) {
+            if ($l -match 'Running .*?(jit_probe_live|jit_ingest_live)') { $cur = $Matches[1]; continue }
+            if ($l -match 'Running ') { $cur = ''; continue }
+            if ($l -match ': test$') { if ($cur -eq 'jit_probe_live') { $probe++ } elseif ($cur -eq 'jit_ingest_live') { $ingest++ } }
+          }
+          "listed: jit_probe_live=$probe (floor 3), jit_ingest_live=$ingest (floor 7)"
+          if ($probe -lt 3 -or $ingest -lt 7) { throw "floor: the GAP-418 tests are not all compiled in (probe $probe/3, ingest $ingest/7)" }
       - name: Run (GPU mutex held)
         shell: powershell
         run: >
