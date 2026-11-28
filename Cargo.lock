@@ -175,9 +175,9 @@ checksum = "2cb931c189b85683d69a5cfad41d4d418671e1ac413dd209f3f2fc31e3cfd902"
 
 [[package]]
 name = "aocl-blas"
-version = "0.2.5"
+version = "0.5.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8c42735a7dcc9db2c8d0261cc6ab6ad853fcb3a90b0e44790437a1eef8a8824f"
+checksum = "af9f30650b4b7c79c8652ea5006fded07e61e23d2c841480ce6946559a43debd"
 dependencies = [
  "aocl-blas-sys",
  "aocl-error",
@@ -186,37 +186,36 @@ dependencies = [
 
 [[package]]
 name = "aocl-blas-sys"
-version = "0.2.5"
+version = "0.5.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "520159022daee9da36b646b3b0c2aa3a922b8989a900cc9f18a71f8ae5358030"
+checksum = "18aff30d50c4a0c9536e0ea0aa3b15e72889b737cdec47939a9f3905651c3a6a"
 dependencies = [
  "aocl-build",
- "libc",
 ]
 
 [[package]]
 name = "aocl-build"
-version = "0.2.5"
+version = "0.5.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1f295ec75752495c82413c5291ae3f26ac918f4c776220beabc60b82f60100dd"
+checksum = "6db4b24bd9c6025f07fdbdfd65992455fe60812b1e95177d06cb53d3e4c88fef"
 dependencies = [
  "bindgen",
 ]
 
 [[package]]
 name = "aocl-error"
-version = "0.2.5"
+version = "0.5.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "682dd03badc07d6382181ccd1e9b182358d2f5c66e95432afdccf91f73c702c1"
+checksum = "d5505a56e5446219aa765e9ea9f67cafa94ac2d02dc67aac2061f52dfd0e4e88"
 dependencies = [
  "thiserror 2.0.21",
 ]
 
 [[package]]
 name = "aocl-types"
-version = "0.2.5"
+version = "0.5.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "77a1bb97205cd1447c07ada0b62780d1118c26f75a8278920dc4ec85cb6af1c2"
+checksum = "82b18fe509fb65d21418caedcce04fda5e4c2a801e9bdca44aa79c80e5421dbc"
 
 [[package]]
 name = "approx"
@@ -3902,9 +3901,9 @@ checksum = "384b8ab6d37215f3c5301a95a4accb5d64aa607f1fcb26a11b5303878451b4fe"
 
 [[package]]
 name = "onemkl"
-version = "0.6.1"
+version = "0.8.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b21e9b9c5b87c109d1d3316bd3852211a681983ba3ac61309fd3a48d27157fba"
+checksum = "2a3345b00f30739e99929b089fbc3e19e2e684c4ca1c2bee48241154cae4927e"
 dependencies = [
  "num-complex",
  "num-traits",
@@ -3913,9 +3912,9 @@ dependencies = [
 
 [[package]]
 name = "onemkl-sys"
-version = "0.6.1"
+version = "0.8.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "081bd0668b8a4342829e2f068c1171a15a767f0968fa8b42bc39927b3392eb6f"
+checksum = "e5a717bb08aaf05aefe404fd99e65b16aceae6b1e637e5b84b1fb7db5f93b40f"
 dependencies = [
  "bindgen",
 ]
