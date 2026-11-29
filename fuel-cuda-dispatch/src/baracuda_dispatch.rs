@@ -381,6 +381,73 @@ macro_rules! cuda_scatter_add_baracuda_wrapper {
     };
 }
 
+macro_rules! cuda_index_add_baracuda_wrapper {
+    ($wrapper_name:ident, $baracuda_fn:path) => {
+        pub fn $wrapper_name(
+            inputs: &[Arc<RwLock<Storage>>],
+            outputs: &mut [Arc<RwLock<Storage>>],
+            _layouts: &[Layout],
+            params: &OpParams,
+        ) -> Result<()> {
+            if inputs.len() != 3 || outputs.len() != 1 {
+                return Err(Error::Msg(format!(
+                    concat!(
+                        stringify!($wrapper_name),
+                        ": expected 3 inputs + 1 output, got {} + {}"
+                    ),
+                    inputs.len(),
+                    outputs.len(),
+                ))
+                .bt());
+            }
+            let (outer_count, base_dim_size, n_indices, inner_count) = match params {
+                OpParams::IndexAdd {
+                    outer_count,
+                    base_dim_size,
+                    n_indices,
+                    inner_count,
+                } => (*outer_count, *base_dim_size, *n_indices, *inner_count),
+                other => {
+                    return Err(Error::Msg(format!(
+                        concat!(
+                            stringify!($wrapper_name),
+                            ": expected OpParams::IndexAdd, got {:?}"
+                        ),
+                        other,
+                    ))
+                    .bt());
+                }
+            };
+            let base_guard = read_storage(&inputs[0])?;
+            let idx_guard = read_storage(&inputs[1])?;
+            if idx_guard.dtype != DType::U32 {
+                return Err(Error::Msg(format!(
+                    concat!(stringify!($wrapper_name), ": indices must be U32, got {:?}"),
+                    idx_guard.dtype,
+                ))
+                .bt());
+            }
+            let src_guard = read_storage(&inputs[2])?;
+            let mut out_guard = write_storage(&outputs[0])?;
+            let base_cuda = cuda_input(&base_guard)?;
+            let idx_cuda = cuda_input(&idx_guard)?;
+            let src_cuda = cuda_input(&src_guard)?;
+            let result = $baracuda_fn(
+                base_cuda,
+                idx_cuda,
+                src_cuda,
+                outer_count,
+                base_dim_size,
+                n_indices,
+                inner_count,
+            )?;
+            let out_cuda = cuda_output(&mut out_guard)?;
+            *out_cuda = result;
+            Ok(())
+        }
+    };
+}
+
 macro_rules! cuda_masked_fill_baracuda_wrapper {
     ($wrapper_name:ident, $baracuda_fn:path) => {
         pub fn $wrapper_name(
@@ -433,17 +500,29 @@ pub mod indexing {
     cuda_index_select_baracuda_wrapper!(index_select_f32, bk::index_select_f32_into);
     cuda_index_select_baracuda_wrapper!(index_select_f64, bk::index_select_f64_into);
     cuda_index_select_baracuda_wrapper!(index_select_i32, bk::index_select_i32_into);
+    cuda_index_select_baracuda_wrapper!(index_select_f16, bk::index_select_f16_into);
+    cuda_index_select_baracuda_wrapper!(index_select_bf16, bk::index_select_bf16_into);
 
     cuda_gather_baracuda_wrapper!(gather_f32, bk::gather_f32);
     cuda_gather_baracuda_wrapper!(gather_f64, bk::gather_f64);
     cuda_gather_baracuda_wrapper!(gather_i32, bk::gather_i32);
+    cuda_gather_baracuda_wrapper!(gather_f16, bk::gather_f16);
+    cuda_gather_baracuda_wrapper!(gather_bf16, bk::gather_bf16);
 
     cuda_scatter_add_baracuda_wrapper!(scatter_add_f32, bk::scatter_add_f32);
     cuda_scatter_add_baracuda_wrapper!(scatter_add_f64, bk::scatter_add_f64);
+    cuda_index_add_baracuda_wrapper!(index_add_f32, bk::index_add_f32);
+    cuda_index_add_baracuda_wrapper!(index_add_f64, bk::index_add_f64);
+    cuda_index_add_baracuda_wrapper!(index_add_f16, bk::index_add_f16);
+    cuda_index_add_baracuda_wrapper!(index_add_bf16, bk::index_add_bf16);
+    cuda_scatter_add_baracuda_wrapper!(scatter_add_f16, bk::scatter_add_f16);
+    cuda_scatter_add_baracuda_wrapper!(scatter_add_bf16, bk::scatter_add_bf16);
 
     cuda_masked_fill_baracuda_wrapper!(masked_fill_f32, bk::masked_fill_f32);
     cuda_masked_fill_baracuda_wrapper!(masked_fill_f64, bk::masked_fill_f64);
     cuda_masked_fill_baracuda_wrapper!(masked_fill_i32, bk::masked_fill_i32);
+    cuda_masked_fill_baracuda_wrapper!(masked_fill_f16, bk::masked_fill_f16);
+    cuda_masked_fill_baracuda_wrapper!(masked_fill_bf16, bk::masked_fill_bf16);
 }
 
 // ===========================================================================
@@ -7209,6 +7288,66 @@ mod cast_contract_tests {
                 &[DType::F64, u32, DType::F64, DType::F64][..],
                 indexing::scatter_add_f64 as KernelRef,
             ),
+            (
+                OpKind::IndexSelect,
+                &[DType::F16, u32, DType::F16][..],
+                indexing::index_select_f16 as KernelRef,
+            ),
+            (
+                OpKind::Gather,
+                &[DType::F16, u32, DType::F16][..],
+                indexing::gather_f16 as KernelRef,
+            ),
+            (
+                OpKind::MaskedFill,
+                &[DType::F16, mask, DType::F16][..],
+                indexing::masked_fill_f16 as KernelRef,
+            ),
+            (
+                OpKind::ScatterAdd,
+                &[DType::F16, u32, DType::F16, DType::F16][..],
+                indexing::scatter_add_f16 as KernelRef,
+            ),
+            (
+                OpKind::IndexSelect,
+                &[DType::BF16, u32, DType::BF16][..],
+                indexing::index_select_bf16 as KernelRef,
+            ),
+            (
+                OpKind::Gather,
+                &[DType::BF16, u32, DType::BF16][..],
+                indexing::gather_bf16 as KernelRef,
+            ),
+            (
+                OpKind::MaskedFill,
+                &[DType::BF16, mask, DType::BF16][..],
+                indexing::masked_fill_bf16 as KernelRef,
+            ),
+            (
+                OpKind::ScatterAdd,
+                &[DType::BF16, u32, DType::BF16, DType::BF16][..],
+                indexing::scatter_add_bf16 as KernelRef,
+            ),
+            (
+                OpKind::IndexAdd,
+                &[DType::F32, u32, DType::F32, DType::F32][..],
+                indexing::index_add_f32 as KernelRef,
+            ),
+            (
+                OpKind::IndexAdd,
+                &[DType::F64, u32, DType::F64, DType::F64][..],
+                indexing::index_add_f64 as KernelRef,
+            ),
+            (
+                OpKind::IndexAdd,
+                &[DType::F16, u32, DType::F16, DType::F16][..],
+                indexing::index_add_f16 as KernelRef,
+            ),
+            (
+                OpKind::IndexAdd,
+                &[DType::BF16, u32, DType::BF16, DType::BF16][..],
+                indexing::index_add_bf16 as KernelRef,
+            ),
         ];
         let mut checked = 0usize;
         for (op, key, expected) in cases {
@@ -7236,7 +7375,7 @@ mod cast_contract_tests {
             );
             checked += 1;
         }
-        assert_eq!(checked, 11, "all 11 indexing keys checked");
+        assert_eq!(checked, 23, "all 23 indexing keys checked");
     }
 
     /// TASK-F born-red gate (the §4.4 cost-fn trampoline consumer). The

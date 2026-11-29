@@ -256,6 +256,27 @@ const LEDGER: &[Row] = &[
         exists_at: None,
     },
     Row {
+        clause: "KISS-OPS-6.11-0004",
+        disposition: Record,
+        test: None,
+        reason: "docs/gaps.md registry rows (GAP-413/415). Cited to identify the gather read-decline policy a gap is about; a read decline is an outcome, not an error.",
+        exists_at: None,
+    },
+    Row {
+        clause: "KISS-OPS-6.11-0005",
+        disposition: Record,
+        test: None,
+        reason: "The half-precision scatter_add and IndexAdd CUDA bindings SKIP an out-of-range write (never decline): stated in the CUDA contract (indexing.fkc.md) and measured by the live tests cuda_half_scatter_add_accumulates_duplicates_and_is_pinned_on_out_of_range and cuda_half_index_add_accumulates_duplicates_and_oob_is_measured in fuel-cuda-dispatch/tests/baracuda_half_index_live.rs. Those tests are #[ignore]d live-GPU tests, so they are a Record here, not an Obligation this gate can run; GAP-415 tracks the backends that still violate the clause.",
+        exists_at: None,
+    },
+    Row {
+        clause: "KISS-OPS-6.11-0015",
+        disposition: Record,
+        test: None,
+        reason: "docs/gaps.md registry row (GAP-415). Cited to identify the index_select out-of-range typed-decline clause that the Vulkan and Metal backends violate (they clamp).",
+        exists_at: None,
+    },
+    Row {
         clause: "KISS-OPS-6.15-0001",
         disposition: Obligation,
         test: Some("fuel-tensor/src/lazy.rs::fmax_fmin_ieee_suppress_nan_where_prop_propagates"),
