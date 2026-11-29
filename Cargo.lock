@@ -5718,9 +5718,9 @@ checksum = "81e544489bf3d8ef66c953931f56617f423cd4b5494be343d9b9d3dda037b9a3"
 
 [[package]]
 name = "unpopped"
-version = "0.66.4"
+version = "0.66.14"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "55ddd067a2fdba8d3bf2485511c3c61569df0852cc455d9987fa45a2b79f4ac6"
+checksum = "ebaada1c655c72bd0ea4836884a5f9126c60ad591acbcfaa686b1bba48d667a5"
 dependencies = [
  "libm",
  "serde",
@@ -5730,9 +5730,9 @@ dependencies = [
 
 [[package]]
 name = "unpopped-vocab"
-version = "0.66.4"
+version = "0.66.14"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e70e7f4fa609c537b4d99b1d55c94ecf2b16b5af943a14fa450850bfd2d7eaea"
+checksum = "54f488ed55799e65cb3283e76e3d027aaeca9c733ed948e2a0a3a323a1c8958b"
 dependencies = [
  "float8",
  "half",
