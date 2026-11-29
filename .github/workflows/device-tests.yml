@@ -70,19 +70,57 @@ jobs:
           "CARGO_HOME=$env:CARGO_HOME"
           "RUSTUP_HOME=$env:RUSTUP_HOME"
           "USERPROFILE=$env:USERPROFILE"
+          "PATH entries mentioning CUDA/CUDNN/NVIDIA:"
+          $env:PATH -split ';' | Where-Object { $_ -match 'CUDA|CUDNN|NVIDIA' }
+      # Run 46150949161: 52 cuda test binaries exited 0xc0000135 (STATUS_DLL_NOT_FOUND) although the same binaries ran in
+      # 46069546492. The cuDNN runtime dir is the first suspect (it is not on the machine PATH): make it visible to the
+      # later steps when it exists, so the next dispatch proves or refutes that.
+      - name: Put the cuDNN runtime dir on PATH when present
+        shell: powershell
+        run: |
+          $d = Get-ChildItem 'C:\Program Files\NVIDIA\CUDNN\*\bin\*\x64' -Directory -ErrorAction SilentlyContinue | Sort-Object FullName -Descending | Select-Object -First 1 -ExpandProperty FullName
+          if ($d) { "cuDNN dir chosen (newest): $d"; $d | Out-File -Append -Encoding utf8 $env:GITHUB_PATH } else { "NO cuDNN runtime dir under C:\Program Files\NVIDIA\CUDNN\*\bin\*\x64 (a later 0xc0000135 means this is why)" }
       - name: Build (forge capped at 4 threads, as cuda-metal-compile-check does)
         shell: powershell
         run: >
           cargo test -j 4 -p fuel-dispatch -p fuel-cuda-backend -p fuel-cuda-dispatch -p fuel-tensor
           -p fuel-model-llama -p fuel-model-phi -p fuel-transformers -p fuel-inference -p fuel-parallel
-          --features fuel-dispatch/cuda,fuel-dispatch/jit,fuel-tensor/cuda,fuel-cuda-dispatch/cuda,fuel-model-llama/cuda,fuel-model-phi/cuda,fuel-transformers/cuda,fuel-inference/cuda,fuel-parallel/cuda,fuel-parallel/vulkan --no-run
+          --features fuel-dispatch/cuda,fuel-dispatch/jit,fuel-tensor/cuda,fuel-cuda-dispatch/cuda,fuel-cuda-dispatch/jit,fuel-model-llama/cuda,fuel-model-phi/cuda,fuel-transformers/cuda,fuel-inference/cuda,fuel-parallel/cuda,fuel-parallel/vulkan --no-run
+      # A job that compiles named tests EMPTY proves nothing (run 46150949161: jit_probe_live and jit_ingest_live reported
+      # "0 passed; 0 failed" because fuel-cuda-dispatch/jit was off). Floor: the ten GAP-418 tests must be listed. Same
+      # package/feature set as Build (no recompile); the executables come from cargo's JSON (not scraped from text), and
+      # each of the two is asked for its own test list.
+      - name: Floor - the ten GAP-418 tests are compiled in (3 + 7)
+        shell: powershell
+        run: |
+          # Actions' PowerShell wraps the script with ErrorActionPreference=Stop: cargo's first stderr line (a rustc
+          # warning) then becomes a terminating NativeCommandError (run 46170027155). Continue, and read the exit code.
+          $ErrorActionPreference = 'Continue'
+          $json = cargo test -j 4 -p fuel-dispatch -p fuel-cuda-backend -p fuel-cuda-dispatch -p fuel-tensor -p fuel-model-llama -p fuel-model-phi -p fuel-transformers -p fuel-inference -p fuel-parallel --features fuel-dispatch/cuda,fuel-dispatch/jit,fuel-tensor/cuda,fuel-cuda-dispatch/cuda,fuel-cuda-dispatch/jit,fuel-model-llama/cuda,fuel-model-phi/cuda,fuel-transformers/cuda,fuel-inference/cuda,fuel-parallel/cuda,fuel-parallel/vulkan --no-run --message-format=json 2>$null
+          if ($LASTEXITCODE -ne 0) { throw "floor: cargo test --no-run exited $LASTEXITCODE" }
+          $exes = @{}
+          foreach ($l in $json) {
+            if ($l -notmatch '^\{') { continue }
+            $o = $l | ConvertFrom-Json
+            if ($o.reason -eq 'compiler-artifact' -and $o.executable -and $o.profile.test) { $exes[$o.target.name] = $o.executable }
+          }
+          "executables from cargo's JSON: $($exes.Count)"
+          if ($exes.Count -lt 50) { throw "floor self-check: only $($exes.Count) test executables found (expected >= 50): the floor cannot be trusted" }
+          $probe = 0; $ingest = 0
+          if ($exes.ContainsKey('jit_probe_live'))  { $probe  = @(& $exes['jit_probe_live']  --list 2>$null | Where-Object { $_ -match ': test$' }).Count }
+          if ($exes.ContainsKey('jit_ingest_live')) { $ingest = @(& $exes['jit_ingest_live'] --list 2>$null | Where-Object { $_ -match ': test$' }).Count }
+          "listed: jit_probe_live=$probe (floor 3), jit_ingest_live=$ingest (floor 7)"
+          if ($probe -lt 3 -or $ingest -lt 7) { throw "floor: the GAP-418 tests are not all compiled in (probe $probe/3, ingest $ingest/7)" }
+      # `if: ${{ !cancelled() }}`: a failed floor (or a bug in it) must not throw away the whole CUDA test result;
+      # the floor's own failure keeps the job red.
       - name: Run (GPU mutex held)
+        if: ${{ !cancelled() }}
         shell: powershell
         run: >
           powershell -NoProfile -File scripts/gpu-run.ps1 -Project fuel --
           cargo test --no-fail-fast -j 4 -p fuel-dispatch -p fuel-cuda-backend -p fuel-cuda-dispatch -p fuel-tensor
           -p fuel-model-llama -p fuel-model-phi -p fuel-transformers -p fuel-inference -p fuel-parallel
-          --features fuel-dispatch/cuda,fuel-dispatch/jit,fuel-tensor/cuda,fuel-cuda-dispatch/cuda,fuel-model-llama/cuda,fuel-model-phi/cuda,fuel-transformers/cuda,fuel-inference/cuda,fuel-parallel/cuda,fuel-parallel/vulkan
+          --features fuel-dispatch/cuda,fuel-dispatch/jit,fuel-tensor/cuda,fuel-cuda-dispatch/cuda,fuel-cuda-dispatch/jit,fuel-model-llama/cuda,fuel-model-phi/cuda,fuel-transformers/cuda,fuel-inference/cuda,fuel-parallel/cuda,fuel-parallel/vulkan
           -- --include-ignored --test-threads=1
 
   vulkan:
