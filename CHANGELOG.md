@@ -3,6 +3,11 @@ This documents the main changes to the `fuel` workspace.
 
 > **0.42.0 is not a `main` version.** It is reserved for a seam-only crates.io release (`fuel-kernel-seam-types` and `fuel-kernel-seam` on `unpopped-vocab` ^0.43.2) cut from the branch `seam-vocab-043`. Versions on `main` go 0.41.x, then 0.43.0 (the vocabulary bump); do not stamp 0.42.0 on `main`.
 
+## v0.63.2 - 2026-11-29 (PM-allocated; no Rust or dependency change: GAP-418 part 2, device workflow fixes + docs; written by pm-assist from the diff)
+
+- **GAP-418 / GAP-416:** `.github/workflows/device-tests.yml` gains (nothing removed: 0 `needs`/`if`/`continue-on-error` lines dropped): `fuel-cuda-dispatch/jit` in both CUDA feature lists, a PATH print, the newest cuDNN runtime dir on `GITHUB_PATH`, and a floor step requiring the ten GAP-418 tests (3 + 7) to be listed from cargo's JSON (at least 50 test executables, a self-check). ROADMAP and `docs/gaps.md` updated (GAP-416/419, Known-red). No Rust source or dependency change; the ten tests themselves moved in 0.63.1.
+- **Not run / not green (the lane's words):** the JSON floor (the last workflow commit) has not run on the device runner; the CUDA job is not green (one access violation in llama `token_invariance_census_cuda`, in the PR body and ROADMAP Known-red). 19 other checks pass by name; fuel-ir 22 result lines, 231 passed, 0 failed.
+
 ## v0.63.1 - 2026-11-29 (PM-allocated; additive: GAP-418 part 1, the ten CUDA tests move to where `install_global()` is callable; written by pm-assist from the diff)
 
 - **GAP-418:** the ten CUDA tests that compiled empty on the device runner (`jit_probe_live.rs` 3, `jit_ingest_live.rs` 7) move to `fuel-cuda-dispatch/tests`, each with `install_global()` and `require_gpu_run_lock()` and `#[ignore]` with a reason (live CUDA device); their old bodies leave `fuel-dispatch/src`. A hidden `fuel_dispatch::jit_test_exports` module re-exports fuel's own items for them (dev-tools, semver-exempt: additive). No dependency version moves. The device workflow fixes are part 2, a separate PR.
