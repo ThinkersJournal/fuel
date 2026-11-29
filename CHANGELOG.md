@@ -3,6 +3,11 @@ This documents the main changes to the `fuel` workspace.
 
 > **0.42.0 is not a `main` version.** It is reserved for a seam-only crates.io release (`fuel-kernel-seam-types` and `fuel-kernel-seam` on `unpopped-vocab` ^0.43.2) cut from the branch `seam-vocab-043`. Versions on `main` go 0.41.x, then 0.43.0 (the vocabulary bump); do not stamp 0.42.0 on `main`.
 
+## v0.63.3 - 2026-11-29 (PM-allocated; additive: half-precision CUDA index kernels (cuda-half-index-r4); written by pm-assist from the diff and the lane's READY)
+
+- **cuda-half-index:** adds the half-precision CUDA index kernels: two macro-generated `pub fn`s in `fuel-cuda-backend/src/baracuda/indexing.rs` and `fuel-cuda-dispatch/src/baracuda_dispatch.rs` that name only fuel types (`CudaStorageBytes`, `Storage`, `Layout`, `OpParams`; the lane's read), the kernel contract `indexing.fkc.md`, the dispatch census golden, the verified-ledger JSON and `link.rs`, plus `baracuda_half_index_live.rs` (live tests). No dependency version moves. The KISS clause ledger gains three Record rows (KISS-OPS-6.11-0004/-0005/-0015) and two bare citations in `docs/gaps.md` are qualified (the first CI run was red on `every_cited_clause_has_a_ledger_row`; fixed, then green).
+- **Not run / not green (the lane's words):** the CUDA device job was not run on this head; the live tests ran locally only (3/3 under gpu-run on baracuda alpha.231); a local `cargo check --all-targets` of fuel-dispatch, fuel-cuda-backend and fuel-cuda-dispatch (cuda + jit + jit-synth) exited 0 on the pre-rebase head. 19 checks pass by name on the re-run.
+
 ## v0.63.2 - 2026-11-29 (PM-allocated; no Rust or dependency change: GAP-418 part 2, device workflow fixes + docs; written by pm-assist from the diff)
 
 - **GAP-418 / GAP-416:** `.github/workflows/device-tests.yml` gains (nothing removed: 0 `needs`/`if`/`continue-on-error` lines dropped): `fuel-cuda-dispatch/jit` in both CUDA feature lists, a PATH print, the newest cuDNN runtime dir on `GITHUB_PATH`, and a floor step requiring the ten GAP-418 tests (3 + 7) to be listed from cargo's JSON (at least 50 test executables, a self-check). ROADMAP and `docs/gaps.md` updated (GAP-416/419, Known-red). No Rust source or dependency change; the ten tests themselves moved in 0.63.1.
