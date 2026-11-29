@@ -514,6 +514,10 @@ Finally, Rust is cool! A lot of the HF ecosystem already has Rust crates, like [
 
 ### Common Errors
 
+#### Captured decode after many CUDA contexts
+
+Captured decode (the `*_captured` paths) in a process that has already created 8 or more CUDA contexts can fault; not yet fixed (it needs a change in baracuda; see `docs/design-notes/2026-11-29-cuda-context-per-device.md`).
+
 #### Missing symbols when compiling with the mkl feature.
 
 If you get some missing symbols when compiling binaries/tests using the mkl

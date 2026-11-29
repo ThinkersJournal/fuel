@@ -9,14 +9,14 @@ path	class	candle_source	basis
 .github/workflows/cargo-deny.yml	own		no lineage; 0 of 22 lines verbatim in candle (0%)
 .github/workflows/checkpoint-tests.yml	own		no lineage; 0 of 33 lines verbatim in candle (0%)
 .github/workflows/cuda-metal-compile-check.yml	own		no lineage; 0 of 88 lines verbatim in candle (0%)
-.github/workflows/device-tests.yml	own		no lineage; 0 of 68 lines verbatim in candle (0%)
+.github/workflows/device-tests.yml	own		no lineage; 0 of 97 lines verbatim in candle (0%)
 .github/workflows/lavapipe-vulkan.yml	own		no lineage; 0 of 31 lines verbatim in candle (0%)
 .github/workflows/metal-shader-check.yml	own		no lineage; 0 of 37 lines verbatim in candle (0%)
 .github/workflows/rust-ci.yml	candle-modified	.github/workflows/rust-ci.yml	same path; 3% of 932 lines verbatim
 .github/workflows/trufflehog.yml	candle-modified	.github/workflows/trufflehog.yml	same path; 0% of 3 lines verbatim
 .gitignore	candle-modified	.gitignore	same path; 57% of 21 lines verbatim
 .pre-commit-config.yaml	candle	.pre-commit-config.yaml	identical path; 100% of 2 lines verbatim
-CHANGELOG.md	candle-modified	CHANGELOG.md	same path; 3% of 971 lines verbatim
+CHANGELOG.md	candle-modified	CHANGELOG.md	same path; 3% of 977 lines verbatim
 CLAUDE.md	own		no lineage; 0 of 148 lines verbatim in candle (0%)
 Cargo.lock	own		no lineage; 2 of 1281 lines verbatim in candle (0%)
 Cargo.toml	candle-modified	Cargo.toml	same path; 5% of 294 lines verbatim
@@ -26,8 +26,8 @@ LICENSE-APACHE	candle	LICENSE-APACHE	same path; 100% of 164 lines verbatim
 LICENSE-MIT	candle	LICENSE-MIT	identical path; 100% of 18 lines verbatim
 Makefile	candle	Makefile	identical path; 33% of 6 lines verbatim
 PATTERNS.md	own		no lineage; 4 of 179 lines verbatim in candle (2%)
-README.md	candle-modified	README.md	same path; 52% of 382 lines verbatim
-ROADMAP.md	own		no lineage; 0 of 2635 lines verbatim in candle (0%)
+README.md	candle-modified	README.md	same path; 52% of 384 lines verbatim
+ROADMAP.md	own		no lineage; 0 of 2636 lines verbatim in candle (0%)
 SECURITY.md	own		no lineage; 0 of 3 lines verbatim in candle (0%)
 THIRD-PARTY-NOTICES.md	own		judged: the ledger; it reproduces upstream licence texts, which is why git sees a copy of LICENSE-APACHE
 clippy.toml	own		no lineage; 0 of 30 lines verbatim in candle (0%)
@@ -79,6 +79,7 @@ docs/design-notes/2026-11-25-row172-item1-row-scaled-matmul.md	own		no lineage; 
 docs/design-notes/2026-11-25-row172-item2-matmul-topk-epilogue.md	own		no lineage; 0 of 59 lines verbatim in candle (0%)
 docs/design-notes/2026-11-25-row172-item3-conv-epilogue.md	own		no lineage; 0 of 78 lines verbatim in candle (0%)
 docs/design-notes/2026-11-26-row175-gguf-encoder-embeddings.md	own		no lineage; 0 of 29 lines verbatim in candle (0%)
+docs/design-notes/2026-11-29-cuda-context-per-device.md	own		no lineage; 0 of 24 lines verbatim in candle (0%)
 docs/design/facade-inversion-recipe.md	own		no lineage; 0 of 216 lines verbatim in candle (0%)
 docs/design/gaps-status-conversion-table.md	own		no lineage; 0 of 80 lines verbatim in candle (0%)
 docs/design/gaps-status-vocabulary.md	own		no lineage; 0 of 213 lines verbatim in candle (0%)
@@ -681,7 +682,7 @@ fuel-dispatch/tests/bit_stable_coverage_flip.rs	own		no lineage; 4 of 610 lines 
 fuel-dispatch/tests/cuda_iota_live.rs	own		no lineage; 1 of 44 lines verbatim in candle (2%)
 fuel-dispatch/tests/fkc_clause_coverage.rs	own		no lineage; 1 of 209 lines verbatim in candle (0%)
 fuel-dispatch/tests/fkc_prose_clause_coverage.rs	own		no lineage; 0 of 158 lines verbatim in candle (0%)
-fuel-dispatch/tests/kiss_clause_ledger.rs	own		no lineage; 2 of 519 lines verbatim in candle (0%)
+fuel-dispatch/tests/kiss_clause_ledger.rs	own		no lineage; 2 of 525 lines verbatim in candle (0%)
 fuel-dispatch/tests/kiss_derivation_vectors.rs	own		no lineage; 2 of 384 lines verbatim in candle (1%)
 fuel-dispatch/tests/kiss_signed_zero_tie_conformance.rs	own		no lineage; 0 of 136 lines verbatim in candle (0%)
 fuel-dispatch/tests/kiss_structure_key_byte_match.rs	own		no lineage; 0 of 729 lines verbatim in candle (0%)
