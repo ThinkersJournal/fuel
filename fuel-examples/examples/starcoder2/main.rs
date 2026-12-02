@@ -12,7 +12,7 @@ use fuel::lazy::{WeightStorage, load_tensor_as_f32, load_transposed_matrix_prese
 use fuel::lazy_starcoder2::{
     StarCoder2Config, StarCoder2LayerWeights, StarCoder2Model, StarCoder2Weights,
 };
-use hf_hub::{Repo, RepoType, api::sync::Api};
+use fuel_hub::{Repo, RepoType, api::sync::Api};
 use tokenizers::Tokenizer;
 
 #[derive(Parser, Debug)]

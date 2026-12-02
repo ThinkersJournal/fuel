@@ -87,10 +87,10 @@ pub fn main() -> Result<()> {
 
     let model_file = match args.model {
         None => {
-            let api = hf_hub::api::sync::Api::new()?;
-            let api = api.repo(hf_hub::Repo::with_revision(
+            let api = fuel_hub::api::sync::Api::new()?;
+            let api = api.repo(fuel_hub::Repo::with_revision(
                 "Salesforce/blip-image-captioning-large".to_string(),
-                hf_hub::RepoType::Model,
+                fuel_hub::RepoType::Model,
                 "refs/pr/18".to_string(),
             ));
             api.get("model.safetensors")?
@@ -99,7 +99,7 @@ pub fn main() -> Result<()> {
     };
     let tokenizer = match args.tokenizer {
         None => {
-            let api = hf_hub::api::sync::Api::new()?;
+            let api = fuel_hub::api::sync::Api::new()?;
             let api = api.model("Salesforce/blip-image-captioning-large".to_string());
             api.get("tokenizer.json")?
         }

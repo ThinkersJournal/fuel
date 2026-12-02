@@ -226,7 +226,7 @@ fn main() -> Result<()> {
     }
 
     let device = Device::cpu();
-    let api = hf_hub::api::sync::Api::new()?;
+    let api = fuel_hub::api::sync::Api::new()?;
     let mmdit_cfg = mmdit_config_for(&model_id);
 
     // ---- Resolve checkpoint paths -----------------------------------
@@ -235,7 +235,7 @@ fn main() -> Result<()> {
     // MMDiT as a top-level monolithic file. We pull all three CLIP /
     // T5 files plus the matching MMDiT file. The MMDiT file naming
     // varies by which SD 3.5 variant the user pointed `--model-id` at.
-    let repo = api.repo(hf_hub::Repo::model(model_id.clone()));
+    let repo = api.repo(fuel_hub::Repo::model(model_id.clone()));
     println!("Resolving safetensors from `{model_id}`…");
     let clip_l_file = repo.get("text_encoders/clip_l.safetensors")?;
     let clip_g_file = repo.get("text_encoders/clip_g.safetensors")?;

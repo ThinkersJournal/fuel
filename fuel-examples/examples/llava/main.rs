@@ -34,7 +34,7 @@ use fuel::lazy_llava::{HFLlavaConfig, LlavaModel, LlavaWeights, select_best_reso
 use fuel::safetensors::MmapedSafetensors;
 use fuel::{Device, Shape};
 
-use hf_hub::{Repo, RepoType, api::sync::Api};
+use fuel_hub::{Repo, RepoType, api::sync::Api};
 use tokenizers::Tokenizer;
 
 #[derive(Parser, Debug)]

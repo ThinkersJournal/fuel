@@ -630,7 +630,7 @@ impl SdTextEncoder {
         repo_id: &str,
         config: ClipTextConfig,
     ) -> fuel_ir::error::Result<Self> {
-        let api = hf_hub::api::sync::Api::new()
+        let api = fuel_hub::api::sync::Api::new()
             .map_err(|e| fuel_ir::error::Error::Msg(format!("hf-hub api init: {e}")))?;
         let repo = api.model(repo_id.to_string());
         // Diffusers repos ship one safetensors per subcomponent; SD 1.5
@@ -691,7 +691,7 @@ impl SdTextTokenizer {
         // laion mirror is the default fallback — it's the canonical
         // CLIP-L tokenizer and interchangeable with the one SD was
         // trained against.
-        let api = hf_hub::api::sync::Api::new()
+        let api = fuel_hub::api::sync::Api::new()
             .map_err(|e| fuel_ir::error::Error::Msg(format!("hf-hub api init: {e}")))?;
         let repo = api.model("laion/CLIP-ViT-L-14-laion2B-s32B-b82K".to_string());
         let path = repo

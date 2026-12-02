@@ -187,7 +187,7 @@ async fn main() -> anyhow::Result<()> {
     let device = Device::cpu();
 
     let start = std::time::Instant::now();
-    let api = hf_hub::api::tokio::Api::new()?;
+    let api = fuel_hub::Api::new()?;
     let (model_id, revision) = match args.model_id {
         Some(model_id) => (model_id.to_string(), None),
         None => (
@@ -200,18 +200,18 @@ async fn main() -> anyhow::Result<()> {
         (None, Some(r)) => r.to_string(),
         (None, None) => "main".to_string(),
     };
-    let repo = api.repo(hf_hub::Repo::with_revision(
+    let repo = api.repo(fuel_hub::Repo::with_revision(
         model_id,
-        hf_hub::RepoType::Model,
+        fuel_hub::RepoType::Model,
         revision,
     ));
     let model_file = match args.model_file {
         Some(m) => m.into(),
-        None => repo.get("model.safetensors").await?,
+        None => repo.get("model.safetensors")?,
     };
     let tokenizer = match args.tokenizer_file {
         Some(m) => m.into(),
-        None => repo.get("tokenizer.json").await?,
+        None => repo.get("tokenizer.json")?,
     };
     println!("retrieved the files in {:?}", start.elapsed());
     let tokenizer = Tokenizer::from_file(tokenizer).map_err(E::msg)?;

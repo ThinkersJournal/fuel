@@ -10,7 +10,7 @@ use std::sync::Arc;
 
 use fuel::lazy::{WeightStorage, load_tensor_as_f32, load_transposed_matrix_preserve_dtype};
 use fuel::lazy_olmo::{OlmoConfig, OlmoLayerWeights, OlmoModel, OlmoWeights};
-use hf_hub::{Repo, RepoType, api::sync::Api};
+use fuel_hub::{Repo, RepoType, api::sync::Api};
 use tokenizers::Tokenizer;
 
 #[derive(Clone, Copy, Debug, ValueEnum, PartialEq, Eq)]

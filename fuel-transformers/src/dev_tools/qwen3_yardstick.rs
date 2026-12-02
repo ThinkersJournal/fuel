@@ -154,11 +154,11 @@ pub fn qwen3_cfg_from_gguf(mc: &MmapedContent) -> anyhow::Result<Qwen3Config> {
 /// builds the model. Needs network on an empty cache — only called from
 /// the `qwen3_yardstick_tool` example and the cache-gated tests.
 pub fn load_model() -> anyhow::Result<(QuantizedQwen3Model, tokenizers::Tokenizer, Qwen3Config)> {
-    let api = hf_hub::api::sync::Api::new()?;
+    let api = fuel_hub::api::sync::Api::new()?;
     let model_path: PathBuf = api
-        .repo(hf_hub::Repo::with_revision(
+        .repo(fuel_hub::Repo::with_revision(
             MODEL_REPO.to_string(),
-            hf_hub::RepoType::Model,
+            fuel_hub::RepoType::Model,
             MODEL_REVISION.to_string(),
         ))
         .get(MODEL_FILE)?;

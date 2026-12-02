@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
-use hf_hub::{
+use fuel_hub::{
     Repo, RepoType,
     api::sync::{Api, ApiRepo},
 };
@@ -20,7 +20,7 @@ use std::fs::File;
 /// # Example
 /// ```no_run
 /// use fuel_datasets::hub::{from_hub, FileReader};  // Re-exported trait
-/// let api = hf_hub::api::sync::Api::new().unwrap();
+/// let api = fuel_hub::api::sync::Api::new().unwrap();
 /// let files = from_hub(&api, "hf-internal-testing/dummy_image_text_data".to_string()).unwrap();
 /// let num_rows = files[0].metadata().file_metadata().num_rows();
 /// ```
@@ -29,7 +29,7 @@ pub use parquet::file::reader::FileReader;
 #[derive(thiserror::Error, Debug)]
 pub enum Error {
     #[error("ApiError : {0}")]
-    ApiError(#[from] hf_hub::api::sync::ApiError),
+    ApiError(#[from] fuel_hub::api::sync::ApiError),
 
     #[error("IoError : {0}")]
     IoError(#[from] std::io::Error),
@@ -54,7 +54,7 @@ fn sibling_to_parquet(
 /// # Example
 /// ```no_run
 /// use fuel_datasets::hub::{from_hub, FileReader};
-/// let api = hf_hub::api::sync::Api::new().unwrap();
+/// let api = fuel_hub::api::sync::Api::new().unwrap();
 /// let readers = from_hub(&api, "hf-internal-testing/dummy_image_text_data".to_string()).unwrap();
 /// let metadata = readers[0].metadata();
 /// assert_eq!(metadata.file_metadata().num_rows(), 20);
@@ -66,12 +66,10 @@ pub fn from_hub(api: &Api, dataset_id: String) -> Result<Vec<SerializedFileReade
         "refs/convert/parquet".to_string(),
     );
     let repo = api.repo(repo);
-    let info = repo.info()?;
-
-    info.siblings
+    repo.list_files()?
         .into_iter()
-        .filter(|s| s.rfilename.ends_with(".parquet"))
-        .map(|s| sibling_to_parquet(&s.rfilename, &repo))
+        .filter(|f| f.ends_with(".parquet"))
+        .map(|f| sibling_to_parquet(&f, &repo))
         .collect()
 }
 

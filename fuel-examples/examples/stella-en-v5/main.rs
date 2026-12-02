@@ -19,7 +19,7 @@ use fuel::lazy::{
 };
 use fuel::lazy_qwen2::{Qwen2Config, Qwen2Weights};
 use fuel::lazy_stella_v5::{StellaEmbedDim, StellaV5Config, StellaV5Model, StellaV5Weights};
-use hf_hub::{Repo, api::sync::Api};
+use fuel_hub::{Repo, api::sync::Api};
 use std::sync::Arc;
 use tokenizers::{PaddingDirection, PaddingParams, PaddingStrategy, Tokenizer};
 

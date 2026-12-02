@@ -87,7 +87,7 @@ pub fn main() -> Result<()> {
     let args = Args::parse();
 
     let model_name = args.which.model_name();
-    let api = hf_hub::api::sync::Api::new()?;
+    let api = fuel_hub::api::sync::Api::new()?;
     let api = api.model(model_name);
     if args.use_pth {
         anyhow::bail!("--use-pth is not supported by the lazy MobileCLIP loader");

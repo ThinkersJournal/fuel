@@ -27,7 +27,7 @@ use std::path::PathBuf;
 
 use anyhow::{Error as E, Result, bail};
 use clap::{ArgGroup, Parser, ValueEnum};
-use hf_hub::{Repo, RepoType, api::sync::Api};
+use fuel_hub::{Repo, RepoType, api::sync::Api};
 use tokenizers::Tokenizer;
 
 use fuel::lazy_debertav2::{

@@ -95,7 +95,7 @@ impl Args {
         let tokenizer_path = match &self.tokenizer {
             Some(config) => std::path::PathBuf::from(config),
             None => {
-                let api = hf_hub::api::sync::Api::new()?;
+                let api = fuel_hub::api::sync::Api::new()?;
                 let repo = match self.which {
                     Which::Q2k9b => "THUDM/GLM-4-9B-0414",
                     Which::Q2k32b => "THUDM/GLM-4-32B-0414",
@@ -135,10 +135,10 @@ impl Args {
                         "main",
                     ),
                 };
-                let api = hf_hub::api::sync::Api::new()?;
-                api.repo(hf_hub::Repo::with_revision(
+                let api = fuel_hub::api::sync::Api::new()?;
+                api.repo(fuel_hub::Repo::with_revision(
                     repo.to_string(),
-                    hf_hub::RepoType::Model,
+                    fuel_hub::RepoType::Model,
                     revision.to_string(),
                 ))
                 .get(filename)?

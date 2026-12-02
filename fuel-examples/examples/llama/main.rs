@@ -14,8 +14,8 @@ use anyhow::{Error as E, Result, bail};
 use clap::{Parser, ValueEnum};
 
 use fuel::lazy_llama_full::{Llama3Model, LlamaEosToks, LlamaFullConfig, build_llama3_model};
+use fuel_hub::{Repo, RepoType, api::sync::Api};
 use fuel_model_llama::{LlamaConfig, LlamaModel, LlamaWeights};
-use hf_hub::{Repo, RepoType, api::sync::Api};
 use std::io::Write;
 
 const EOS_TOKEN: &str = "</s>";

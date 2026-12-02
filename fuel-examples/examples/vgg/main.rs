@@ -183,7 +183,7 @@ pub fn main() -> anyhow::Result<()> {
         &device,
     )?;
 
-    let api = hf_hub::api::sync::Api::new()?;
+    let api = fuel_hub::api::sync::Api::new()?;
     let api = api.model(args.which.hf_repo().to_string());
     let model_file = api.get("model.safetensors")?;
 

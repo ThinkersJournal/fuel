@@ -29,7 +29,7 @@ use std::io::Write;
 use fuel::lazy_rwkv_tokenizer::Tokenizer;
 use fuel::lazy_rwkv5::{Rwkv5Config, Rwkv5Model, Rwkv5Weights};
 use fuel::lazy_rwkv7::{Rwkv7Config, Rwkv7Model, Rwkv7Weights};
-use hf_hub::{Repo, RepoType, api::sync::Api};
+use fuel_hub::{Repo, RepoType, api::sync::Api};
 
 /// One decode step for whichever RWKV variant was selected: takes the token
 /// history and returns the logits row. Boxed because the variants are

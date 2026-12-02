@@ -14,7 +14,7 @@ use clap::Parser;
 
 use fuel::lazy::{WeightStorage, load_tensor_as_f32, load_transposed_matrix_preserve_dtype};
 use fuel::lazy_mpt::{MptConfig, MptLayerWeights, MptModel, MptWeights};
-use hf_hub::{Repo, RepoType, api::sync::Api};
+use fuel_hub::{Repo, RepoType, api::sync::Api};
 use std::sync::Arc;
 use tokenizers::Tokenizer;
 

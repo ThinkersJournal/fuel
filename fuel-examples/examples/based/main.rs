@@ -9,7 +9,7 @@ use clap::{Parser, ValueEnum};
 use fuel::lazy_based::{
     BasedConfig, BasedLinearAttentionParams, BasedModel, BasedSlidingWindowParams, BasedWeights,
 };
-use hf_hub::{Repo, RepoType, api::sync::Api};
+use fuel_hub::{Repo, RepoType, api::sync::Api};
 use std::io::Write;
 use tokenizers::Tokenizer;
 

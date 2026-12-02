@@ -101,7 +101,7 @@ fn config_and_specials(
 }
 
 pub fn main() -> anyhow::Result<()> {
-    use hf_hub::api::sync::Api;
+    use fuel_hub::api::sync::Api;
     let args = Args::parse();
 
     if args.quantized {
@@ -173,37 +173,37 @@ pub fn main() -> anyhow::Result<()> {
         None => {
             let api = Api::new()?;
             let api = match (args.which, args.language_pair) {
-                (Which::Base, LanguagePair::FrEn) => api.repo(hf_hub::Repo::with_revision(
+                (Which::Base, LanguagePair::FrEn) => api.repo(fuel_hub::Repo::with_revision(
                     "Helsinki-NLP/opus-mt-fr-en".to_string(),
-                    hf_hub::RepoType::Model,
+                    fuel_hub::RepoType::Model,
                     "refs/pr/4".to_string(),
                 )),
                 (Which::Big, LanguagePair::FrEn) => {
                     api.model("Helsinki-NLP/opus-mt-tc-big-fr-en".to_string())
                 }
-                (Which::Base, LanguagePair::EnZh) => api.repo(hf_hub::Repo::with_revision(
+                (Which::Base, LanguagePair::EnZh) => api.repo(fuel_hub::Repo::with_revision(
                     "Helsinki-NLP/opus-mt-en-zh".to_string(),
-                    hf_hub::RepoType::Model,
+                    fuel_hub::RepoType::Model,
                     "refs/pr/13".to_string(),
                 )),
-                (Which::Base, LanguagePair::EnHi) => api.repo(hf_hub::Repo::with_revision(
+                (Which::Base, LanguagePair::EnHi) => api.repo(fuel_hub::Repo::with_revision(
                     "Helsinki-NLP/opus-mt-en-hi".to_string(),
-                    hf_hub::RepoType::Model,
+                    fuel_hub::RepoType::Model,
                     "refs/pr/3".to_string(),
                 )),
-                (Which::Base, LanguagePair::EnEs) => api.repo(hf_hub::Repo::with_revision(
+                (Which::Base, LanguagePair::EnEs) => api.repo(fuel_hub::Repo::with_revision(
                     "Helsinki-NLP/opus-mt-en-es".to_string(),
-                    hf_hub::RepoType::Model,
+                    fuel_hub::RepoType::Model,
                     "refs/pr/4".to_string(),
                 )),
-                (Which::Base, LanguagePair::EnFr) => api.repo(hf_hub::Repo::with_revision(
+                (Which::Base, LanguagePair::EnFr) => api.repo(fuel_hub::Repo::with_revision(
                     "Helsinki-NLP/opus-mt-en-fr".to_string(),
-                    hf_hub::RepoType::Model,
+                    fuel_hub::RepoType::Model,
                     "refs/pr/9".to_string(),
                 )),
-                (Which::Base, LanguagePair::EnRu) => api.repo(hf_hub::Repo::with_revision(
+                (Which::Base, LanguagePair::EnRu) => api.repo(fuel_hub::Repo::with_revision(
                     "Helsinki-NLP/opus-mt-en-ru".to_string(),
-                    hf_hub::RepoType::Model,
+                    fuel_hub::RepoType::Model,
                     "refs/pr/7".to_string(),
                 )),
                 (Which::Big, lp) => {

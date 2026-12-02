@@ -112,7 +112,7 @@ impl Args {
         let tokenizer_path = match &self.tokenizer {
             Some(config) => std::path::PathBuf::from(config),
             None => {
-                let api = hf_hub::api::sync::Api::new()?;
+                let api = fuel_hub::api::sync::Api::new()?;
                 let api = api.model("hf-internal-testing/llama-tokenizer".to_string());
                 api.get("tokenizer.json")?
             }
@@ -156,7 +156,7 @@ fn run_inference(args: &InferenceCmd, common_args: &Args) -> Result<()> {
     let config_path = match &args.config {
         Some(config) => std::path::PathBuf::from(config),
         None => {
-            let api = hf_hub::api::sync::Api::new()?;
+            let api = fuel_hub::api::sync::Api::new()?;
             println!("loading the model weights from {}", args.model_id);
             let api = api.model(args.model_id.clone());
             api.get(&args.which_model)?

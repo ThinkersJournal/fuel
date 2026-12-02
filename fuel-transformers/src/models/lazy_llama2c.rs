@@ -378,7 +378,7 @@ impl Llama2cModel {
     /// with single-file and sharded checkpoints (uses
     /// `model.safetensors.index.json` when present).
     pub fn from_hub(repo_id: &str) -> Result<Self> {
-        let api = hf_hub::api::sync::Api::new()
+        let api = fuel_hub::api::sync::Api::new()
             .map_err(|e| fuel_ir::error::Error::Msg(format!("hf-hub api init: {e}")))?;
         let repo = api.model(repo_id.to_string());
 

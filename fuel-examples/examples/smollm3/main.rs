@@ -8,8 +8,8 @@ use clap::Parser;
 use std::io::Write;
 
 use fuel::lazy_smollm3::{SmolLm3Config, SmolLm3Model, SmolLm3Weights};
+use fuel_hub::{Repo, RepoType, api::sync::Api};
 use fuel_model_llama::{LlamaConfig, LlamaWeights};
-use hf_hub::{Repo, RepoType, api::sync::Api};
 use tokenizers::Tokenizer;
 
 const DEFAULT_PROMPT: &str = "Write a Rust function to calculate the factorial of a given number.";

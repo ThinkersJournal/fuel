@@ -90,13 +90,13 @@ pub fn main() -> Result<()> {
     let model = match args.model {
         Some(model) => std::path::PathBuf::from(model),
         None => match args.which {
-            Which::SqueezeNet => hf_hub::api::sync::Api::new()?
+            Which::SqueezeNet => fuel_hub::api::sync::Api::new()?
                 .model("lmz/candle-onnx".into())
                 .get("squeezenet1.1-7.onnx")?,
-            Which::EfficientNet => hf_hub::api::sync::Api::new()?
+            Which::EfficientNet => fuel_hub::api::sync::Api::new()?
                 .model("onnx/EfficientNet-Lite4".into())
                 .get("efficientnet-lite4-11.onnx")?,
-            Which::EsrGan => hf_hub::api::sync::Api::new()?
+            Which::EsrGan => fuel_hub::api::sync::Api::new()?
                 .model("qualcomm/Real-ESRGAN-x4plus".into())
                 .get("Real-ESRGAN-x4plus.onnx")?,
         },

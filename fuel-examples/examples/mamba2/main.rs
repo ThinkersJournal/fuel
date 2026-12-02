@@ -10,7 +10,7 @@ use std::sync::Arc;
 
 use fuel::lazy::{WeightStorage, load_tensor_as_f32, load_transposed_matrix_preserve_dtype};
 use fuel::lazy_mamba2::{D_CONV, Mamba2Config, Mamba2LayerWeights, Mamba2Model, Mamba2Weights};
-use hf_hub::{Repo, RepoType, api::sync::Api};
+use fuel_hub::{Repo, RepoType, api::sync::Api};
 use tokenizers::Tokenizer;
 
 #[derive(Parser, ValueEnum, Clone, Copy, PartialEq, Eq, Debug)]

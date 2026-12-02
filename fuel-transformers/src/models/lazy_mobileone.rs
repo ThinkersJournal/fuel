@@ -632,7 +632,7 @@ impl MobileOneModel {
         filename: &str,
         config: MobileOneConfig,
     ) -> Result<Self> {
-        let api = hf_hub::api::sync::Api::new()
+        let api = fuel_hub::api::sync::Api::new()
             .map_err(|e| fuel_ir::error::Error::Msg(format!("hf-hub api init: {e}")))?;
         let repo = api.model(repo_id.to_string());
         let weights_path = repo.get(filename).map_err(|e| {

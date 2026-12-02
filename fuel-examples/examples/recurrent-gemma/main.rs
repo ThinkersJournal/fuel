@@ -11,7 +11,7 @@ use fuel::lazy_recurrent_gemma::{
     GemmaActivation, RecurrentGemmaConfig, RecurrentGemmaModel, RecurrentGemmaWeights,
     TemporalBlockType,
 };
-use hf_hub::{Repo, RepoType, api::sync::Api};
+use fuel_hub::{Repo, RepoType, api::sync::Api};
 use tokenizers::Tokenizer;
 
 #[derive(Clone, Debug, Copy, PartialEq, Eq, clap::ValueEnum)]

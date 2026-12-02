@@ -9,7 +9,7 @@ use clap::Parser;
 use std::io::Write;
 
 use fuel::lazy_falcon::{FalconConfig, FalconModel, FalconWeights};
-use hf_hub::{Repo, RepoType, api::sync::Api};
+use fuel_hub::{Repo, RepoType, api::sync::Api};
 use tokenizers::Tokenizer;
 
 #[derive(Parser, Debug)]

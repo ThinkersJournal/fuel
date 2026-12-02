@@ -238,7 +238,7 @@ pub fn main() -> anyhow::Result<()> {
     };
     let model_file = match args.model {
         None => {
-            let api = hf_hub::api::sync::Api::new()?;
+            let api = fuel_hub::api::sync::Api::new()?;
             let api = api.model(hf_repo.clone());
             api.get("model.safetensors")?
         }
@@ -246,7 +246,7 @@ pub fn main() -> anyhow::Result<()> {
     };
     let config_file = match args.config {
         None => {
-            let api = hf_hub::api::sync::Api::new()?;
+            let api = fuel_hub::api::sync::Api::new()?;
             let api = api.model(hf_repo.clone());
             api.get("config.json")?
         }
@@ -347,7 +347,7 @@ pub fn main() -> anyhow::Result<()> {
 pub fn get_tokenizer(hf_repo: &str, tokenizer: Option<String>) -> anyhow::Result<Tokenizer> {
     let tokenizer = match tokenizer {
         None => {
-            let api = hf_hub::api::sync::Api::new()?;
+            let api = fuel_hub::api::sync::Api::new()?;
             let api = api.model(hf_repo.to_string());
             api.get("tokenizer.json")?
         }

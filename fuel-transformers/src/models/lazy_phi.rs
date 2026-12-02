@@ -564,7 +564,7 @@ impl PhiModel {
     /// Download a Phi-2 checkpoint from the HuggingFace Hub and build
     /// a ready-to-forward `PhiModel`.
     pub fn from_hub(repo_id: &str) -> Result<Self> {
-        let api = hf_hub::api::sync::Api::new()
+        let api = fuel_hub::api::sync::Api::new()
             .map_err(|e| fuel_ir::error::Error::Msg(format!("hf-hub api init: {e}")))?;
         let repo = api.model(repo_id.to_string());
 

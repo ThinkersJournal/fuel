@@ -3,8 +3,8 @@
 //!
 //! The files can be obtained from the following link:
 //! <http://yann.lecun.com/exdb/mnist/>
+use fuel_hub::{Repo, RepoType, api::sync::Api};
 use fuel_ir::{error::Error, error::Result};
-use hf_hub::{Repo, RepoType, api::sync::Api};
 use parquet::file::reader::{FileReader, SerializedFileReader};
 use std::fs::File;
 use std::io::{self, BufReader, Read};

@@ -7,8 +7,8 @@ use anyhow::{Error as E, Result};
 use clap::Parser;
 
 use fuel::lazy_mistral::{MistralConfig, MistralModel, MistralWeights};
+use fuel_hub::{Repo, RepoType, api::sync::Api};
 use fuel_model_llama::{LlamaConfig, LlamaWeights};
-use hf_hub::{Repo, RepoType, api::sync::Api};
 use std::io::Write;
 use tokenizers::Tokenizer;
 

@@ -15,7 +15,7 @@ use fuel::lazy_pixtral::{
     PixtralWeights,
 };
 use fuel::{Device, Shape};
-use hf_hub::{Repo, RepoType, api::sync::Api};
+use fuel_hub::{Repo, RepoType, api::sync::Api};
 use tokenizers::Tokenizer;
 
 #[derive(Parser, Debug)]

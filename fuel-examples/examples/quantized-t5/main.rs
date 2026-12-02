@@ -9,7 +9,7 @@ use anyhow::{Error as E, Result};
 use clap::{Parser, ValueEnum};
 use fuel::lazy_quantized_t5::QuantizedT5Model;
 use fuel::lazy_t5::{T5Activation, T5Config};
-use hf_hub::{Repo, RepoType, api::sync::Api, api::sync::ApiRepo};
+use fuel_hub::{Repo, RepoType, api::sync::Api, api::sync::ApiRepo};
 use tokenizers::Tokenizer;
 
 #[derive(Clone, Debug, Copy, ValueEnum)]

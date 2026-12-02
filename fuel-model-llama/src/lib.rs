@@ -3436,7 +3436,7 @@ impl LlamaTokenizer {
     /// Load a tokenizer from a HuggingFace repo. Downloads
     /// `tokenizer.json` and calls [`Self::from_file`].
     pub fn from_hub(repo_id: &str) -> fuel_ir::error::Result<Self> {
-        let api = hf_hub::api::sync::Api::new()
+        let api = fuel_hub::api::sync::Api::new()
             .map_err(|e| fuel_ir::error::Error::Msg(format!("hf-hub api init: {e}")))?;
         let repo = api.model(repo_id.to_string());
         let path = repo
@@ -3974,7 +3974,7 @@ impl LlamaModel {
 }
 impl LlamaModel {
     /// Download a LLaMA-architecture model from the HuggingFace Hub and
-    /// return a fully assembled `LlamaModel`. Uses `hf_hub::sync` for
+    /// return a fully assembled `LlamaModel`. Uses `fuel_hub::sync` for
     /// the downloads — blocking, with the usual `~/.cache/huggingface`
     /// caching semantics.
     ///
@@ -3989,12 +3989,12 @@ impl LlamaModel {
     /// - every shard in the index (if sharded)
     ///
     /// It does NOT download the tokenizer or any other files. Wire the
-    /// tokenizer separately via `hf_hub::api::sync::ApiRepo::get`.
+    /// tokenizer separately via `fuel_hub::api::sync::ApiRepo::get`.
     ///
     /// For a 70B model this function will download ~150GB. The cache
     /// is persistent so subsequent calls are instant.
     pub fn from_hub(repo_id: &str) -> fuel_ir::error::Result<Self> {
-        let api = hf_hub::api::sync::Api::new()
+        let api = fuel_hub::api::sync::Api::new()
             .map_err(|e| fuel_ir::error::Error::Msg(format!("hf-hub api init: {e}")))?;
         let repo = api.model(repo_id.to_string());
 

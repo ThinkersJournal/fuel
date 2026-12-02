@@ -24,7 +24,7 @@
 
 use anyhow::{Error as E, Result};
 use clap::Parser;
-use hf_hub::api::sync::Api;
+use fuel_hub::api::sync::Api;
 use tokenizers::Tokenizer;
 
 use fuel::lazy_z_image::{

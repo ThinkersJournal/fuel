@@ -70,7 +70,7 @@ pub fn main() -> anyhow::Result<()> {
 
     let model_file = match args.model {
         None => {
-            let api = hf_hub::api::sync::Api::new()?;
+            let api = fuel_hub::api::sync::Api::new()?;
             let api = api.model("google/vit-base-patch16-224".into());
             api.get("model.safetensors")?
         }

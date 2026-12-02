@@ -11,7 +11,7 @@ use fuel::lazy_gemma::GemmaActivation;
 use fuel::lazy_gemma4_text::{
     Gemma4LayerType, Gemma4TextConfig, Gemma4TextModel, Gemma4TextWeights,
 };
-use hf_hub::{Repo, RepoType, api::sync::Api};
+use fuel_hub::{Repo, RepoType, api::sync::Api};
 use tokenizers::Tokenizer;
 
 #[derive(Parser, Debug)]

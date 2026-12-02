@@ -10,8 +10,8 @@ use fuel_examples::token_output_stream::TokenOutputStream;
 
 use fuel::DType;
 use fuel::lazy_phi::PhiModel;
+use fuel_hub::{Repo, RepoType, api::sync::Api};
 use fuel_transformers::generation::LogitsProcessor;
-use hf_hub::{Repo, RepoType, api::sync::Api};
 use tokenizers::Tokenizer;
 
 struct TextGeneration {

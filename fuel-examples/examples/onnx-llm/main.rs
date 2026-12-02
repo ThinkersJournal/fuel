@@ -7,7 +7,7 @@ use anyhow::Result;
 use clap::{Parser, ValueEnum};
 use fuel::Device;
 use fuel::lazy::Tensor;
-use hf_hub::api::sync::Api;
+use fuel_hub::api::sync::Api;
 use serde::Deserialize;
 use std::io::Write;
 use std::sync::Arc;

@@ -13,7 +13,7 @@ use clap::Parser;
 use fuel::Shape;
 use fuel::lazy::{Tensor, load_tensor_as_f32, load_transposed_matrix};
 use fuel::lazy_bert::{BertConfig, BertModel, BertWeights};
-use hf_hub::{Repo, RepoType, api::sync::Api};
+use fuel_hub::{Repo, RepoType, api::sync::Api};
 use tokenizers::Tokenizer;
 
 #[derive(Parser, Debug)]

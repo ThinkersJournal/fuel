@@ -88,7 +88,7 @@ impl Args {
         let tokenizer_path = match &self.tokenizer {
             Some(config) => std::path::PathBuf::from(config),
             None => {
-                let api = hf_hub::api::sync::Api::new()?;
+                let api = fuel_hub::api::sync::Api::new()?;
                 let repo = "google/gemma-3-4b-it";
                 println!("DEBUG: Downloading tokenizer from {repo}");
                 let api = api.model(repo.to_string());
@@ -111,10 +111,10 @@ impl Args {
                         "gemma-3-4b-it-q4_0.gguf",
                     ),
                 };
-                let api = hf_hub::api::sync::Api::new()?;
-                api.repo(hf_hub::Repo::with_revision(
+                let api = fuel_hub::api::sync::Api::new()?;
+                api.repo(fuel_hub::Repo::with_revision(
                     repo.to_string(),
-                    hf_hub::RepoType::Model,
+                    fuel_hub::RepoType::Model,
                     "main".to_string(),
                 ))
                 .get(filename)?

@@ -62,11 +62,11 @@ pub fn main() -> Result<()> {
     let args = Args::parse();
     let model_file = match args.model {
         None => {
-            let api = hf_hub::api::sync::Api::new()?;
+            let api = fuel_hub::api::sync::Api::new()?;
 
-            let api = api.repo(hf_hub::Repo::with_revision(
+            let api = api.repo(fuel_hub::Repo::with_revision(
                 "openai/clip-vit-base-patch32".to_string(),
-                hf_hub::RepoType::Model,
+                fuel_hub::RepoType::Model,
                 "refs/pr/15".to_string(),
             ));
 
@@ -189,10 +189,10 @@ fn argmax_u32(tokens: &[u32]) -> usize {
 pub fn get_tokenizer(tokenizer: Option<String>) -> Result<Tokenizer> {
     let tokenizer = match tokenizer {
         None => {
-            let api = hf_hub::api::sync::Api::new()?;
-            let api = api.repo(hf_hub::Repo::with_revision(
+            let api = fuel_hub::api::sync::Api::new()?;
+            let api = api.repo(fuel_hub::Repo::with_revision(
                 "openai/clip-vit-base-patch32".to_string(),
-                hf_hub::RepoType::Model,
+                fuel_hub::RepoType::Model,
                 "refs/pr/15".to_string(),
             ));
             api.get("tokenizer.json")?

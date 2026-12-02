@@ -178,7 +178,7 @@ pub fn save_image_resize<P: AsRef<std::path::Path>>(
 
 /// Loads the safetensors files for a model from the hub based on a json index file.
 pub fn hub_load_safetensors(
-    repo: &hf_hub::api::sync::ApiRepo,
+    repo: &fuel_hub::api::sync::ApiRepo,
     json_file: &str,
 ) -> Result<Vec<std::path::PathBuf>> {
     let json_file = repo.get(json_file).map_err(fuel::Error::wrap)?;
