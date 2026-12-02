@@ -51,4 +51,8 @@ Three real GGUF files, first 4,000,000 bytes each (header, metadata and tensor-i
 - Tensor names, bert: `token_embd.weight`, `position_embd.weight`, `token_types.weight`, `token_embd_norm.{weight,bias}`; per block `blk.N.attn_{q,k,v}.{weight,bias}`, `attn_output.{weight,bias}`, `attn_output_norm.{weight,bias}`, `ffn_up.{weight,bias}`, `ffn_down.{weight,bias}`, `layer_output_norm.{weight,bias}`. Weights f16 (type 1) or quantised, biases and norms f32 (type 0). Post-LN BERT: the `*_norm` after attention and after the FFN.
 - Established: a bert-arch loader needs no fused qkv and takes pooling from the key; nomic-bert (slice 3) differs in fused qkv, gated FFN, no position table, RoPE.
 
+
+## Slice 1, measured (2026-12-02, CPU f32, bge-small-en-v1.5 f16)
+`BertGguf` (fuel-transformers `lazy_bert`) against Ollama 0.40.17 on the same GGUF blob (sha256 `f0b2fef971e8...9bae999`), 32 sentences (up to 36 tokens, one sequence at a time): cos min 0.9999991, max element gap 4.6e-4, the reference repeats itself exactly. Sabotages: mean for CLS cos 0.930..0.967; first token dropped 0.637..0.995; last-token for CLS is NOT discriminating (this model's [CLS] and [SEP] states coincide). Test `bert_gguf_parity.rs` (6 of the cases as a fixture, threshold 0.9999). NOT done: batching and masks, f16 weights kept as f16, CUDA/Vulkan, other families, `Architecture::Bert` in the loaders enum.
+
 — lane: fuel
