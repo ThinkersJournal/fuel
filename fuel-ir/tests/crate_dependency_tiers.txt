@@ -128,6 +128,7 @@ fuel-kernels-source	20	kernels
 fuel-backend-contract	30	contracts
 fuel-correctness-fixtures	30	contracts
 fuel-formats	30	IO / formats
+fuel-hub	30	IO / formats
 
 fuel-graph	40	foundation
 fuel-quantized	40	foundation

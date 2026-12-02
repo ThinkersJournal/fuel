@@ -62,10 +62,11 @@ CireSnave asked whether Fuel should remove the candle code it still carries so t
 | `fuel-cuda-dispatch` | 89 |  |  |  |  | 86 |  | 3 |
 | `fuel-datasets` | 13 |  | 7 |  |  | 3 |  | 3 |
 | `fuel-dispatch` | 211 |  |  | 1 |  | 207 |  | 3 |
-| `fuel-examples` | 247 | 56 | 161 | 20 |  | 10 |  |  |
+| `fuel-examples` | 247 | 56 | 159 | 21 |  | 11 |  |  |
 | `fuel-formats` | 12 |  | 2 | 3 |  | 4 |  | 3 |
 | `fuel-graph` | 42 |  |  | 3 |  | 36 |  | 3 |
 | `fuel-hardware` | 11 |  | 1 |  |  | 7 |  | 3 |
+| `fuel-hub` | 5 |  | 1 |  |  | 1 |  | 3 |
 | `fuel-inference` | 26 |  |  | 2 |  | 21 |  | 3 |
 | `fuel-ir` | 66 |  | 6 | 8 |  | 49 |  | 3 |
 | `fuel-kernels-source` | 41 |  |  | 2 |  | 36 |  | 3 |
@@ -96,5 +97,5 @@ CireSnave asked whether Fuel should remove the candle code it still carries so t
 | `fuel-vulkan-dispatch` | 47 |  |  |  |  | 44 |  | 3 |
 | `fuel-vulkan-kernels` | 192 |  |  |  |  | 4 | 185 | 3 |
 | `scripts` | 81 |  |  | 1 |  | 80 |  |  |
-| **all** | **2051** | **109** | **217** | **260** | **4** | **1151** | **190** | **120** |
+| **all** | **2056** | **109** | **216** | **261** | **4** | **1153** | **190** | **123** |
 <!-- provenance-summary:end -->
