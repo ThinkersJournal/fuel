@@ -4244,6 +4244,15 @@ mod hub_tests {
 #[cfg(test)]
 mod generate_tests {
     use super::*;
+    /// ONE CUDA context for the whole test process (GAP-420 probe): every context-creating test
+    /// used to build its own `CudaDevice`, and a process with nine contexts exited non-zero (GAP-420).
+    #[cfg(feature = "cuda")]
+    fn shared_cuda0() -> Result<fuel_cuda_backend::CudaDevice, String> {
+        static DEV: std::sync::OnceLock<Result<fuel_cuda_backend::CudaDevice, String>> =
+            std::sync::OnceLock::new();
+        DEV.get_or_init(|| fuel_cuda_backend::CudaDevice::new(0).map_err(|e| format!("{e:?}")))
+            .clone()
+    }
 
     /// Same tiny-weight helper as the llama_tests module, duplicated
     /// here to keep these tests self-contained.
@@ -5677,7 +5686,7 @@ mod generate_tests {
             .expect("cpu bf16 decode");
 
         // CUDA device or skip cleanly.
-        let cuda = match fuel_cuda_backend::CudaDevice::new(0) {
+        let cuda = match shared_cuda0() {
             Ok(d) => d,
             Err(e) => {
                 return fuel_test_support::hardware::skip(
@@ -5746,8 +5755,7 @@ mod generate_tests {
         // is synchronized the event reports done, and the ledger takes back exactly that op's estimate.
         {
             use fuel_dispatch::dispatch::{BacklogLedger, backlog_estimate_ns};
-            let dev =
-                fuel_cuda_backend::CudaDevice::new(0).expect("a second handle on CUDA device 0");
+            let dev = shared_cuda0().expect("a second handle on CUDA device 0");
             let bytes = fuel_cuda_backend::CudaStorageBytes::alloc(&dev, 256).expect("alloc 256 B");
             let ev = bytes
                 .record_completion_event()
@@ -5909,7 +5917,7 @@ mod generate_tests {
             norm_eps: 1e-5,
             rope_base: 10000.0,
         };
-        let dev: Device = match fuel_cuda_backend::CudaDevice::new(0) {
+        let dev: Device = match shared_cuda0() {
             Ok(d) => d.into(),
             Err(e) => {
                 return fuel_test_support::hardware::skip(
@@ -6234,7 +6242,7 @@ mod generate_tests {
             norm_eps: 1e-5,
             rope_base: 10000.0,
         };
-        let dev: Device = match fuel_cuda_backend::CudaDevice::new(0) {
+        let dev: Device = match shared_cuda0() {
             Ok(d) => d.into(),
             Err(e) => {
                 return fuel_test_support::hardware::skip(
@@ -6435,7 +6443,7 @@ mod generate_tests {
         };
 
         // CUDA device or skip cleanly.
-        let cuda = match fuel_cuda_backend::CudaDevice::new(0) {
+        let cuda = match shared_cuda0() {
             Ok(d) => d,
             Err(e) => {
                 return fuel_test_support::hardware::skip(
@@ -7571,7 +7579,7 @@ mod generate_tests {
             weights: make_tiny_weights_bf16(&cfg),
         };
 
-        let cuda = match fuel_cuda_backend::CudaDevice::new(0) {
+        let cuda = match shared_cuda0() {
             Ok(d) => d,
             Err(e) => {
                 return fuel_test_support::hardware::skip(
@@ -7639,18 +7647,37 @@ mod generate_tests {
         );
         for branch in branches {
             let arms = g.node(branch).inputs.clone();
-            assert_eq!(arms.len(), 2, "2-arm branch (decomposed oracle + flash)");
-            let flash = arms[1];
-            match &g.node(flash).op {
-                Op::Fused(fid, FusedOpParams::FlashAttn { .. }) => {
-                    assert_eq!(*fid, FusedOps::FLASH_ATTN, "arm 1 is FLASH_ATTN");
-                }
-                other => panic!("arm 1 must be Fused(FLASH_ATTN, ..), got {other:?}"),
-            }
+            // The optimizer's variant bake (`Graph::collapse_variant_branch`, commit
+            // f2547c09e) reduces a same-device Branch to its WINNING arm after the
+            // flash arm is offered, so the session graph holds either the 2-arm
+            // form (decomposed oracle + flash) or the 1-arm form (the flash arm
+            // won). Either way a FLASH_ATTN arm must be present, CUDA-pinned.
+            assert!(
+                (1..=2).contains(&arms.len()),
+                "Branch holds 1 (baked) or 2 (unbaked) arms, found {}",
+                arms.len(),
+            );
+            let flash = arms
+                .iter()
+                .copied()
+                .find(|&a| {
+                    matches!(
+                        &g.node(a).op,
+                        Op::Fused(fid, FusedOpParams::FlashAttn { .. })
+                            if *fid == FusedOps::FLASH_ATTN
+                    )
+                })
+                .unwrap_or_else(|| {
+                    panic!(
+                        "no Fused(FLASH_ATTN, ..) arm among {:?}: {:?}",
+                        arms,
+                        arms.iter().map(|&a| &g.node(a).op).collect::<Vec<_>>(),
+                    )
+                });
             assert_eq!(
                 g.target_backend(flash),
                 Some(BackendId::Cuda),
-                "arm 1 pinned to CUDA"
+                "the flash arm is pinned to CUDA"
             );
         }
     }
@@ -7781,7 +7808,7 @@ mod generate_tests {
 
         // CUDA device or skip cleanly (mirrors the live-GPU integration tests'
         // `dev_or_skip`).
-        let cuda = match fuel_cuda_backend::CudaDevice::new(0) {
+        let cuda = match shared_cuda0() {
             Ok(d) => d,
             Err(e) => {
                 return fuel_test_support::hardware::skip(
@@ -7977,7 +8004,7 @@ mod generate_tests {
             weights: make_tiny_weights_bf16(&cfg),
         };
 
-        let cuda = match fuel_cuda_backend::CudaDevice::new(0) {
+        let cuda = match shared_cuda0() {
             Ok(d) => d,
             Err(e) => {
                 return fuel_test_support::hardware::skip(
@@ -8753,7 +8780,7 @@ mod generate_tests {
         };
         // `Device::new_cuda` was retired; `cuda_backend::new_device` carries its
         // ergonomics (see that module's header).
-        let dev = match fuel_tensor::cuda_backend::new_device(0) {
+        let dev = match shared_cuda0().map(Device::from) {
             Ok(d) => d,
             Err(e) => {
                 return fuel_test_support::hardware::skip(
@@ -10226,7 +10253,7 @@ mod generate_tests {
             weights: make_tiny_weights(&cfg),
         };
 
-        let cuda = match fuel_cuda_backend::CudaDevice::new(0) {
+        let cuda = match shared_cuda0() {
             Ok(d) => d,
             Err(e) => {
                 return fuel_test_support::hardware::skip(
@@ -11140,7 +11167,7 @@ mod generate_tests {
             Some(m) => m,
             None => return,
         };
-        let cuda_device = match fuel_tensor::cuda_backend::new_device(0) {
+        let cuda_device = match shared_cuda0().map(Device::from) {
             Ok(d) => d,
             Err(e) => {
                 return fuel_test_support::hardware::skip(
@@ -11194,7 +11221,7 @@ mod generate_tests {
             Some(m) => m,
             None => return,
         };
-        let cuda_device = match fuel_tensor::cuda_backend::new_device(0) {
+        let cuda_device = match shared_cuda0().map(Device::from) {
             Ok(d) => d,
             Err(e) => {
                 return fuel_test_support::hardware::skip(
