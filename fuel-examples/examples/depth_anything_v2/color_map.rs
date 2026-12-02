@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
-use enterpolation::Generator;
+use enterpolation::Signal;
 use enterpolation::linear::ConstEquidistantLinear;
 use palette::LinSrgb;
 
@@ -26,9 +26,8 @@ impl SpectralRColormap {
     }
 
     fn get_color(&self, value: f32) -> LinSrgb {
-        // `gen` is a reserved keyword in edition 2024 — the raw identifier is
-        // required to call enterpolation's `Generator::gen`.
-        self.gradient.r#gen(value)
+        // enterpolation 0.3 renamed `Generator::gen` to `Signal::eval`.
+        self.gradient.eval(value)
     }
 
     /// Map a `height * width` grayscale plane to a `3 * height * width`

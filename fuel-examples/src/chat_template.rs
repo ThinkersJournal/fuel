@@ -342,7 +342,7 @@ impl ChatTemplate {
 
         let result = template
             .render(context! {
-                messages => messages,
+                messages => minijinja::value::Serde(messages),
                 add_generation_prompt => options.add_generation_prompt,
                 continue_final_message => options.continue_final_message,
                 enable_thinking => options.enable_thinking,

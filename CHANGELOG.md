@@ -3,6 +3,10 @@ This documents the main changes to the `fuel` workspace.
 
 > **0.42.0 is not a `main` version.** It is reserved for a seam-only crates.io release (`fuel-kernel-seam-types` and `fuel-kernel-seam` on `unpopped-vocab` ^0.43.2) cut from the branch `seam-vocab-043`. Versions on `main` go 0.41.x, then 0.43.0 (the vocabulary bump); do not stamp 0.42.0 on `main`.
 
+## v0.64.1 - 2026-12-02 (allocated by the gate; dependency majors, no public API change)
+
+- Dependencies: `minijinja` 3.1 and `enterpolation` 0.3 (used only inside `fuel-examples`, which has `publish = false`; no public item of any published crate names either), and `rstest` 0.29 (a dev dependency). No public API change. `docs/gaps.md` carries the provisional GAP-420 row.
+
 ## v0.64.0 - 2026-11-29 (PM-allocated; **BREAKING**: dependency types re-exposed move with their crates: baracuda alpha.242, fireline 0.14, unpopped-vocab 0.66, vulkane 0.36; manifest and lock only, no source change; written by pm-assist from the diff and the lane's READY)
 
 - **Dependency take (the one chain on 0.66):** the `baracuda-*` crates move from `0.1.0-alpha.231` to `0.1.0-alpha.242`, `unpopped-vocab` from `~0.61.2` to `~0.66` (the lock takes `unpopped` and `unpopped-vocab` 0.66.14), `fireline-grammar` and `fireline-synth` from `~0.12` to `~0.14` (0.14.3) and `vulkane` from `0.34.1` to `0.36` (0.36.0). The change is `Cargo.toml`, `fuel-vulkan-backend/Cargo.toml` and `Cargo.lock` only: no source file changes, and the workspace builds unchanged on the three shapes the lane checks (workspace, vulkan, cuda + jit + jit-synth).
