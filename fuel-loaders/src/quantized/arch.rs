@@ -38,6 +38,8 @@ pub enum Architecture {
     SmolLm3,
     Gpt2,
     GptNeoX,
+    /// Encoder-only BERT family (embeddings); loaded by `fuel-transformers` `BertGguf`.
+    Bert,
     Unknown,
 }
 
@@ -60,6 +62,7 @@ impl Architecture {
             Architecture::SmolLm3 => "smollm3",
             Architecture::Gpt2 => "gpt2",
             Architecture::GptNeoX => "gptneox",
+            Architecture::Bert => "bert",
             Architecture::Unknown => "unknown",
         }
     }
@@ -88,6 +91,7 @@ impl Architecture {
             "smollm3" => Architecture::SmolLm3,
             "gpt2" => Architecture::Gpt2,
             "gptneox" => Architecture::GptNeoX,
+            "bert" => Architecture::Bert,
             _ => Architecture::Unknown,
         }
     }
@@ -317,7 +321,7 @@ mod tests {
             Some(Value::String("bert".to_string())),
             &["blk.0.attn_q.weight", "blk.0.attn_k.weight"],
         );
-        assert_eq!(detect_from_gguf(&content), Architecture::Unknown);
+        assert_eq!(detect_from_gguf(&content), Architecture::Bert);
     }
 
     /// A recognized declared string wins even when the tensor names would
