@@ -120,6 +120,13 @@ impl CudaDevice {
     where
         F: FnOnce(&Stream) -> Result<()>,
     {
+        // A dense GEMM inside a capture needs a cuBLAS handle already pooled for
+        // this context: creating one allocates device memory, which capture mode
+        // does not allow. Warm it first (GAP-420). A non-zero status is not an
+        // error here: a capture with no dense GEMM needs no handle, and one that
+        // has a GEMM is refused by that launch with a typed error.
+        self.context_ref().set_current().w()?;
+        let _ = crate::baracuda_kernels_sys::gemm_dense_warm_handle();
         let mut user_err: Option<Error> = None;
         let graph = self
             .stream()
