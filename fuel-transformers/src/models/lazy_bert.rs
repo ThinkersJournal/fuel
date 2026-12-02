@@ -674,6 +674,218 @@ fn load_transposed(
     Ok(out)
 }
 
+// ---- GGUF encoder embeddings (ROADMAP row 173, slice 1) --------------------
+
+/// How a sequence of hidden states is reduced to one vector. Read from the
+/// GGUF key `<arch>.pooling_type` (llama.cpp encoding: 0 none, 1 mean, 2 CLS,
+/// 3 last token), never hard-coded per call.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Pooling {
+    /// No reduction: the caller wants per-token states.
+    None,
+    /// Mean over all tokens (a single unpadded sequence).
+    Mean,
+    /// The first token (`[CLS]`).
+    Cls,
+    /// The last token.
+    LastToken,
+}
+
+impl Pooling {
+    fn from_gguf_code(code: u32) -> fuel_ir::error::Result<Self> {
+        match code {
+            0 => Ok(Self::None),
+            1 => Ok(Self::Mean),
+            2 => Ok(Self::Cls),
+            3 => Ok(Self::LastToken),
+            other => fuel_ir::bail!("gguf bert: unsupported pooling_type {other}"),
+        }
+    }
+}
+
+/// A BERT encoder loaded from a GGUF file plus the pooling its metadata names.
+#[derive(Debug, Clone)]
+pub struct BertGguf {
+    pub model: BertModel,
+    pub pooling: Pooling,
+}
+
+impl BertGguf {
+    /// Load a `bert`-architecture GGUF (bge, MiniLM, mxbai, arctic-embed style).
+    /// Weights are dequantised to f32 at load; tensor names are llama.cpp's
+    /// (`token_embd`, `position_embd`, `token_types`, `token_embd_norm`, and per
+    /// block `attn_{q,k,v}`, `attn_output`, `attn_output_norm`, `ffn_up`,
+    /// `ffn_down`, `layer_output_norm`). Other arch strings (`nomic-bert`) are a
+    /// typed error: they need a fused qkv, a gated FFN and RoPE.
+    pub fn from_gguf<P: AsRef<std::path::Path>>(path: P) -> fuel_ir::error::Result<Self> {
+        use fuel_loaders::quantized::gguf_mmap::MmapedContent;
+        let mc = MmapedContent::from_path(path)?;
+        let content = mc.content();
+        let md = &content.metadata;
+        let get = |k: &str| -> fuel_ir::error::Result<&fuel_loaders::quantized::gguf_file::Value> {
+            md.get(k).ok_or_else(|| {
+                fuel_ir::error::Error::Msg(format!("gguf metadata: missing key {k:?}"))
+            })
+        };
+        let arch = get("general.architecture")?.to_string()?;
+        if arch != "bert" {
+            fuel_ir::bail!("gguf bert: architecture {arch:?} is not supported (only \"bert\")");
+        }
+        if get("bert.attention.causal")
+            .and_then(|v| v.to_bool())
+            .unwrap_or(false)
+        {
+            fuel_ir::bail!("gguf bert: causal attention is not supported by the encoder path");
+        }
+        let h = get("bert.embedding_length")?.to_u32()? as usize;
+        let n_layers = get("bert.block_count")?.to_u32()? as usize;
+        let h_ff = get("bert.feed_forward_length")?.to_u32()? as usize;
+        let heads = get("bert.attention.head_count")?.to_u32()? as usize;
+        let max_pos = get("bert.context_length")?.to_u32()? as usize;
+        let eps = get("bert.attention.layer_norm_epsilon")?.to_f32()? as f64;
+        let pooling = match md.get("bert.pooling_type") {
+            Some(v) => Pooling::from_gguf_code(v.to_u32()?)?,
+            None => {
+                fuel_ir::bail!("gguf bert: no bert.pooling_type key (pooling is never guessed)")
+            }
+        };
+
+        let data_off = content.tensor_data_offset as usize;
+        let load = |name: &str| -> fuel_ir::error::Result<(Vec<f32>, Vec<usize>)> {
+            let info = content
+                .tensor_infos
+                .get(name)
+                .ok_or_else(|| content.missing_tensor_error(name))?;
+            let elems = info.shape.elem_count();
+            let len = elems / info.ggml_dtype.block_size() * info.ggml_dtype.type_size();
+            let bytes = mc.bytes_at(data_off + info.offset as usize, len)?;
+            let v = fuel_quantized::dequant_ggml_bytes(bytes, info.ggml_dtype, name)?;
+            Ok((v, info.shape.dims().to_vec()))
+        };
+        let vec_of = |name: &str, n: usize| -> fuel_ir::error::Result<Arc<[f32]>> {
+            let (v, _) = load(name)?;
+            if v.len() != n {
+                fuel_ir::bail!("gguf bert: {name:?} has {} elements, expected {n}", v.len());
+            }
+            Ok(Arc::from(v))
+        };
+        // GGUF stores a linear weight as [out, in] row-major (dims reversed on
+        // read); transpose to the [in, out] layout `x @ w` wants.
+        let linear = |name: &str,
+                      out_f: usize,
+                      in_f: usize|
+         -> fuel_ir::error::Result<Arc<[f32]>> {
+            let (flat, dims) = load(name)?;
+            if dims != [out_f, in_f] {
+                fuel_ir::bail!("gguf bert: {name:?} has dims {dims:?}, expected [{out_f}, {in_f}]");
+            }
+            let mut out = vec![0.0_f32; flat.len()];
+            for i in 0..out_f {
+                for j in 0..in_f {
+                    out[j * out_f + i] = flat[i * in_f + j];
+                }
+            }
+            Ok(Arc::from(out))
+        };
+
+        let (word, wdims) = load("token_embd.weight")?;
+        let vocab = *wdims.first().ok_or_else(|| {
+            fuel_ir::error::Error::Msg("gguf bert: token_embd has no dims".into())
+        })?;
+        if word.len() != vocab * h {
+            fuel_ir::bail!(
+                "gguf bert: token_embd has {} elements, expected {}",
+                word.len(),
+                vocab * h
+            );
+        }
+        let types = match md.get("bert.token_type_count") {
+            Some(v) => v.to_u32()? as usize,
+            None => 2,
+        };
+        let mut layers = Vec::with_capacity(n_layers);
+        for i in 0..n_layers {
+            let p = format!("blk.{i}");
+            layers.push(BertLayerWeights {
+                attn_q_w: linear(&format!("{p}.attn_q.weight"), h, h)?,
+                attn_q_b: vec_of(&format!("{p}.attn_q.bias"), h)?,
+                attn_k_w: linear(&format!("{p}.attn_k.weight"), h, h)?,
+                attn_k_b: vec_of(&format!("{p}.attn_k.bias"), h)?,
+                attn_v_w: linear(&format!("{p}.attn_v.weight"), h, h)?,
+                attn_v_b: vec_of(&format!("{p}.attn_v.bias"), h)?,
+                attn_out_w: linear(&format!("{p}.attn_output.weight"), h, h)?,
+                attn_out_b: vec_of(&format!("{p}.attn_output.bias"), h)?,
+                attn_ln_gamma: vec_of(&format!("{p}.attn_output_norm.weight"), h)?,
+                attn_ln_beta: vec_of(&format!("{p}.attn_output_norm.bias"), h)?,
+                ffn_in_w: linear(&format!("{p}.ffn_up.weight"), h_ff, h)?,
+                ffn_in_b: vec_of(&format!("{p}.ffn_up.bias"), h_ff)?,
+                ffn_out_w: linear(&format!("{p}.ffn_down.weight"), h, h_ff)?,
+                ffn_out_b: vec_of(&format!("{p}.ffn_down.bias"), h)?,
+                ffn_ln_gamma: vec_of(&format!("{p}.layer_output_norm.weight"), h)?,
+                ffn_ln_beta: vec_of(&format!("{p}.layer_output_norm.bias"), h)?,
+            });
+        }
+        let weights = BertWeights {
+            word_embeddings: Arc::from(word),
+            position_embeddings: vec_of("position_embd.weight", max_pos * h)?,
+            token_type_embeddings: vec_of("token_types.weight", types * h)?,
+            emb_ln_gamma: vec_of("token_embd_norm.weight", h)?,
+            emb_ln_beta: vec_of("token_embd_norm.bias", h)?,
+            layers,
+        };
+        let config = BertConfig {
+            vocab_size: vocab,
+            hidden_size: h,
+            num_hidden_layers: n_layers,
+            num_attention_heads: heads,
+            intermediate_size: h_ff,
+            max_position_embeddings: max_pos,
+            type_vocab_size: types,
+            layer_norm_eps: eps,
+        };
+        Ok(Self {
+            model: BertModel::new(config, weights),
+            pooling,
+        })
+    }
+
+    /// Embed ONE sequence of token ids (special tokens included by the caller):
+    /// forward, pool per [`Self::pooling`], then L2-normalise. Returns `hidden_size` floats.
+    pub fn embed(&self, token_ids: &[u32]) -> fuel_ir::error::Result<Vec<f32>> {
+        let h = self.model.config.hidden_size;
+        let hidden = self.model.forward(token_ids)?.realize_f32();
+        let seq = token_ids.len();
+        if hidden.len() != seq * h {
+            fuel_ir::bail!(
+                "BertGguf::embed: forward returned {} floats, expected {}",
+                hidden.len(),
+                seq * h
+            );
+        }
+        let mut v = match self.pooling {
+            Pooling::Cls => hidden[..h].to_vec(),
+            Pooling::LastToken => hidden[(seq - 1) * h..].to_vec(),
+            Pooling::Mean => {
+                let mut acc = vec![0.0_f32; h];
+                for t in 0..seq {
+                    for d in 0..h {
+                        acc[d] += hidden[t * h + d];
+                    }
+                }
+                acc.iter_mut().for_each(|x| *x /= seq as f32);
+                acc
+            }
+            Pooling::None => fuel_ir::bail!("BertGguf::embed: the file declares no pooling"),
+        };
+        let norm = v.iter().map(|x| x * x).sum::<f32>().sqrt();
+        if !(norm.is_finite() && norm > 0.0) {
+            fuel_ir::bail!("BertGguf::embed: pooled vector has norm {norm}");
+        }
+        v.iter_mut().for_each(|x| *x /= norm);
+        Ok(v)
+    }
+}
+
 // ---- HuggingFace Hub integration -------------------------------------------
 
 impl BertModel {
