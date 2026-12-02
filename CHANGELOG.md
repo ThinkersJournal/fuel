@@ -3,6 +3,11 @@ This documents the main changes to the `fuel` workspace.
 
 > **0.42.0 is not a `main` version.** It is reserved for a seam-only crates.io release (`fuel-kernel-seam-types` and `fuel-kernel-seam` on `unpopped-vocab` ^0.43.2) cut from the branch `seam-vocab-043`. Versions on `main` go 0.41.x, then 0.43.0 (the vocabulary bump); do not stamp 0.42.0 on `main`.
 
+## v0.65.0 - 2026-12-02 (PM-allocated; **BREAKING**: baracuda types re-exposed in the public API move with the crates, alpha.242 to alpha.245; written by pm-assist from the diff and the lane's PR body)
+
+- **Dependency take:** the `baracuda-*` pins move from `0.1.0-alpha.242` to `0.1.0-alpha.245`; `fuel-cuda-backend` capture calls `warm_dense_gemm_handle` before the stream capture; `fuel-model-llama` CUDA lib tests share one device. Public items naming a baracuda dependency are listed in PR #747.
+- **Not run (the lane's words):** Clippy was not run on the `cuda` feature; GAP-421 (a typed error match fails when `RUST_BACKTRACE` is set) is recorded, not fixed.
+
 ## v0.64.1 - 2026-12-02 (allocated by the gate; dependency majors, no public API change)
 
 - Dependencies: `minijinja` 3.1 and `enterpolation` 0.3 (used only inside `fuel-examples`, which has `publish = false`; no public item of any published crate names either), and `rstest` 0.29 (a dev dependency). No public API change. `docs/gaps.md` carries the provisional GAP-420 row.
