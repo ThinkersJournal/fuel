@@ -161,46 +161,68 @@ impl BertModel {
         Self { config, weights }
     }
 
-    /// Run a forward pass on a single sequence of token IDs. Batch size is
-    /// fixed to 1. Returns a `Tensor` of shape `[1, seq, hidden_size]`
-    /// — the encoder's final hidden state, i.e. the thing task heads
-    /// consume.
+    /// Run a forward pass on a single sequence of token IDs. Returns a
+    /// `Tensor` of shape `[1, seq, hidden_size]` — the encoder's final
+    /// hidden state, i.e. the thing task heads consume.
     ///
-    /// Assumes all tokens are valid (no padding / mask). The first token
-    /// is conventionally `[CLS]` and the final positional encoding is
-    /// applied left-to-right from position 0; callers wanting `[CLS] …
-    /// [SEP]` structure produce those IDs via the tokenizer.
+    /// Positions run left-to-right from 0; callers wanting `[CLS] …
+    /// [SEP]` structure produce those IDs via the tokenizer. An empty or
+    /// over-long input is a typed error.
     pub fn forward(&self, token_ids: &[u32]) -> fuel_ir::error::Result<Tensor> {
-        assert!(!token_ids.is_empty(), "BertModel::forward: empty input");
-        let seq = token_ids.len();
+        self.forward_batch(&[token_ids])
+    }
+
+    /// Forward pass over a batch of sequences, right-padded to the longest.
+    /// Returns `[batch, longest, hidden_size]`. Padded positions are never
+    /// attended to; the hidden states AT padded positions are meaningless and
+    /// the caller must not pool them.
+    pub fn forward_batch(&self, batch: &[&[u32]]) -> fuel_ir::error::Result<Tensor> {
+        let cfg = &self.config;
+        let (mut x, pad) = self.embed_inputs(batch)?;
+        for lw in &self.weights.layers {
+            x = encoder_layer(&x, lw, cfg, pad.as_ref())?;
+        }
+        Ok(x)
+    }
+
+    /// The embedding stage: `[batch, seq, hidden]` plus, when any row is padded,
+    /// a Bool `[batch, heads, seq, seq]` mask that is true at padded KEYS.
+    fn embed_inputs(&self, batch: &[&[u32]]) -> fuel_ir::error::Result<(Tensor, Option<Tensor>)> {
         let cfg = &self.config;
         let h = cfg.hidden_size;
+        let b = batch.len();
+        if b == 0 || batch.iter().any(|row| row.is_empty()) {
+            fuel_ir::bail!("BertModel: empty batch or empty sequence");
+        }
+        let seq = batch.iter().map(|row| row.len()).max().unwrap_or(0);
         // GAP-308 (CONFIG_FIELD): an input length exceeding a config limit is
         // caller-supplied input to reject, not an invariant to assert.
         if seq > cfg.max_position_embeddings {
             return Err(fuel_ir::error::Error::Msg(format!(
-                "BertModel::forward: seq {seq} > max_position_embeddings {}",
+                "BertModel: seq {seq} > max_position_embeddings {}",
                 cfg.max_position_embeddings,
             )));
         }
+        let mut ids = Vec::with_capacity(b * seq);
+        for row in batch {
+            ids.extend_from_slice(row);
+            ids.resize(ids.len() + seq - row.len(), 0);
+        }
 
         // Bootstrap the graph with the word-embedding table. Every
-        // subsequent tensor (inputs, positions, segment ids, per-layer
-        // weights, reshapes/broadcasts) is built via `const_*_like` on
-        // this anchor so the whole forward lives in one graph —
-        // `index_select` and `matmul` reject cross-graph ops.
+        // subsequent tensor is built via `const_*_like` on this anchor so
+        // the whole forward lives in one graph.
         let word_emb = Tensor::from_f32(
             self.weights.word_embeddings.clone(),
             Shape::from_dims(&[cfg.vocab_size, h]),
             &fuel_tensor::Device::cpu(),
         )?;
-        let input_ids = word_emb.const_u32_like(token_ids.to_vec(), Shape::from_dims(&[seq]))?;
-        let position_ids_vec: Vec<u32> = (0..seq as u32).collect();
-        let position_ids = word_emb.const_u32_like(position_ids_vec, Shape::from_dims(&[seq]))?;
-        // Segment IDs all zero — single-sequence input.
-        let token_type_ids = word_emb.const_u32_like(vec![0u32; seq], Shape::from_dims(&[seq]))?;
-
-        // -- embeddings ------------------------------------------------------
+        let n = b * seq;
+        let input_ids = word_emb.const_u32_like(ids, Shape::from_dims(&[n]))?;
+        let positions: Vec<u32> = (0..b).flat_map(|_| 0..seq as u32).collect();
+        let position_ids = word_emb.const_u32_like(positions, Shape::from_dims(&[n]))?;
+        // Segment IDs all zero: single-sequence inputs.
+        let token_type_ids = word_emb.const_u32_like(vec![0u32; n], Shape::from_dims(&[n]))?;
         let pos_emb = word_emb.const_f32_like(
             self.weights.position_embeddings.clone(),
             Shape::from_dims(&[cfg.max_position_embeddings, h]),
@@ -209,30 +231,37 @@ impl BertModel {
             self.weights.token_type_embeddings.clone(),
             Shape::from_dims(&[cfg.type_vocab_size, h]),
         )?;
-        // Each lookup produces `[seq, h]`.
-        let w = word_emb.index_select(0, &input_ids)?;
-        let p = pos_emb.index_select(0, &position_ids)?;
-        let t = type_emb.index_select(0, &token_type_ids)?;
-        // Add the three embeddings, then prepend a batch dim: `[1, seq, h]`.
-        let embeds = w
-            .add(&p)?
-            .add(&t)?
-            .reshape(Shape::from_dims(&[1, seq, h]))?;
+        let embeds = word_emb
+            .index_select(0, &input_ids)?
+            .add(&pos_emb.index_select(0, &position_ids)?)?
+            .add(&type_emb.index_select(0, &token_type_ids)?)?
+            .reshape(Shape::from_dims(&[b, seq, h]))?;
         let embeds = layer_norm_affine(
             &embeds,
             &self.weights.emb_ln_gamma,
             &self.weights.emb_ln_beta,
             cfg.layer_norm_eps,
-            h,
-            seq,
         )?;
 
-        // -- encoder layers --------------------------------------------------
-        let mut x = embeds;
-        for lw in &self.weights.layers {
-            x = encoder_layer(&x, lw, cfg, seq)?;
-        }
-        Ok(x)
+        let pad = if batch.iter().all(|row| row.len() == seq) {
+            None
+        } else {
+            // f32 flags: the CPU backend compares floats, not U32.
+            let flags: Vec<f32> = batch
+                .iter()
+                .flat_map(|row| (0..seq).map(|i| if i >= row.len() { 1.0 } else { 0.0 }))
+                .collect();
+            let shape = Shape::from_dims(&[b, 1, 1, seq]);
+            let flags = word_emb.const_f32_like(flags, shape.clone())?;
+            let one = word_emb.const_f32_like(vec![1.0_f32; n], shape)?;
+            Some(flags.eq(&one)?.broadcast_to(Shape::from_dims(&[
+                b,
+                cfg.num_attention_heads,
+                seq,
+                seq,
+            ]))?)
+        };
+        Ok((embeds, pad))
     }
 
     /// Extract per-token features at the requested layer
@@ -274,57 +303,14 @@ impl BertModel {
             layer_ids.iter().all(|&i| i < depth),
             "layer_ids must all be in [0, num_hidden_layers = {depth})",
         );
-        let seq = token_ids.len();
         let cfg = &self.config;
-        let h = cfg.hidden_size;
-        // GAP-308 (CONFIG_FIELD): input length vs config limit — reject, do not assert.
-        if seq > cfg.max_position_embeddings {
-            return Err(fuel_ir::error::Error::Msg(format!(
-                "BertModel::forward_intermediate_layers: seq {seq} > max_position_embeddings {}",
-                cfg.max_position_embeddings,
-            )));
-        }
-
-        // Same embedding setup as `forward`.
-        let word_emb = Tensor::from_f32(
-            self.weights.word_embeddings.clone(),
-            Shape::from_dims(&[cfg.vocab_size, h]),
-            &fuel_tensor::Device::cpu(),
-        )?;
-        let input_ids = word_emb.const_u32_like(token_ids.to_vec(), Shape::from_dims(&[seq]))?;
-        let position_ids_vec: Vec<u32> = (0..seq as u32).collect();
-        let position_ids = word_emb.const_u32_like(position_ids_vec, Shape::from_dims(&[seq]))?;
-        let token_type_ids = word_emb.const_u32_like(vec![0u32; seq], Shape::from_dims(&[seq]))?;
-        let pos_emb = word_emb.const_f32_like(
-            self.weights.position_embeddings.clone(),
-            Shape::from_dims(&[cfg.max_position_embeddings, h]),
-        )?;
-        let type_emb = word_emb.const_f32_like(
-            self.weights.token_type_embeddings.clone(),
-            Shape::from_dims(&[cfg.type_vocab_size, h]),
-        )?;
-        let w = word_emb.index_select(0, &input_ids)?;
-        let p = pos_emb.index_select(0, &position_ids)?;
-        let t = type_emb.index_select(0, &token_type_ids)?;
-        let embeds = w
-            .add(&p)?
-            .add(&t)?
-            .reshape(Shape::from_dims(&[1, seq, h]))?;
-        let embeds = layer_norm_affine(
-            &embeds,
-            &self.weights.emb_ln_gamma,
-            &self.weights.emb_ln_beta,
-            cfg.layer_norm_eps,
-            h,
-            seq,
-        )?;
+        let (mut x, pad) = self.embed_inputs(&[token_ids])?;
 
         // Walk layers and capture at the requested indices.
-        let mut x = embeds;
         let mut out = Vec::with_capacity(layer_ids.len());
         let mut next_capture = 0;
         for (idx, lw) in self.weights.layers.iter().enumerate() {
-            x = encoder_layer(&x, lw, cfg, seq)?;
+            x = encoder_layer(&x, lw, cfg, pad.as_ref())?;
             if next_capture < layer_ids.len() && layer_ids[next_capture] == idx {
                 out.push(x.clone());
                 next_capture += 1;
@@ -350,18 +336,18 @@ fn layer_norm_affine(
     gamma: &Arc<[f32]>,
     beta: &Arc<[f32]>,
     eps: f64,
-    hidden: usize,
-    seq: usize,
 ) -> fuel_ir::error::Result<Tensor> {
+    let dims = x.shape().dims().to_vec();
+    let (batch, seq, hidden) = (dims[0], dims[1], dims[2]);
     let normed = x.layer_norm_last_dim(eps)?;
     let g = x
         .const_f32_like(gamma.clone(), Shape::from_dims(&[hidden]))?
         .reshape(Shape::from_dims(&[1, 1, hidden]))?
-        .broadcast_to(Shape::from_dims(&[1, seq, hidden]))?;
+        .broadcast_to(Shape::from_dims(&[batch, seq, hidden]))?;
     let b = x
         .const_f32_like(beta.clone(), Shape::from_dims(&[hidden]))?
         .reshape(Shape::from_dims(&[1, 1, hidden]))?
-        .broadcast_to(Shape::from_dims(&[1, seq, hidden]))?;
+        .broadcast_to(Shape::from_dims(&[batch, seq, hidden]))?;
     normed.mul(&g)?.add(&b)
 }
 
@@ -374,13 +360,14 @@ fn linear(
     b: &Arc<[f32]>,
     in_f: usize,
     out_f: usize,
-    seq: usize,
 ) -> fuel_ir::error::Result<Tensor> {
+    let dims = x.shape().dims().to_vec();
+    let (batch, seq) = (dims[0], dims[1]);
     let w_t = x.const_f32_like(w.clone(), Shape::from_dims(&[in_f, out_f]))?;
     let bias = x
         .const_f32_like(b.clone(), Shape::from_dims(&[out_f]))?
         .reshape(Shape::from_dims(&[1, 1, out_f]))?
-        .broadcast_to(Shape::from_dims(&[1, seq, out_f]))?;
+        .broadcast_to(Shape::from_dims(&[batch, seq, out_f]))?;
     x.matmul(&w_t)?.add(&bias)
 }
 
@@ -390,7 +377,7 @@ fn encoder_layer(
     x: &Tensor,
     lw: &BertLayerWeights,
     cfg: &BertConfig,
-    seq: usize,
+    pad: Option<&Tensor>,
 ) -> fuel_ir::error::Result<Tensor> {
     let h = cfg.hidden_size;
     let n_heads = cfg.num_attention_heads;
@@ -398,9 +385,9 @@ fn encoder_layer(
 
     // --- self-attention ----------------------------------------------------
     // Q, K, V projections + bias: `[1, seq, h]` → `[1, seq, h]`.
-    let q = linear(x, &lw.attn_q_w, &lw.attn_q_b, h, h, seq)?;
-    let k = linear(x, &lw.attn_k_w, &lw.attn_k_b, h, h, seq)?;
-    let v = linear(x, &lw.attn_v_w, &lw.attn_v_b, h, h, seq)?;
+    let q = linear(x, &lw.attn_q_w, &lw.attn_q_b, h, h)?;
+    let k = linear(x, &lw.attn_k_w, &lw.attn_k_b, h, h)?;
+    let v = linear(x, &lw.attn_v_w, &lw.attn_v_b, h, h)?;
 
     // Reshape each to `[1, n_heads, seq, d_head]` for per-head attention.
     let q = q.split_heads(n_heads, d_head)?;
@@ -413,40 +400,31 @@ fn encoder_layer(
     let scale = 1.0_f64 / (d_head as f64).sqrt();
     let scores = q.matmul(&k_t)?.mul_scalar(scale);
 
-    // Bidirectional softmax — no causal mask.
+    // Bidirectional softmax — no causal mask. Padded keys are selected to
+    // -inf (a select, not an additive band), so they get zero weight.
+    let scores = match pad {
+        Some(mask) => scores.masked_fill(mask, fuel_ir::Scalar::F32(f32::NEG_INFINITY))?,
+        None => scores,
+    };
     let probs = scores.softmax_last_dim()?;
 
     // Attention output: `[1, n_heads, seq, d_head]`, permute + reshape back
     // to `[1, seq, h]`.
     let ctx = probs.matmul(&v)?.merge_heads()?;
-    let attn_out = linear(&ctx, &lw.attn_out_w, &lw.attn_out_b, h, h, seq)?;
+    let attn_out = linear(&ctx, &lw.attn_out_w, &lw.attn_out_b, h, h)?;
 
     // Residual + LayerNorm (post-norm, BERT style).
     let x = x.add(&attn_out)?;
-    let x = layer_norm_affine(
-        &x,
-        &lw.attn_ln_gamma,
-        &lw.attn_ln_beta,
-        cfg.layer_norm_eps,
-        h,
-        seq,
-    )?;
+    let x = layer_norm_affine(&x, &lw.attn_ln_gamma, &lw.attn_ln_beta, cfg.layer_norm_eps)?;
 
     // --- FFN ---------------------------------------------------------------
     let h_ff = cfg.intermediate_size;
-    let mid = linear(&x, &lw.ffn_in_w, &lw.ffn_in_b, h, h_ff, seq)?.gelu_tanh();
-    let ffn_out = linear(&mid, &lw.ffn_out_w, &lw.ffn_out_b, h_ff, h, seq)?;
+    let mid = linear(&x, &lw.ffn_in_w, &lw.ffn_in_b, h, h_ff)?.gelu_tanh();
+    let ffn_out = linear(&mid, &lw.ffn_out_w, &lw.ffn_out_b, h_ff, h)?;
 
     // Residual + LayerNorm.
     let x = x.add(&ffn_out)?;
-    layer_norm_affine(
-        &x,
-        &lw.ffn_ln_gamma,
-        &lw.ffn_ln_beta,
-        cfg.layer_norm_eps,
-        h,
-        seq,
-    )
+    layer_norm_affine(&x, &lw.ffn_ln_gamma, &lw.ffn_ln_beta, cfg.layer_norm_eps)
 }
 
 // ---- Safetensors weight loading --------------------------------------------
@@ -852,38 +830,56 @@ impl BertGguf {
     /// Embed ONE sequence of token ids (special tokens included by the caller):
     /// forward, pool per [`Self::pooling`], then L2-normalise. Returns `hidden_size` floats.
     pub fn embed(&self, token_ids: &[u32]) -> fuel_ir::error::Result<Vec<f32>> {
+        let mut out = self.embed_batch(&[token_ids])?;
+        out.pop()
+            .ok_or_else(|| fuel_ir::error::Error::Msg("BertGguf::embed: no output".into()))
+    }
+
+    /// [`Self::embed`] over several sequences in one padded forward pass.
+    /// Pooling reads only each row's own positions.
+    pub fn embed_batch(&self, batch: &[&[u32]]) -> fuel_ir::error::Result<Vec<Vec<f32>>> {
         let h = self.model.config.hidden_size;
-        let hidden = self.model.forward(token_ids)?.realize_f32();
-        let seq = token_ids.len();
-        if hidden.len() != seq * h {
+        let hidden = self.model.forward_batch(batch)?.realize_f32();
+        let seq = batch.iter().map(|row| row.len()).max().unwrap_or(0);
+        if hidden.len() != batch.len() * seq * h {
             fuel_ir::bail!(
-                "BertGguf::embed: forward returned {} floats, expected {}",
+                "BertGguf::embed_batch: forward returned {} floats, expected {}",
                 hidden.len(),
-                seq * h
+                batch.len() * seq * h
             );
         }
-        let mut v = match self.pooling {
-            Pooling::Cls => hidden[..h].to_vec(),
-            Pooling::LastToken => hidden[(seq - 1) * h..].to_vec(),
-            Pooling::Mean => {
-                let mut acc = vec![0.0_f32; h];
-                for t in 0..seq {
-                    for d in 0..h {
-                        acc[d] += hidden[t * h + d];
-                    }
-                }
-                acc.iter_mut().for_each(|x| *x /= seq as f32);
-                acc
-            }
-            Pooling::None => fuel_ir::bail!("BertGguf::embed: the file declares no pooling"),
-        };
-        let norm = v.iter().map(|x| x * x).sum::<f32>().sqrt();
-        if !(norm.is_finite() && norm > 0.0) {
-            fuel_ir::bail!("BertGguf::embed: pooled vector has norm {norm}");
-        }
-        v.iter_mut().for_each(|x| *x /= norm);
-        Ok(v)
+        batch
+            .iter()
+            .zip(hidden.chunks_exact(seq * h))
+            .map(|(row, states)| pool(self.pooling, &states[..row.len() * h], h))
+            .collect()
     }
+}
+
+/// Pool the `[len, h]` states of one sequence and L2-normalise.
+fn pool(pooling: Pooling, states: &[f32], h: usize) -> fuel_ir::error::Result<Vec<f32>> {
+    let len = states.len() / h;
+    let mut v = match pooling {
+        Pooling::Cls => states[..h].to_vec(),
+        Pooling::LastToken => states[(len - 1) * h..].to_vec(),
+        Pooling::Mean => {
+            let mut acc = vec![0.0_f32; h];
+            for token in states.chunks_exact(h) {
+                for (a, x) in acc.iter_mut().zip(token) {
+                    *a += x;
+                }
+            }
+            acc.iter_mut().for_each(|x| *x /= len as f32);
+            acc
+        }
+        Pooling::None => fuel_ir::bail!("BertGguf: the file declares no pooling"),
+    };
+    let norm = v.iter().map(|x| x * x).sum::<f32>().sqrt();
+    if !(norm.is_finite() && norm > 0.0) {
+        fuel_ir::bail!("BertGguf: pooled vector has norm {norm}");
+    }
+    v.iter_mut().for_each(|x| *x /= norm);
+    Ok(v)
 }
 
 // ---- HuggingFace Hub integration -------------------------------------------
@@ -1179,6 +1175,53 @@ mod tests {
             config: cfg,
             weights,
         }
+    }
+
+    /// A padded batch must equal the same rows run one at a time; the retained
+    /// sabotage (padding fed as real tokens) shows the comparison can fail.
+    #[test]
+    fn padded_batch_matches_single_rows() {
+        let mut model = tiny_bert(8);
+        let mut seed = 1u32;
+        let mut noise = |a: &mut Arc<[f32]>| {
+            let v: Vec<f32> = (0..a.len())
+                .map(|_| {
+                    seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                    (seed >> 16) as f32 / 65_536.0 - 0.5
+                })
+                .collect();
+            *a = Arc::from(v);
+        };
+        noise(&mut model.weights.word_embeddings);
+        noise(&mut model.weights.position_embeddings);
+        for lw in &mut model.weights.layers {
+            noise(&mut lw.attn_q_w);
+            noise(&mut lw.attn_k_w);
+            noise(&mut lw.attn_v_w);
+            noise(&mut lw.attn_out_w);
+            noise(&mut lw.ffn_in_w);
+            noise(&mut lw.ffn_out_w);
+        }
+        let h = model.config.hidden_size;
+        let (long, short): (&[u32], &[u32]) = (&[5, 9, 17, 3, 11], &[7, 2]);
+        let batch = model.forward_batch(&[long, short]).unwrap().realize_f32();
+        assert_eq!(batch.len(), 2 * long.len() * h);
+        let one = model.forward(long).unwrap().realize_f32();
+        let two = model.forward(short).unwrap().realize_f32();
+        fuel_tensor::test_utils::assert_allclose_f32(&batch[..one.len()], &one, 1e-5, 1e-5);
+        let row1 = &batch[one.len()..one.len() + two.len()];
+        fuel_tensor::test_utils::assert_allclose_f32(row1, &two, 1e-5, 1e-5);
+
+        let unmasked = model.forward(&[7, 2, 0, 0, 0]).unwrap().realize_f32();
+        let gap = unmasked
+            .iter()
+            .zip(&two)
+            .map(|(a, b)| (a - b).abs())
+            .fold(0.0_f32, f32::max);
+        assert!(gap > 1e-2, "padding is invisible to this fixture: {gap}");
+
+        assert!(model.forward_batch(&[]).is_err());
+        assert!(model.forward_batch(&[long, &[]]).is_err());
     }
 
     /// GAP-308 born-red: a sequence longer than `max_position_embeddings` is

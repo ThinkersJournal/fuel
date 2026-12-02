@@ -75,3 +75,30 @@ fn bge_small_f16_gguf_matches_reference_embeddings() {
         assert!(shifted < MIN_COS, "dropped first token passes: {shifted}");
     }
 }
+
+#[test]
+fn bge_small_f16_gguf_padded_batch_matches_reference_embeddings() {
+    let Some(path) = gguf_path() else { return };
+    let fixture: serde_json::Value =
+        serde_json::from_str(include_str!("fixtures/bge_small_f16_ollama.json")).unwrap();
+    let cases = fixture["cases"].as_array().unwrap();
+    let ids: Vec<Vec<u32>> = cases
+        .iter()
+        .map(|c| serde_json::from_value(c["ids"].clone()).unwrap())
+        .collect();
+    let rows: Vec<&[u32]> = ids.iter().map(Vec::as_slice).collect();
+    let longest = rows.iter().map(|r| r.len()).max().unwrap();
+    assert!(
+        rows.iter().any(|r| r.len() < longest),
+        "no padding exercised"
+    );
+
+    let model = BertGguf::from_gguf(path).expect("load GGUF");
+    let got = model.embed_batch(&rows).unwrap();
+    assert_eq!(got.len(), cases.len());
+    for (case, got) in cases.iter().zip(&got) {
+        let want: Vec<f32> = serde_json::from_value(case["embedding"].clone()).unwrap();
+        let c = cos(got, &want);
+        assert!(c >= MIN_COS, "{}: cos {c}", case["text"]);
+    }
+}
