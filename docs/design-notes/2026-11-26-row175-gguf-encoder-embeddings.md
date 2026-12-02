@@ -41,4 +41,14 @@ Per family, reference vectors from llama.cpp (`llama-embedding`) and sentence-tr
 ## Slices
 0. GGUF header table (above) + gaps/ROADMAP citation. 1. ONE family end to end: bert-family MiniLM/bge on CPU f32 (smallest): loader, mask, pooling, normalise, reference vectors. 2. f16, then CUDA/Vulkan. 3. nomic-bert, then xlm-roberta (bge-m3), then arctic. 4. Lightbulb integration; `release_pooled_memory` for encoders when it lands (Lightbulb's ask, not built).
 
+
+## Slice 0, weights headers read (2026-12-02)
+Three real GGUF files, first 4,000,000 bytes each (header, metadata and tensor-info table are complete; tensor data is not), read with a throwaway reader (`/c/cb/ggufmeta.py`, `/c/cb/gguft.py`, not in the repo). Origin: Hugging Face Hub GGUF conversions of bge-small-en-v1.5, all-MiniLM-L6-v2 and nomic-embed-text-v1.5 (licences to be recorded with the sha256 before any file is used as a fixture; not yet done).
+- bge-small-en-v1.5 (f16, `general.file_type 1`): arch `bert`, 197 tensors, 12 blocks, width 384, ffn 1536, 12 heads, eps 1e-12, `bert.pooling_type = 2` (CLS), causal false, tokenizer model `bert`, vocab 30522, context 512.
+- all-MiniLM-L6-v2 (`file_type 2`, Q4_0): arch `bert`, 101 tensors, 6 blocks, width 384, `bert.pooling_type = 1` (mean).
+- nomic-embed-text-v1.5 (`file_type 2`): arch `nomic-bert`, 112 tensors, 12 blocks, width 768, ffn 3072, `nomic-bert.pooling_type = 1` (mean), `rope.freq_base 1000`, context 2048; NO position table, fused `attn_qkv`, gated `ffn_gate`/`ffn_up`/`ffn_down`.
+- Pooling encoding now read: 1 = mean, 2 = CLS (3 = last still unread).
+- Tensor names, bert: `token_embd.weight`, `position_embd.weight`, `token_types.weight`, `token_embd_norm.{weight,bias}`; per block `blk.N.attn_{q,k,v}.{weight,bias}`, `attn_output.{weight,bias}`, `attn_output_norm.{weight,bias}`, `ffn_up.{weight,bias}`, `ffn_down.{weight,bias}`, `layer_output_norm.{weight,bias}`. Weights f16 (type 1) or quantised, biases and norms f32 (type 0). Post-LN BERT: the `*_norm` after attention and after the FFN.
+- Established: a bert-arch loader needs no fused qkv and takes pooling from the key; nomic-bert (slice 3) differs in fused qkv, gated FFN, no position table, RoPE.
+
 — lane: fuel
