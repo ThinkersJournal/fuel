@@ -437,7 +437,7 @@ mod determinism_audit {
     use super::*;
     use crate::CudaDevice;
     use std::sync::Arc;
-    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
     fn dev_or_skip() -> Option<CudaDevice> {
         match CudaDevice::new(0) {
@@ -626,10 +626,12 @@ mod determinism_audit {
         // deliberately-different, larger GEMM shape continuously.
         let stop = Arc::new(AtomicBool::new(false));
         let stop_bg = stop.clone();
+        let launches = Arc::new(AtomicUsize::new(0));
+        let launches_bg = launches.clone();
+        let (ready_tx, ready_rx) = std::sync::mpsc::channel();
         let bg_handle = std::thread::spawn(move || {
-            let Some(bg_dev) = dev_or_skip() else {
-                return 0usize;
-            };
+            // The main thread has a device, so a failure here is a failure, not a skip.
+            let bg_dev = CudaDevice::new(0).expect("bg CudaDevice::new(0)");
             let bg_shape = Shape {
                 label: "bg_noise",
                 batch: 1,
@@ -643,19 +645,20 @@ mod determinism_audit {
                 .expect("bg lhs upload");
             let rhs = CudaStorageBytes::from_cpu_bytes(&bg_dev, &to_bytes(&rhs_data))
                 .expect("bg rhs upload");
-            let mut count = 0usize;
             while !stop_bg.load(Ordering::Relaxed) {
                 let _ = run_once(&bg_shape, &lhs, &rhs);
-                count += 1;
+                if launches_bg.fetch_add(1, Ordering::Relaxed) == 0 {
+                    let _ = ready_tx.send(());
+                }
             }
-            count
         });
 
-        // Give the background thread a moment to actually start
-        // launching before we begin the measured loop, so the
-        // concurrent-stream window covers the whole measured run, not
-        // just the tail of it.
-        std::thread::sleep(std::time::Duration::from_millis(50));
+        // Wait for the background thread's FIRST launch, so the concurrent-stream window covers the
+        // whole measured run. A fixed sleep does not: its device setup can outlast it.
+        ready_rx
+            .recv()
+            .expect("background thread died before its first GEMM (its panic is printed above)");
+        let launches_before = launches.load(Ordering::Relaxed);
 
         for shape in SHAPES {
             let lhs_data = fill_deterministic(
@@ -689,15 +692,16 @@ mod determinism_audit {
             );
         }
 
+        let bg_count = launches.load(Ordering::Relaxed) - launches_before;
         stop.store(true, Ordering::Relaxed);
-        let bg_count = bg_handle.join().expect("bg thread join");
+        bg_handle.join().expect("bg thread join");
         eprintln!(
             "[determinism_audit] background noisy-neighbor thread completed {bg_count} GEMM \
              launches on a separate context/stream during the measured window"
         );
         assert!(
             bg_count > 0,
-            "background concurrent-load thread never got to launch a single GEMM — the \
+            "background concurrent-load thread launched no GEMM during the measured window — the \
              concurrent-load leg of this test did not actually exercise concurrency; treat \
              a pass here as inconclusive, not confirmatory"
         );
