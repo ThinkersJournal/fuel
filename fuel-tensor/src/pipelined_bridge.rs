@@ -653,7 +653,10 @@ fn dispatch_with_plan_retry_capturing(
         );
         match result {
             Ok((storage, _layout)) => return Ok((storage, optimized, cache)),
-            Err(e) if matches!(e, Error::TopologyChanged { .. }) && retry.permit_retry() => {
+            Err(e)
+                if matches!(e.root_cause(), Error::TopologyChanged { .. })
+                    && retry.permit_retry() =>
+            {
                 continue;
             }
             Err(e) => return Err(e),
@@ -1017,7 +1020,10 @@ fn dispatch_with_plan_retry(
                     .and_then(|g| dispatched_kernel_ident(&g, report_node, &global_bindings()));
                 return Ok((storage, dispatched));
             }
-            Err(e) if matches!(e, Error::TopologyChanged { .. }) && retry.permit_retry() => {
+            Err(e)
+                if matches!(e.root_cause(), Error::TopologyChanged { .. })
+                    && retry.permit_retry() =>
+            {
                 continue;
             }
             Err(e) => return Err(e),
@@ -1163,7 +1169,10 @@ fn dispatch_many_with_plan_retry(
         );
         match result {
             Ok(r) => break Ok(r),
-            Err(e) if matches!(e, Error::TopologyChanged { .. }) && retry.permit_retry() => {
+            Err(e)
+                if matches!(e.root_cause(), Error::TopologyChanged { .. })
+                    && retry.permit_retry() =>
+            {
                 continue;
             }
             Err(e) => break Err(e),

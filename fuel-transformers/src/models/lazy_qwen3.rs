@@ -1483,7 +1483,14 @@ impl Qwen3Model {
         let adv = reserve_paged_slot_padded(WHO, pool, session, max_blocks_cap)?;
         if let Some(s) = decode_session.as_ref() {
             match self.rebind_and_realize_paged_prebuilt(token, pool, &adv, s) {
-                Err(fuel_ir::error::Error::TopologyChanged { .. }) => *decode_session = None,
+                Err(e)
+                    if matches!(
+                        e.root_cause(),
+                        fuel_ir::error::Error::TopologyChanged { .. }
+                    ) =>
+                {
+                    *decode_session = None
+                }
                 other => return other,
             }
         }

@@ -454,6 +454,19 @@ impl Error {
         }
     }
 
+    /// The error under any `Context`, `WithBacktrace` and `WithPath` wrapping.
+    ///
+    /// Match on this, not on the error itself, to ask which variant failed:
+    /// [`Error::bt`] wraps the variant whenever `RUST_BACKTRACE` is set.
+    pub fn root_cause(&self) -> &Self {
+        match self {
+            Self::Context { inner, .. }
+            | Self::WithBacktrace { inner, .. }
+            | Self::WithPath { inner, .. } => inner.root_cause(),
+            other => other,
+        }
+    }
+
     /// Wraps this error with additional context.
     pub fn context(self, c: impl std::fmt::Display + Send + Sync + 'static) -> Self {
         Self::Context {
@@ -560,5 +573,21 @@ impl<T> Context<T, Infallible> for Option<T> {
             Some(v) => Ok(v),
             None => Err(Error::UnwrapNone.context(context()).bt()),
         }
+    }
+}
+
+#[cfg(test)]
+mod root_cause_tests {
+    use super::Error;
+
+    /// Built by hand so the wrappers are present whatever `RUST_BACKTRACE` says.
+    #[test]
+    fn root_cause_sees_through_every_wrapper() {
+        let wrapped = Error::WithBacktrace {
+            inner: Box::new(Error::UnwrapNone.context("ctx").with_path("p")),
+            backtrace: Box::new(std::backtrace::Backtrace::disabled()),
+        };
+        assert!(!matches!(wrapped, Error::UnwrapNone), "control: wrapped");
+        assert!(matches!(wrapped.root_cause(), Error::UnwrapNone));
     }
 }

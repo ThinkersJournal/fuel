@@ -674,7 +674,12 @@ impl PhiModel {
                 let res = self.rebind_and_realize_prebuilt(tokens, cache, &*ctx, &*session);
                 match res {
                     Ok(logits) => Ok(logits),
-                    Err(fuel_ir::error::Error::TopologyChanged { .. }) => {
+                    Err(e)
+                        if matches!(
+                            e.root_cause(),
+                            fuel_ir::error::Error::TopologyChanged { .. }
+                        ) =>
+                    {
                         self.drop_decode_session(session, ctx);
                         self.forward_with_kv_context(tokens, cache, ctx)
                     }

@@ -1234,7 +1234,12 @@ impl DeepSeek2Model {
                 let res = self.rebind_and_realize_prebuilt_mla(tokens, cache, &*ctx, &*session);
                 match res {
                     Ok(logits) => Ok(logits),
-                    Err(fuel_ir::error::Error::TopologyChanged { .. }) => {
+                    Err(e)
+                        if matches!(
+                            e.root_cause(),
+                            fuel_ir::error::Error::TopologyChanged { .. }
+                        ) =>
+                    {
                         // Stale cached generation — drop the session and
                         // rebuild via the D1 path this token; the session
                         // rebuilds on the next decode token.
