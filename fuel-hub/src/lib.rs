@@ -105,6 +105,11 @@ impl Api {
         self.repo(Repo::model(id))
     }
 
+    /// A dataset repo at `main`.
+    pub fn dataset(&self, id: String) -> ApiRepo {
+        self.repo(Repo::new(id, RepoType::Dataset))
+    }
+
     /// The given repo.
     pub fn repo(&self, repo: Repo) -> ApiRepo {
         ApiRepo {

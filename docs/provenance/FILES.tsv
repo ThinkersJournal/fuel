@@ -1004,7 +1004,7 @@ fuel-hub/Cargo.toml	candle-modified	candle-ug/Cargo.toml	rename/copy 42%; 40% of
 fuel-hub/LICENSE-APACHE	copy		byte-identical packaged copy of the root LICENSE-APACHE
 fuel-hub/LICENSE-MIT	copy		byte-identical packaged copy of the root LICENSE-MIT
 fuel-hub/THIRD-PARTY-NOTICES.md	copy		byte-identical packaged copy of the root THIRD-PARTY-NOTICES.md
-fuel-hub/src/lib.rs	own		no lineage; 2 of 78 lines verbatim in candle (3%)
+fuel-hub/src/lib.rs	own		no lineage; 2 of 81 lines verbatim in candle (2%)
 fuel-inference/Cargo.toml	own		no lineage; 3 of 36 lines verbatim in candle (8%)
 fuel-inference/LICENSE-APACHE	copy		byte-identical packaged copy of the root LICENSE-APACHE
 fuel-inference/LICENSE-MIT	copy		byte-identical packaged copy of the root LICENSE-MIT
