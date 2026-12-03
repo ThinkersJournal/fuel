@@ -74,6 +74,11 @@ pub fn quantize<B: GgmlType>(w: &[f32]) -> (Vec<u8>, Vec<f32>) {
 }
 
 pub fn build_gguf(tensors: &[T]) -> Vec<u8> {
+    build_gguf_arch(tensors, None)
+}
+
+/// [`build_gguf`] with an optional `general.architecture` metadata string.
+pub fn build_gguf_arch(tensors: &[T], arch: Option<&str>) -> Vec<u8> {
     let align = |n: usize| n.div_ceil(32) * 32;
     let mut infos = Vec::new();
     let mut offsets = Vec::new();
@@ -98,7 +103,16 @@ pub fn build_gguf(tensors: &[T]) -> Vec<u8> {
     buf.write_u32::<LittleEndian>(0x4655_4747).unwrap(); // b"GGUF"
     buf.write_u32::<LittleEndian>(3).unwrap();
     buf.write_u64::<LittleEndian>(tensors.len() as u64).unwrap();
-    buf.write_u64::<LittleEndian>(0).unwrap(); // no metadata
+    buf.write_u64::<LittleEndian>(u64::from(arch.is_some()))
+        .unwrap();
+    if let Some(a) = arch {
+        let key = "general.architecture";
+        buf.write_u64::<LittleEndian>(key.len() as u64).unwrap();
+        buf.extend_from_slice(key.as_bytes());
+        buf.write_u32::<LittleEndian>(8).unwrap(); // string
+        buf.write_u64::<LittleEndian>(a.len() as u64).unwrap();
+        buf.extend_from_slice(a.as_bytes());
+    }
     buf.extend_from_slice(&infos);
     buf.resize(align(buf.len()), 0);
     let base = buf.len();

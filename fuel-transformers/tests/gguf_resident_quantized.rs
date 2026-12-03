@@ -145,3 +145,144 @@ fn from_ggml_bytes_refuses_what_it_cannot_keep() {
     assert_eq!(w.resident_bytes(), q8.len());
     assert_eq!(w.elem_count(), 256 * 4);
 }
+
+/// A GGUF that declares `general.architecture = llama` stores the `attn_q` / `attn_k` output rows in
+/// llama.cpp's order: within each head, file row `2i + j` is Hugging Face row `j * head_dim/2 + i`.
+/// `QuantizedLlama3Model::from_gguf` must hand the model Hugging Face order. Files that declare
+/// another architecture, and `attn_v`, keep file order.
+mod llama_row_order {
+    use super::synth::{
+        H, LAYERS, Lcg, T, build_gguf_arch, cfg, f32_tensor, projections, quantize,
+    };
+    use fuel_quantized::BlockQ8_0;
+    use fuel_tensor::lazy::WeightStorage;
+    use fuel_transformers::models::lazy_quantized_llama::QuantizedLlama3Model;
+
+    const HEAD_DIM: usize = 64;
+
+    /// The converter's direction: Hugging Face order to file order.
+    fn to_file_order<V: Copy>(hf: &[V], row: usize) -> Vec<V> {
+        let rows = hf.len() / row;
+        let mut file = hf.to_vec();
+        for r in 0..rows {
+            let (head, within) = (r / HEAD_DIM, r % HEAD_DIM);
+            let (j, i) = (within / (HEAD_DIM / 2), within % (HEAD_DIM / 2));
+            let f = head * HEAD_DIM + 2 * i + j;
+            file[f * row..(f + 1) * row].copy_from_slice(&hf[r * row..(r + 1) * row]);
+        }
+        file
+    }
+
+    /// Loads a one-layer model whose projections hold `weight(name)` (`[out, in]`, as written).
+    fn load(arch: &str, q8: bool, weights: &[(String, Vec<f32>)]) -> QuantizedLlama3Model {
+        let mut rng = Lcg(7);
+        let mut t: Vec<T> = vec![
+            f32_tensor(
+                "token_embd.weight",
+                &[H as u64, super::synth::VOCAB as u64],
+                &rng.vec(H * super::synth::VOCAB),
+            ),
+            f32_tensor("output_norm.weight", &[H as u64], &vec![1.0; H]),
+        ];
+        for l in 0..LAYERS {
+            for n in ["attn_norm", "ffn_norm"] {
+                t.push(f32_tensor(
+                    &format!("blk.{l}.{n}.weight"),
+                    &[H as u64],
+                    &vec![1.0; H],
+                ));
+            }
+            for n in ["attn_q", "attn_k"] {
+                let bias: Vec<f32> = (0..H).map(|x| x as f32).collect();
+                t.push(f32_tensor(
+                    &format!("blk.{l}.{n}.bias"),
+                    &[H as u64],
+                    &to_file_order(&bias, 1),
+                ));
+            }
+        }
+        for ((name, o, i), (_, w)) in projections().into_iter().zip(weights) {
+            let dims = [i as u64, o as u64];
+            t.push(if q8 {
+                T {
+                    name,
+                    dims: dims.to_vec(),
+                    code: 8,
+                    data: quantize::<BlockQ8_0>(w).0,
+                }
+            } else {
+                f32_tensor(&name, &dims, w)
+            });
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("m.gguf");
+        std::fs::write(&path, build_gguf_arch(&t, Some(arch))).unwrap();
+        QuantizedLlama3Model::from_gguf(&path, &cfg()).unwrap()
+    }
+
+    fn hf_weights() -> Vec<(String, Vec<f32>)> {
+        let mut rng = Lcg(0x749);
+        projections()
+            .into_iter()
+            .map(|(n, o, i)| (n, rng.vec(o * i)))
+            .collect()
+    }
+
+    /// The same weights with `attn_q` / `attn_k` rows in file order.
+    fn file_weights(hf: &[(String, Vec<f32>)]) -> Vec<(String, Vec<f32>)> {
+        hf.iter()
+            .map(|(n, w)| {
+                let permuted = n.ends_with("attn_q.weight") || n.ends_with("attn_k.weight");
+                let w = if permuted {
+                    to_file_order(w, H)
+                } else {
+                    w.clone()
+                };
+                (n.clone(), w)
+            })
+            .collect()
+    }
+
+    /// `[attn_q, attn_k, attn_v]` of layer 0 in a comparable form.
+    fn qkv(m: &QuantizedLlama3Model) -> Vec<String> {
+        let l = &m.inner().inner.weights.layers[0];
+        [&l.attn_q, &l.attn_k, &l.attn_v]
+            .into_iter()
+            .map(|w: &WeightStorage| format!("{w:?}"))
+            .collect()
+    }
+
+    #[test]
+    fn llama_arch_f32_and_q8_load_in_hugging_face_order() {
+        let hf = hf_weights();
+        let file = file_weights(&hf);
+        for q8 in [false, true] {
+            // Oracle: the same loader on Hugging Face order rows under an architecture it does not reorder.
+            let want = load("phi3", q8, &hf);
+            let got = load("llama", q8, &file);
+            // `Debug` of a long slice must not be elided, or the comparison is vacuous.
+            assert_ne!(
+                qkv(&want)[0],
+                qkv(&load("phi3", q8, &file))[0],
+                "q8={q8}: control"
+            );
+            assert_eq!(qkv(&got), qkv(&want), "q8={q8}");
+            let l = &got.inner().inner.weights.layers[0];
+            let straight: Vec<f32> = (0..H).map(|x| x as f32).collect();
+            assert_eq!(l.attn_q_bias.as_deref(), Some(&straight[..]));
+            assert_eq!(l.attn_k_bias.as_deref(), Some(&straight[..]));
+        }
+    }
+
+    #[test]
+    fn another_arch_keeps_file_order() {
+        let hf = hf_weights();
+        let m = load("phi3", false, &file_weights(&hf));
+        let l = &m.inner().inner.weights.layers[0];
+        let straight: Vec<f32> = (0..H).map(|x| x as f32).collect();
+        assert_eq!(
+            l.attn_q_bias.as_deref(),
+            Some(&to_file_order(&straight, 1)[..])
+        );
+    }
+}
