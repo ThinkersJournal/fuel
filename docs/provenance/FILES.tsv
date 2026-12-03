@@ -16,7 +16,7 @@ path	class	candle_source	basis
 .github/workflows/trufflehog.yml	candle-modified	.github/workflows/trufflehog.yml	same path; 0% of 3 lines verbatim
 .gitignore	candle-modified	.gitignore	same path; 57% of 21 lines verbatim
 .pre-commit-config.yaml	candle	.pre-commit-config.yaml	identical path; 100% of 2 lines verbatim
-CHANGELOG.md	candle-modified	CHANGELOG.md	same path; 3% of 986 lines verbatim
+CHANGELOG.md	candle-modified	CHANGELOG.md	same path; 3% of 990 lines verbatim
 CLAUDE.md	own		no lineage; 0 of 148 lines verbatim in candle (0%)
 Cargo.lock	own		no lineage; 2 of 1423 lines verbatim in candle (0%)
 Cargo.toml	candle-modified	Cargo.toml	same path; 5% of 295 lines verbatim
@@ -1666,7 +1666,7 @@ fuel-transformers/src/object_detection.rs	candle	candle-transformers/src/object_
 fuel-transformers/src/pipelines/mod.rs	candle-modified	candle-transformers/src/pipelines/mod.rs	rename/copy 35%; 0% of 1 lines verbatim
 fuel-transformers/src/pipelines/text_generation.rs	not-traced	candle-transformers/src/pipelines/text_generation.rs	same file name as candle candle-transformers/src/pipelines/text_generation.rs; a port or re-expression is presumed until judged
 fuel-transformers/src/utils.rs	own		no lineage; 1 of 22 lines verbatim in candle (5%)
-fuel-transformers/tests/common/gguf_synth.rs	own		no lineage; 3 of 77 lines verbatim in candle (4%)
+fuel-transformers/tests/common/gguf_synth.rs	own		no lineage; 3 of 86 lines verbatim in candle (3%)
 fuel-transformers/tests/config_parser_membership.rs	own		no lineage; 0 of 248 lines verbatim in candle (0%)
 fuel-transformers/tests/fixtures/qwen35_27b_q4km_tensors.tsv	own		no lineage; 0 of 771 lines verbatim in candle (0%)
 fuel-transformers/tests/fixtures/qwen3_0_6b_awq_greedy.PROVENANCE.md	own		no lineage; 0 of 16 lines verbatim in candle (0%)
@@ -1683,7 +1683,7 @@ fuel-transformers/tests/gap314_spatial_population.rs	own		no lineage; 0 of 154 l
 fuel-transformers/tests/generation_tests.rs	candle-modified	candle-transformers/tests/generation_tests.rs	rename/copy 39%; 43% of 60 lines verbatim
 fuel-transformers/tests/gguf_quantized_vulkan_live.rs	own		no lineage; 0 of 84 lines verbatim in candle (0%)
 fuel-transformers/tests/gguf_qwen35_loader.rs	own		no lineage; 3 of 291 lines verbatim in candle (1%)
-fuel-transformers/tests/gguf_resident_quantized.rs	own		no lineage; 0 of 92 lines verbatim in candle (0%)
+fuel-transformers/tests/gguf_resident_quantized.rs	own		no lineage; 0 of 154 lines verbatim in candle (0%)
 fuel-transformers/tests/gguf_resident_quantized_qwen3.rs	own		no lineage; 3 of 138 lines verbatim in candle (2%)
 fuel-transformers/tests/nms_tests.rs	candle	candle-transformers/tests/nms_tests.rs	rename/copy 96%; 94% of 54 lines verbatim
 fuel-transformers/tests/phase6a_anchor_oracle.rs	own		no lineage; 0 of 123 lines verbatim in candle (0%)

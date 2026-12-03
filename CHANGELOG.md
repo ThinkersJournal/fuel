@@ -3,6 +3,11 @@ This documents the main changes to the `fuel` workspace.
 
 > **0.42.0 is not a `main` version.** It is reserved for a seam-only crates.io release (`fuel-kernel-seam-types` and `fuel-kernel-seam` on `unpopped-vocab` ^0.43.2) cut from the branch `seam-vocab-043`. Versions on `main` go 0.41.x, then 0.43.0 (the vocabulary bump); do not stamp 0.42.0 on `main`.
 
+## v0.67.0 - 2026-12-03 (PM-allocated; **BREAKING** hotfix: weights loaded from GGUF files that declare `llama` change; written by pm-assist from the PR body)
+
+- **GGUF attention rows:** `QuantizedLlama3Model::from_gguf` restores the `attn_q` / `attn_k` output row order (and biases) when the file declares `general.architecture = llama`. Other declared architectures, and files that declare none, load as before. No public signature changes. Fixes #749.
+- **Not run (the lane's words):** no real checkpoint, no CUDA or Vulkan. Other architecture loaders (SmolLM3 and others) were not checked.
+
 ## v0.66.0 - 2026-12-03 (PM-allocated; **BREAKING**: `fuel-datasets` public items now name `fuel_hub` types where they named `hf_hub` types; written by pm-assist from the PR body)
 
 - **hf-hub 1.0:** a new workspace crate `fuel-hub` (blocking `Api` / `Repo` / `ApiRepo { get, list_files }` plus `Api::with_cache_dir`) wraps it; call sites move from `hf_hub::` to `fuel_hub::`; the cache layout and location are unchanged. `fuel-hub` needs its first crates.io publish before its dependants.

@@ -262,6 +262,11 @@ impl QuantizedLlama3Model {
     /// Optional Qwen2-style attention biases
     /// (`blk.{i}.attn_q.bias` / `attn_k.bias` / `attn_v.bias`) are
     /// loaded as F32 when present and ignored otherwise.
+    ///
+    /// When the file declares `general.architecture = llama`, the output
+    /// rows of `attn_q` / `attn_k` (and their biases) are restored from
+    /// llama.cpp's order to Hugging Face order. Other declared
+    /// architectures, and files that declare none, keep file order.
     pub fn from_gguf<P: AsRef<std::path::Path>>(path: P, cfg: &LlamaFullConfig) -> Result<Self> {
         use fuel_loaders::quantized::gguf_mmap::MmapedContent;
         let mc = MmapedContent::from_path(path)?;
@@ -285,6 +290,21 @@ impl QuantizedLlama3Model {
                 ))
             };
 
+        let llama_rows = matches!(
+            content.metadata.get("general.architecture"),
+            Some(fuel_loaders::quantized::gguf_file::Value::String(a)) if a == "llama"
+        );
+        if llama_rows && (cfg.head_dim == 0 || !cfg.head_dim.is_multiple_of(2)) {
+            return Err(fuel_ir::error::Error::Msg(format!(
+                "gguf: llama attention needs an even, non-zero head_dim, got {}",
+                cfg.head_dim,
+            ))
+            .bt());
+        }
+        // The `attn_q` / `attn_k` tensors are the ones stored in llama.cpp's row order.
+        let reordered =
+            |name: &str| llama_rows && (name.contains(".attn_q.") || name.contains(".attn_k."));
+
         let load_f32 = |name: &str| -> Result<Vec<f32>> {
             let (bytes, dt, _) = get_tensor_bytes(name)?;
             dequant_bytes_to_f32(bytes, dt, name)
@@ -302,6 +322,14 @@ impl QuantizedLlama3Model {
                     "gguf: tensor {name:?} has {actual} elements, expected {expected} for [{out_features}, {in_features}]",
                 )).bt());
             }
+            // A GGUF row is a whole number of blocks, so rows move as byte runs in any dtype.
+            let restored;
+            let bytes: &[u8] = if reordered(name) {
+                restored = restore_llama_rows(bytes, out_features, cfg.head_dim, name)?;
+                &restored
+            } else {
+                bytes
+            };
             match dt {
                 fuel_loaders::quantized::GgmlDType::Q4_0 => Ok(WeightStorage::Q4_0 {
                     words: bytes_to_u32_arc(bytes),
@@ -362,10 +390,14 @@ impl QuantizedLlama3Model {
                 Arc::from(load_f32(&format!("{prefix}.ffn_norm.weight"))?);
             let bias = |name: &str, len: usize| -> Option<Arc<[f32]>> {
                 load_f32(name).ok().and_then(|v| {
-                    if v.len() == len {
-                        Some(Arc::from(v))
-                    } else {
+                    if v.len() != len {
                         None
+                    } else if reordered(name) {
+                        restore_llama_rows(&v, len, cfg.head_dim, name)
+                            .ok()
+                            .map(Arc::from)
+                    } else {
+                        Some(Arc::from(v))
                     }
                 })
             };
@@ -417,6 +449,33 @@ impl QuantizedLlama3Model {
         let inner = Llama3Model::new(llama, cfg.rope_scaling.clone(), cfg.eos_token_id.clone());
         Ok(Self { inner })
     }
+}
+
+/// Restore Hugging Face row order from llama.cpp's: within each head of
+/// `head_dim` rows, row `j * head_dim/2 + i` is file row `2i + j`.
+/// `data` is `rows` equal-sized rows.
+fn restore_llama_rows<V: Copy>(
+    data: &[V],
+    rows: usize,
+    head_dim: usize,
+    name: &str,
+) -> Result<Vec<V>> {
+    if rows == 0 || !rows.is_multiple_of(head_dim) || !data.len().is_multiple_of(rows) {
+        return Err(fuel_ir::error::Error::Msg(format!(
+            "gguf: tensor {name:?}: {} elements do not split into {rows} rows of heads of {head_dim}",
+            data.len(),
+        ))
+        .bt());
+    }
+    let row = data.len() / rows;
+    let half = head_dim / 2;
+    let mut out = Vec::with_capacity(data.len());
+    for r in 0..rows {
+        let within = r % head_dim;
+        let file = r - within + 2 * (within % half) + within / half;
+        out.extend_from_slice(&data[file * row..(file + 1) * row]);
+    }
+    Ok(out)
 }
 
 fn layer_err(idx: usize, name: &str, e: fuel_ir::error::Error) -> fuel_ir::error::Error {
