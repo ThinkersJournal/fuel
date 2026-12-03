@@ -7,7 +7,7 @@ use anyhow::{Error as E, Result};
 use clap::Parser;
 use fuel::lazy_mistral::MistralConfig;
 use fuel::lazy_nvembed_v2::{NvEmbedV2Config, NvEmbedV2Model, NvEmbedV2Weights};
-use hf_hub::{Repo, RepoType, api::sync::Api};
+use fuel_hub::{Repo, RepoType, api::sync::Api};
 use tokenizers::{PaddingDirection, PaddingParams, Tokenizer, TruncationParams};
 
 #[derive(Parser, Debug)]

@@ -660,7 +660,7 @@ impl SdVae3Decoder {
         repo_id: &str,
         config: SdVae3Config,
     ) -> fuel_ir::error::Result<Self> {
-        let api = hf_hub::api::sync::Api::new()
+        let api = fuel_hub::api::sync::Api::new()
             .map_err(|e| fuel_ir::error::Error::Msg(format!("hf-hub api init: {e}")))?;
         let repo = api.model(repo_id.to_string());
         let path = repo

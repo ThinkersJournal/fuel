@@ -64,19 +64,19 @@ fn main() -> Result<()> {
         .unwrap_or_else(|| "jinaai/jina-embeddings-v2-base-en".to_string());
     let model_path = match args.model_file.as_ref() {
         Some(model_file) => std::path::PathBuf::from(model_file),
-        None => hf_hub::api::sync::Api::new()?
-            .repo(hf_hub::Repo::new(
+        None => fuel_hub::api::sync::Api::new()?
+            .repo(fuel_hub::Repo::new(
                 model_name.clone(),
-                hf_hub::RepoType::Model,
+                fuel_hub::RepoType::Model,
             ))
             .get("model.safetensors")?,
     };
     let tokenizer_path = match args.tokenizer.as_ref() {
         Some(file) => std::path::PathBuf::from(file),
-        None => hf_hub::api::sync::Api::new()?
-            .repo(hf_hub::Repo::new(
+        None => fuel_hub::api::sync::Api::new()?
+            .repo(fuel_hub::Repo::new(
                 model_name.clone(),
-                hf_hub::RepoType::Model,
+                fuel_hub::RepoType::Model,
             ))
             .get("tokenizer.json")?,
     };

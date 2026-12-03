@@ -21,7 +21,7 @@
     fuel-training = { workspace = true }
     fuel-cuda-backend = { workspace = true, optional = true }
     fuel-vulkan-backend = { workspace = true, optional = true }
-    hf-hub = { workspace = true }
+    fuel-hub = { workspace = true }
     tracing = { workspace = true }
     tracing-chrome = { workspace = true }
     tracing-subscriber = { workspace = true }

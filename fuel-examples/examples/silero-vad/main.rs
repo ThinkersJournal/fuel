@@ -124,7 +124,7 @@ fn main() -> Result<()> {
     let model_id = match &args.model_id {
         Some(model_id) => std::path::PathBuf::from(model_id),
         None => match args.which {
-            Which::Silero => hf_hub::api::sync::Api::new()?
+            Which::Silero => fuel_hub::api::sync::Api::new()?
                 .model("onnx-community/silero-vad".into())
                 .get("onnx/model.onnx")?,
         },

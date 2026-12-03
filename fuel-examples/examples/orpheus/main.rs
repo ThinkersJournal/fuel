@@ -203,7 +203,7 @@ struct Model {
 }
 
 fn load_snac() -> Result<(SnacModel, SnacConfig)> {
-    let api = hf_hub::api::sync::Api::new()?;
+    let api = fuel_hub::api::sync::Api::new()?;
     let m = api.model("hubertsiuzdak/snac_24khz".to_string());
     let config_path = m.get("config.json")?;
     let cfg_json: HfSnacConfig = serde_json::from_reader(std::fs::File::open(config_path)?)?;
@@ -224,7 +224,7 @@ fn load_snac() -> Result<(SnacModel, SnacConfig)> {
 impl Model {
     fn load(args: Args) -> Result<Self> {
         let start = std::time::Instant::now();
-        let api = hf_hub::api::sync::Api::new()?;
+        let api = fuel_hub::api::sync::Api::new()?;
         let model_id = match args.model_id {
             Some(model_id) => model_id.to_string(),
             None => match args.which {
@@ -235,9 +235,9 @@ impl Model {
             Some(r) => r,
             None => "main".to_string(),
         };
-        let repo = api.repo(hf_hub::Repo::with_revision(
+        let repo = api.repo(fuel_hub::Repo::with_revision(
             model_id,
-            hf_hub::RepoType::Model,
+            fuel_hub::RepoType::Model,
             revision,
         ));
         let model_files = match args.model_file {

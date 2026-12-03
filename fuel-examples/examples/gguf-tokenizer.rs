@@ -5,7 +5,7 @@ use anyhow::{Context, Result};
 use clap::Parser;
 use fuel::quantized::gguf_file;
 use fuel::quantized::tokenizer::TokenizerFromGguf;
-use hf_hub::{Repo, RepoType, api::sync::Api};
+use fuel_hub::{Repo, RepoType, api::sync::Api};
 use tokenizers::Tokenizer;
 
 #[derive(Parser, Debug)]

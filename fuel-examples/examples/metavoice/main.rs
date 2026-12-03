@@ -126,7 +126,7 @@ fn main() -> Result<()> {
     // 1) Resolve weight paths. The HF Hub fallbacks mirror the eager
     //    binary's default repos so a no-flag invocation still pulls
     //    real weights down.
-    let api = hf_hub::api::sync::Api::new()?;
+    let api = fuel_hub::api::sync::Api::new()?;
 
     let second_stage_path = match &args.second_stage {
         Some(p) => std::path::PathBuf::from(p),

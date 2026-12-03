@@ -13,7 +13,7 @@ use fuel::lazy_gemma::{GemmaActivation, GemmaConfig};
 use fuel::lazy_paligemma::{PaligemmaConfig, PaligemmaModel, PaligemmaWeights};
 use fuel::lazy_siglip::SiglipVisionConfig;
 use fuel::{Device, Shape};
-use hf_hub::{Repo, RepoType, api::sync::Api};
+use fuel_hub::{Repo, RepoType, api::sync::Api};
 use tokenizers::Tokenizer;
 
 #[derive(Parser, Debug)]

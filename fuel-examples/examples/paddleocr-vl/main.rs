@@ -34,7 +34,7 @@ use fuel::lazy_paddleocr_vl_vision::{
 };
 use fuel::safetensors::MmapedSafetensors;
 
-use hf_hub::{Repo, RepoType, api::sync::Api};
+use fuel_hub::{Repo, RepoType, api::sync::Api};
 use tokenizers::Tokenizer;
 
 #[derive(Parser, Debug)]

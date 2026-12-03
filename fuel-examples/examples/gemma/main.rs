@@ -10,7 +10,7 @@ use std::io::Write;
 use fuel::lazy_gemma::{GemmaActivation, GemmaConfig, GemmaModel, GemmaWeights};
 use fuel::lazy_gemma2::{Gemma2Config, Gemma2Model, Gemma2Weights};
 use fuel::lazy_gemma3::{Gemma3Config, Gemma3Model, Gemma3Weights};
-use hf_hub::{Repo, RepoType, api::sync::Api};
+use fuel_hub::{Repo, RepoType, api::sync::Api};
 use tokenizers::Tokenizer;
 
 #[derive(Clone, Debug, Copy, PartialEq, Eq, clap::ValueEnum)]

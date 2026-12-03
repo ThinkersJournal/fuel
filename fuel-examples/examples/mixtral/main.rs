@@ -12,7 +12,7 @@ use fuel::lazy::{WeightStorage, load_tensor_as_f32, load_transposed_matrix_prese
 use fuel::lazy_mixtral::{
     MixtralConfig, MixtralExpertWeights, MixtralLayerWeights, MixtralModel, MixtralWeights,
 };
-use hf_hub::{Repo, RepoType, api::sync::Api};
+use fuel_hub::{Repo, RepoType, api::sync::Api};
 use tokenizers::Tokenizer;
 
 #[derive(Parser, Debug)]

@@ -62,7 +62,7 @@ use clap::Parser;
 use fuel::Shape;
 use fuel::lazy::Tensor;
 use fuel::lazy_csm::{CsmConfig, CsmModel, CsmWeights};
-use hf_hub::{Repo, RepoType, api::sync::Api};
+use fuel_hub::{Repo, RepoType, api::sync::Api};
 
 #[derive(Parser, Debug)]
 #[command(author, version, about = "CSM lazy demo (v1 embed + codebook0 head)", long_about = None)]

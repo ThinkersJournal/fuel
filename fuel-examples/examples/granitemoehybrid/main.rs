@@ -14,7 +14,7 @@ use fuel::lazy_granitemoehybrid::{
     GraniteLayerType, GraniteMoeHybridConfig, GraniteMoeHybridModel, GraniteMoeHybridWeights,
     GraniteRopeScaling,
 };
-use hf_hub::{Repo, RepoType, api::sync::Api};
+use fuel_hub::{Repo, RepoType, api::sync::Api};
 use tracing_chrome::ChromeLayerBuilder;
 use tracing_subscriber::prelude::*;
 

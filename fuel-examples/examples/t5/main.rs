@@ -8,7 +8,7 @@ use std::path::PathBuf;
 use anyhow::{Error as E, Result};
 use clap::{Parser, ValueEnum};
 use fuel::lazy_t5::{T5Activation, T5Config, T5Model, T5Weights};
-use hf_hub::{Repo, RepoType, api::sync::Api};
+use fuel_hub::{Repo, RepoType, api::sync::Api};
 use tokenizers::Tokenizer;
 
 #[derive(Clone, Debug, Copy, ValueEnum)]

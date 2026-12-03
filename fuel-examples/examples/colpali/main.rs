@@ -12,7 +12,7 @@ use fuel::lazy_gemma::{GemmaActivation, GemmaConfig};
 use fuel::lazy_paligemma::PaligemmaConfig;
 use fuel::lazy_siglip::SiglipVisionConfig;
 use fuel::{Device, Shape};
-use hf_hub::{Repo, RepoType, api::sync::Api};
+use fuel_hub::{Repo, RepoType, api::sync::Api};
 
 fn paligemma_3b_448_config() -> PaligemmaConfig {
     // PaliGemma-3B 448 — SigLIP-So400m image encoder at 448×448 paired with

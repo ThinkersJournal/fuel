@@ -18,7 +18,7 @@ use fuel::lazy::{
     LayerWeights, WeightStorage, load_tensor_as_f32, load_transposed_matrix_preserve_dtype,
 };
 use fuel::lazy_qwen2::{Qwen2Config, Qwen2Model, Qwen2Weights};
-use hf_hub::{Repo, RepoType, api::sync::Api};
+use fuel_hub::{Repo, RepoType, api::sync::Api};
 use tokenizers::Tokenizer;
 
 // gte-Qwen1.5-7B-instruct uses EOS token as padding token (kept for

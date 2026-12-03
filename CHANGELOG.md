@@ -3,6 +3,12 @@ This documents the main changes to the `fuel` workspace.
 
 > **0.42.0 is not a `main` version.** It is reserved for a seam-only crates.io release (`fuel-kernel-seam-types` and `fuel-kernel-seam` on `unpopped-vocab` ^0.43.2) cut from the branch `seam-vocab-043`. Versions on `main` go 0.41.x, then 0.43.0 (the vocabulary bump); do not stamp 0.42.0 on `main`.
 
+## v0.66.0 - 2026-12-03 (PM-allocated; **BREAKING**: `fuel-datasets` public items now name `fuel_hub` types where they named `hf_hub` types; written by pm-assist from the PR body)
+
+- **hf-hub 1.0:** a new workspace crate `fuel-hub` (blocking `Api` / `Repo` / `ApiRepo { get, list_files }` plus `Api::with_cache_dir`) wraps it; call sites move from `hf_hub::` to `fuel_hub::`; the cache layout and location are unchanged. `fuel-hub` needs its first crates.io publish before its dependants.
+- **Dependency policy:** `deny.toml` gains a dated ignore for RUSTSEC-2026-0542 (`humantime`, unmaintained, no fixed version; via `hf-xet`), expiring 2026-12-18.
+- **Not run (the lane's words):** no CUDA or Vulkan feature build was run on this head.
+
 ## v0.65.0 - 2026-12-02 (PM-allocated; **BREAKING**: baracuda types re-exposed in the public API move with the crates, alpha.242 to alpha.245; written by pm-assist from the diff and the lane's PR body)
 
 - **Dependency take:** the `baracuda-*` pins move from `0.1.0-alpha.242` to `0.1.0-alpha.245`; `fuel-cuda-backend` capture calls `warm_dense_gemm_handle` before the stream capture; `fuel-model-llama` CUDA lib tests share one device. Public items naming a baracuda dependency are listed in PR #747.

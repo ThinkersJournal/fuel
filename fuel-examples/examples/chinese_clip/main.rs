@@ -44,10 +44,10 @@ fn main() -> Result<()> {
 
     let model_file = match args.model {
         None => {
-            let api = hf_hub::api::sync::Api::new()?;
-            let repo = hf_hub::Repo::with_revision(
+            let api = fuel_hub::api::sync::Api::new()?;
+            let repo = fuel_hub::Repo::with_revision(
                 "OFA-Sys/chinese-clip-vit-base-patch16".to_string(),
-                hf_hub::RepoType::Model,
+                fuel_hub::RepoType::Model,
                 "refs/pr/3".to_string(),
             );
             let api = api.repo(repo);
@@ -151,10 +151,10 @@ fn l2_norm(v: &[f32]) -> f32 {
 
 pub fn load_tokenizer() -> Result<Tokenizer> {
     let tokenizer_file = {
-        let api = hf_hub::api::sync::Api::new()?;
-        let repo = hf_hub::Repo::with_revision(
+        let api = fuel_hub::api::sync::Api::new()?;
+        let repo = fuel_hub::Repo::with_revision(
             "OFA-Sys/chinese-clip-vit-base-patch16".to_string(),
-            hf_hub::RepoType::Model,
+            fuel_hub::RepoType::Model,
             "refs/pr/3".to_string(),
         );
         let api = api.repo(repo);

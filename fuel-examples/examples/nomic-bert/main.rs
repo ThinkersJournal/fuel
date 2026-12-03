@@ -11,7 +11,7 @@ use fuel::lazy::{load_tensor_as_f32, load_transposed_matrix_preserve_dtype};
 use fuel::lazy_nomic_bert::{
     NomicBertActivation, NomicBertConfig, NomicBertLayerWeights, NomicBertModel, NomicBertWeights,
 };
-use hf_hub::{Repo, RepoType, api::sync::Api};
+use fuel_hub::{Repo, RepoType, api::sync::Api};
 use tokenizers::{PaddingParams, Tokenizer};
 
 #[derive(Parser, Debug)]

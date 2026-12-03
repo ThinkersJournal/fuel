@@ -31,6 +31,9 @@ ignore = [
     # EXPIRES 2026-12-18. `chrono` 0.4.45 is flagged unmaintained, no fixed version. Reached transitively
     # (arrow/parquet, tracing). Replacement to evaluate: `jiff` or `time` where fuel itself uses it.
     { id = "RUSTSEC-2026-0543", reason = "chrono is flagged unmaintained; no fix; transitive through parquet/arrow" },
+    # EXPIRES 2026-12-18. `humantime` 2.4.0 is flagged unmaintained (it wraps chrono), no fixed version. Reached
+    # only through `hf-hub` 1.x -> `hf-xet` (a required dependency, no feature drops it) -> `xet-runtime`.
+    { id = "RUSTSEC-2026-0542", reason = "humantime is flagged unmaintained; no fix; transitive through hf-hub/hf-xet" },
 ]
 
 [licenses]

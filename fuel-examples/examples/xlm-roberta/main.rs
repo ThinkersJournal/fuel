@@ -23,7 +23,7 @@ use clap::{Parser, ValueEnum};
 use std::path::PathBuf;
 
 use fuel::lazy_xlm_roberta::{XlmrConfig, XlmrForMaskedLM, XlmrForSequenceClassification};
-use hf_hub::{Repo, RepoType, api::sync::Api};
+use fuel_hub::{Repo, RepoType, api::sync::Api};
 use tokenizers::Tokenizer;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]

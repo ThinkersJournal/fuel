@@ -266,7 +266,7 @@ fn load_image_as_vec<P: AsRef<std::path::Path>>(p: P, image_size: usize) -> Resu
 pub fn main() -> Result<()> {
     let args = Args::parse();
 
-    let api = hf_hub::api::sync::Api::new()?;
+    let api = fuel_hub::api::sync::Api::new()?;
     let model_id = args
         .model_id
         .clone()
@@ -280,9 +280,9 @@ pub fn main() -> Result<()> {
     let tokenizer_file = match args.tokenizer.clone() {
         Some(file) => std::path::PathBuf::from(file),
         None => {
-            let repo = api.repo(hf_hub::Repo::with_revision(
+            let repo = api.repo(fuel_hub::Repo::with_revision(
                 model_id.clone(),
-                hf_hub::RepoType::Model,
+                fuel_hub::RepoType::Model,
                 revision.clone(),
             ));
             repo.get("tokenizer.json")?
@@ -299,9 +299,9 @@ pub fn main() -> Result<()> {
     let model_file = match args.model.clone() {
         Some(model) => std::path::PathBuf::from(model),
         None => {
-            let repo = api.repo(hf_hub::Repo::with_revision(
+            let repo = api.repo(fuel_hub::Repo::with_revision(
                 model_id.clone(),
-                hf_hub::RepoType::Model,
+                fuel_hub::RepoType::Model,
                 revision.clone(),
             ));
             repo.get("model.safetensors")?
@@ -311,9 +311,9 @@ pub fn main() -> Result<()> {
 
     // ---- HF config.json ----
     let config_file = {
-        let repo = api.repo(hf_hub::Repo::with_revision(
+        let repo = api.repo(fuel_hub::Repo::with_revision(
             model_id.clone(),
-            hf_hub::RepoType::Model,
+            fuel_hub::RepoType::Model,
             revision.clone(),
         ));
         repo.get("config.json")?

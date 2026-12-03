@@ -8,8 +8,8 @@ use anyhow::{Error as E, Result};
 use clap::{Parser, ValueEnum};
 
 use fuel::lazy_granite::{GraniteConfig, GraniteModel, GraniteWeights};
+use fuel_hub::{Repo, RepoType, api::sync::Api};
 use fuel_model_llama::{LlamaConfig, LlamaWeights};
-use hf_hub::{Repo, RepoType, api::sync::Api};
 use std::io::Write;
 
 const EOS_TOKEN: &str = "</s>";

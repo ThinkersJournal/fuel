@@ -8,7 +8,7 @@ use fuel::lazy::{WeightStorage, load_tensor_as_f32, load_transposed_matrix_prese
 use fuel::lazy_glm4_new::{
     Glm4NewActivation, Glm4NewConfig, Glm4NewLayerWeights, Glm4NewModel, Glm4NewWeights,
 };
-use hf_hub::{Repo, RepoType};
+use fuel_hub::{Repo, RepoType};
 use tokenizers::Tokenizer;
 
 #[derive(Clone, Debug, Copy, PartialEq, Eq, clap::ValueEnum)]
@@ -107,11 +107,9 @@ fn main() -> Result<()> {
 
     let _device = fuel_examples::device(args.cpu)?;
     let api = match args.cache_path.as_ref() {
-        None => hf_hub::api::sync::Api::new()?,
+        None => fuel_hub::api::sync::Api::new()?,
         Some(path) => {
-            hf_hub::api::sync::ApiBuilder::from_cache(hf_hub::Cache::new(path.to_string().into()))
-                .build()
-                .map_err(anyhow::Error::msg)?
+            fuel_hub::Api::with_cache_dir(path.to_string()).map_err(anyhow::Error::msg)?
         }
     };
 

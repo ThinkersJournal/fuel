@@ -1,0 +1,13 @@
+[package]
+name = "fuel-hub"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "Thin blocking Hugging Face Hub file-fetch helper for the fuel ML framework (a stable Api/Repo surface over hf-hub 1.x)."
+repository.workspace = true
+keywords.workspace = true
+categories.workspace = true
+license.workspace = true
+
+[dependencies]
+hf-hub = { workspace = true, features = ["blocking"] }

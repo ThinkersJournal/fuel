@@ -7,7 +7,7 @@ use anyhow::{Error as E, Result};
 use clap::Parser;
 
 use fuel::lazy_chatglm::{ChatGlmConfig, ChatGlmModel, ChatGlmNorm, ChatGlmWeights};
-use hf_hub::{Repo, RepoType, api::sync::Api};
+use fuel_hub::{Repo, RepoType, api::sync::Api};
 use std::io::Write;
 use tokenizers::Tokenizer;
 
@@ -83,9 +83,7 @@ fn main() -> Result<()> {
     let api = match args.cache_path.as_ref() {
         None => Api::new()?,
         Some(path) => {
-            hf_hub::api::sync::ApiBuilder::from_cache(hf_hub::Cache::new(path.to_string().into()))
-                .build()
-                .map_err(anyhow::Error::msg)?
+            fuel_hub::Api::with_cache_dir(path.to_string()).map_err(anyhow::Error::msg)?
         }
     };
     let model_id = match args.model_id {

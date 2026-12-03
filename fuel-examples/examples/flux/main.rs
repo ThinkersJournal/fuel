@@ -282,13 +282,13 @@ fn run(args: Args) -> Result<()> {
         None
     };
 
-    let api = hf_hub::api::sync::Api::new()?;
+    let api = fuel_hub::api::sync::Api::new()?;
     let bf_repo = {
         let name = match model {
             Model::Dev => "black-forest-labs/FLUX.1-dev",
             Model::Schnell => "black-forest-labs/FLUX.1-schnell",
         };
-        api.repo(hf_hub::Repo::model(name.to_string()))
+        api.repo(fuel_hub::Repo::model(name.to_string()))
     };
     // `--cpu` is preserved for parity with the eager binary; the lazy
     // realize seam currently lives on CPU regardless.
@@ -300,9 +300,9 @@ fn run(args: Args) -> Result<()> {
         None => {
             // ---- T5 encoder text features ---------------------------
             let t5_emb = {
-                let repo = api.repo(hf_hub::Repo::with_revision(
+                let repo = api.repo(fuel_hub::Repo::with_revision(
                     "google/t5-v1_1-xxl".to_string(),
-                    hf_hub::RepoType::Model,
+                    fuel_hub::RepoType::Model,
                     "refs/pr/2".to_string(),
                 ));
                 let model_file = repo.get("model.safetensors")?;
@@ -336,7 +336,7 @@ fn run(args: Args) -> Result<()> {
 
             // ---- CLIP-L pooled text features ------------------------
             let clip_emb = {
-                let repo = api.repo(hf_hub::Repo::model(
+                let repo = api.repo(fuel_hub::Repo::model(
                     "openai/clip-vit-large-patch14".to_string(),
                 ));
                 let model_file = repo.get("model.safetensors")?;
@@ -408,7 +408,7 @@ fn run(args: Args) -> Result<()> {
             let packed_out = if quantized {
                 let model_file = match model {
                     Model::Schnell => api
-                        .repo(hf_hub::Repo::model("lmz/candle-flux".to_string()))
+                        .repo(fuel_hub::Repo::model("lmz/candle-flux".to_string()))
                         .get("flux1-schnell.gguf")?,
                     Model::Dev => anyhow::bail!("quantized flux1-dev not supported"),
                 };

@@ -10,7 +10,7 @@ use std::io::Write;
 use fuel::lazy_deepseek2::{
     DeepSeek2Activation, DeepSeek2Config, DeepSeek2Model, DeepSeek2Weights,
 };
-use hf_hub::{Repo, RepoType, api::sync::Api};
+use fuel_hub::{Repo, RepoType, api::sync::Api};
 use tokenizers::Tokenizer;
 
 #[derive(Clone, Debug, Copy, PartialEq, Eq, clap::ValueEnum)]
