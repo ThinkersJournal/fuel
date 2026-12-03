@@ -3,6 +3,13 @@ This documents the main changes to the `fuel` workspace.
 
 > **0.42.0 is not a `main` version.** It is reserved for a seam-only crates.io release (`fuel-kernel-seam-types` and `fuel-kernel-seam` on `unpopped-vocab` ^0.43.2) cut from the branch `seam-vocab-043`. Versions on `main` go 0.41.x, then 0.43.0 (the vocabulary bump); do not stamp 0.42.0 on `main`.
 
+## v0.68.0 - 2026-12-03 (PM-allocated; **BREAKING**: CPU `index_add` / `scatter_add` skip an out-of-range source element instead of returning an error; written by pm-assist from the PR body)
+
+- **GAP-415 (CPU write slice, KISS-OPS-6.11-0005):** f32, f64, bf16 and f16. No signature changes; other backends are unchanged and GAP-415 stays open for them. The Vulkan f32 `index_select` out-of-range clamp is pinned as a known divergence.
+- **GAP-421:** adds `fuel_ir::Error::root_cause`; the `TopologyChanged` rebuild arms match through `Context` / `WithBacktrace` / `WithPath`.
+- **GAP-419:** the CUDA determinism audit waits for the background thread's first GEMM before measuring; the row stays open, not yet measured on the runner.
+- **Not run clean (the lane's words):** `clippy -D warnings` on `fuel-cuda-backend` fails on lines this PR does not change; no CI job lints that crate.
+
 ## v0.67.0 - 2026-12-03 (PM-allocated; **BREAKING** hotfix: weights loaded from GGUF files that declare `llama` change; written by pm-assist from the PR body)
 
 - **GGUF attention rows:** `QuantizedLlama3Model::from_gguf` restores the `attn_q` / `attn_k` output row order (and biases) when the file declares `general.architecture = llama`. Other declared architectures, and files that declare none, load as before. No public signature changes. Fixes #749.

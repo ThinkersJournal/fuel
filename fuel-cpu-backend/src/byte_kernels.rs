@@ -1402,8 +1402,8 @@ pub fn contiguize_cpu(
 /// - `src` with shape `[outer, n_indices, inner]`.
 ///
 /// Updates: `out[outer, indices[i], inner] += src[outer, i, inner]`
-/// for each `i ∈ 0..n_indices`. Out-of-bounds indices return a
-/// typed Error.
+/// for each `i ∈ 0..n_indices`. An out-of-bounds index skips its write
+/// (KISS-OPS-6.11-0005).
 pub fn index_add_f32(
     base: &CpuStorageBytes,
     indices: &CpuStorageBytes,
@@ -1455,15 +1455,12 @@ pub fn index_add_f32(
     let out_view: &mut [f32] = out.as_slice_mut()?;
     #[expect(
         clippy::needless_range_loop,
-        reason = "loop bound is the declared index count, not an array len, and `i` is reported as the out-of-bounds position in the error path; enumerate could change the iteration count"
+        reason = "loop bound is the declared index count, not an array len; enumerate could change the iteration count"
     )]
     for i in 0..n_indices {
         let target = idx_view[i] as usize;
         if target >= base_dim_size {
-            return Err(Error::Msg(format!(
-                "index_add_f32: index {target} at position {i} out of bounds for base dim {base_dim_size}",
-            ))
-            .bt());
+            continue; // KISS-OPS-6.11-0005: skip the write
         }
         for outer in 0..outer_count {
             let src_off = (outer * n_indices + i) * inner_count;
@@ -1531,11 +1528,7 @@ macro_rules! index_add_native_kernel {
             for i in 0..n_indices {
                 let target = idx_view[i] as usize;
                 if target >= base_dim_size {
-                    return Err(Error::Msg(format!(
-                        "{}: index {target} at position {i} out of bounds for base dim {base_dim_size}",
-                        stringify!($name),
-                    ))
-                    .bt());
+                    continue; // KISS-OPS-6.11-0005: skip the write
                 }
                 for outer in 0..outer_count {
                     let src_off = (outer * n_indices + i) * inner_count;
@@ -1601,11 +1594,7 @@ macro_rules! index_add_half_kernel {
             for i in 0..n_indices {
                 let target = idx_view[i] as usize;
                 if target >= base_dim_size {
-                    return Err(Error::Msg(format!(
-                        "{}: index {target} OOB for {base_dim_size}",
-                        stringify!($name),
-                    ))
-                    .bt());
+                    continue; // KISS-OPS-6.11-0005: skip the write
                 }
                 for outer in 0..outer_count {
                     let src_off = (outer * n_indices + i) * inner_count;
@@ -1708,11 +1697,7 @@ macro_rules! scatter_add_native_kernel {
                 }
                 let dst_dim_idx = idx_view[f] as usize;
                 if dst_dim_idx >= base_shape[dim] {
-                    return Err(Error::Msg(format!(
-                        "{}: index {dst_dim_idx} OOB",
-                        stringify!($name),
-                    ))
-                    .bt());
+                    continue; // KISS-OPS-6.11-0005: skip the write
                 }
                 let mut dst_flat = 0;
                 for d in 0..rank {
@@ -1796,7 +1781,7 @@ macro_rules! scatter_add_half_kernel {
                 }
                 let dst_dim_idx = idx_view[f] as usize;
                 if dst_dim_idx >= base_shape[dim] {
-                    return Err(Error::Msg(format!("{}: index OOB", stringify!($name),)).bt());
+                    continue; // KISS-OPS-6.11-0005: skip the write
                 }
                 let mut dst_flat = 0;
                 for d in 0..rank {
@@ -1905,11 +1890,7 @@ pub fn scatter_add_f32(
         }
         let dst_dim_idx = idx_view[f] as usize;
         if dst_dim_idx >= base_shape[dim] {
-            return Err(Error::Msg(format!(
-                "scatter_add_f32: index {dst_dim_idx} at position {f} out of bounds for base dim {} = {}",
-                dim, base_shape[dim],
-            ))
-            .bt());
+            continue; // KISS-OPS-6.11-0005: skip the write
         }
         // Compose destination flat index in base.
         let mut dst_flat = 0;
@@ -12557,15 +12538,55 @@ mod tests {
         );
     }
 
-    #[test]
-    fn index_add_f32_rejects_out_of_bounds_index() {
-        let base = CpuStorageBytes::from_slice(&[1.0_f32, 2.0, 3.0]);
-        let indices = CpuStorageBytes::from_slice(&[5u32]);
-        let src = CpuStorageBytes::from_slice(&[10.0_f32]);
-        let mut out = CpuStorageBytes::from_zero_bytes(3 * 4);
-        let r = index_add_f32(&base, &indices, &src, &mut out, 1, 3, 1, 1);
-        assert!(r.is_err());
+    /// KISS-OPS-6.11-0005: an out-of-range write is SKIPPED, never declined. Row 1 of the
+    /// source targets index 5 of 3; rows 0 and 2 must still land.
+    macro_rules! oob_write_is_skipped {
+        ($test:ident, $index_add:ident, $scatter_add:ident, $T:ty, $v:expr) => {
+            #[test]
+            fn $test() {
+                let v: fn(f32) -> $T = $v;
+                let base = CpuStorageBytes::from_slice(&[v(1.0), v(2.0), v(3.0)]);
+                let indices = CpuStorageBytes::from_slice(&[0u32, 5, 2]);
+                let src = CpuStorageBytes::from_slice(&[v(10.0), v(20.0), v(30.0)]);
+                let want = [v(11.0), v(2.0), v(33.0)];
+                let bytes = 3 * std::mem::size_of::<$T>();
+                let mut out = CpuStorageBytes::from_zero_bytes(bytes);
+                $index_add(&base, &indices, &src, &mut out, 1, 3, 3, 1).expect("index_add");
+                assert_eq!(out.as_slice::<$T>().unwrap(), &want);
+                let mut out = CpuStorageBytes::from_zero_bytes(bytes);
+                $scatter_add(&base, &indices, &src, &mut out, &[3], &[3], 0).expect("scatter_add");
+                assert_eq!(out.as_slice::<$T>().unwrap(), &want);
+            }
+        };
     }
+    oob_write_is_skipped!(
+        oob_write_skipped_f32,
+        index_add_f32,
+        scatter_add_f32,
+        f32,
+        |x| x
+    );
+    oob_write_is_skipped!(
+        oob_write_skipped_f64,
+        index_add_f64,
+        scatter_add_f64,
+        f64,
+        |x| x as f64
+    );
+    oob_write_is_skipped!(
+        oob_write_skipped_bf16,
+        index_add_bf16,
+        scatter_add_bf16,
+        half::bf16,
+        half::bf16::from_f32
+    );
+    oob_write_is_skipped!(
+        oob_write_skipped_f16,
+        index_add_f16,
+        scatter_add_f16,
+        half::f16,
+        half::f16::from_f32
+    );
 
     #[test]
     fn scatter_add_f32_along_outer_dim() {

@@ -1159,7 +1159,12 @@ impl LlamaModel {
         };
         match res {
             Ok(logits) => Ok(logits),
-            Err(fuel_ir::error::Error::TopologyChanged { .. }) => {
+            Err(e)
+                if matches!(
+                    e.root_cause(),
+                    fuel_ir::error::Error::TopologyChanged { .. }
+                ) =>
+            {
                 // Stale cached generation: drop the session and rebuild the plan for
                 // THIS token with the SAME advance (the pool already moved; re-running
                 // the step would advance it a second time).
