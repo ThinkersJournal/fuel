@@ -675,6 +675,9 @@ impl<I: IntDType> Map1 for IndexSelect<'_, I> {
 }
 
 pub trait ElemUpdate {
+    /// Whether an out-of-range index skips its write (KISS-OPS-6.11-0005) instead of declining.
+    const SKIPS_OOB: bool = false;
+
     fn f<T: WithDType>(dst: &mut T, src: T);
 }
 
@@ -688,6 +691,8 @@ impl ElemUpdate for Set {
 }
 
 impl ElemUpdate for Add {
+    const SKIPS_OOB: bool = true;
+
     fn f<T: WithDType>(dst: &mut T, src: T) {
         *dst += src
     }
@@ -757,10 +762,13 @@ impl<I: IntDType, M: ElemUpdate> Map2InPlace for Scatter<'_, I, M> {
                     }
                     let index = index.as_usize();
                     if index >= dst_dim_len {
+                        if M::SKIPS_OOB {
+                            continue;
+                        }
                         Err(Error::InvalidIndex {
                             index,
                             size: dst_dim_len,
-                            op: "gather",
+                            op: Self::OP,
                         }
                         .bt())?
                     }
@@ -803,11 +811,7 @@ impl<I: IntDType> Map2 for IndexAdd<'_, I> {
                 }
                 let dst_idx = dst_idx.as_usize();
                 if dst_idx >= max_idx {
-                    Err(Error::InvalidIndex {
-                        index: dst_idx,
-                        op: "index-add",
-                        size: max_idx,
-                    })?
+                    continue; // KISS-OPS-6.11-0005: skip the write
                 }
                 let src_idx = src_idx * post_dim;
                 let dst_idx = dst_idx * post_dim;
@@ -824,11 +828,7 @@ impl<I: IntDType> Map2 for IndexAdd<'_, I> {
                 }
                 let dst_idx = dst_idx.as_usize();
                 if dst_idx >= max_idx {
-                    Err(Error::InvalidIndex {
-                        index: dst_idx,
-                        op: "index-add",
-                        size: max_idx,
-                    })?
+                    continue; // KISS-OPS-6.11-0005: skip the write
                 }
                 for pre_i in 0..pre_dim {
                     let pre_src_i = (pre_i * src_dim_sz + src_idx) * post_dim;

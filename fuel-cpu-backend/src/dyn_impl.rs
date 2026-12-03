@@ -2378,3 +2378,39 @@ mod rand_bounds_tests {
         assert!(escaped > 0, "control found no escape in 200k draws");
     }
 }
+
+/// KISS-OPS-6.11-0005 on the `Storage` / dyn path: an out-of-range write is skipped, not declined.
+#[cfg(test)]
+mod oob_write_tests {
+    use super::*;
+    use fuel_ir::{Layout, Shape};
+
+    fn f32s(s: &CpuStorage) -> &[f32] {
+        match &s.0 {
+            HostBuffer::F32(v) => v,
+            other => panic!("expected f32, got {:?}", other.dtype()),
+        }
+    }
+
+    #[test]
+    fn dyn_index_add_and_scatter_add_skip_an_oob_write() {
+        let base = CpuStorage(HostBuffer::F32(vec![1.0, 2.0, 3.0]));
+        let ids = CpuStorage(HostBuffer::U32(vec![0, 5, 2]));
+        let src = CpuStorage(HostBuffer::F32(vec![10.0, 20.0, 30.0]));
+        let l = Layout::contiguous(Shape::from_dims(&[3]));
+        let out = base
+            .index_add_dyn(&l, &ids, &l, &src, &l, 0)
+            .expect("index_add");
+        let out = out.as_any().downcast_ref::<CpuStorage>().unwrap();
+        assert_eq!(f32s(out), [11.0, 2.0, 33.0]);
+
+        let mut dst = base.clone();
+        dst.scatter_add_set_dyn(&l, &src, &l, &ids, &l, 0)
+            .expect("scatter_add");
+        assert_eq!(f32s(&dst), [11.0, 2.0, 33.0]);
+
+        // Control: the SET form is not part of this change and still declines.
+        let mut dst = base.clone();
+        assert!(dst.scatter_set_dyn(&l, &src, &l, &ids, &l, 0).is_err());
+    }
+}

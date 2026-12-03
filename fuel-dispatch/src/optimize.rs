@@ -2044,7 +2044,11 @@ mod tests {
             SymEnv::default(),
         );
         assert!(
-            result.is_ok() || matches!(result, Err(Error::TopologyChanged { .. })),
+            result.is_ok()
+                || matches!(
+                    result.as_ref().map_err(Error::root_cause),
+                    Err(Error::TopologyChanged { .. })
+                ),
             "a picked realize over a branched graph must either succeed or hit the \
              (unrelated, expected-under-concurrency) TopologyChanged race: {:?}",
             result.err()
@@ -2067,7 +2071,11 @@ mod tests {
             SymEnv::default(),
         );
         assert!(
-            result2.is_ok() || matches!(result2, Err(Error::TopologyChanged { .. })),
+            result2.is_ok()
+                || matches!(
+                    result2.as_ref().map_err(Error::root_cause),
+                    Err(Error::TopologyChanged { .. })
+                ),
             "second picked realize must either succeed or hit the same expected-under- \
              concurrency TopologyChanged race: {:?}",
             result2.err()
@@ -2123,7 +2131,10 @@ mod tests {
             SymEnv::default(),
         );
         assert!(
-            matches!(result, Err(Error::TopologyChanged { .. })),
+            matches!(
+                result.as_ref().map_err(Error::root_cause),
+                Err(Error::TopologyChanged { .. })
+            ),
             "a forced generation bump before realize must surface as TopologyChanged, \
              not silently succeed or fail some other way: {:?}",
             result
