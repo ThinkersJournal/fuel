@@ -57,6 +57,7 @@ pub mod cutlass;
 pub mod device;
 pub mod dyn_impl;
 pub mod error;
+pub mod index_read_check;
 pub mod pinned;
 pub mod probe;
 pub mod quantized;

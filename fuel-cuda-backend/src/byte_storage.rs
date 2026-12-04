@@ -48,6 +48,15 @@ pub struct CudaStorageBytes {
 }
 
 impl CudaStorageBytes {
+    /// A second handle on the same device buffer (no bytes are copied).
+    pub fn clone_handle(&self) -> Self {
+        Self {
+            buffer: Arc::clone(&self.buffer),
+            device: self.device.clone(),
+            len_bytes: self.len_bytes,
+        }
+    }
+
     /// Build a `CudaStorageBytes` from an already-allocated CUDA
     /// byte buffer plus the device that owns it. Caller is
     /// responsible for `len_bytes` matching the buffer's actual byte
