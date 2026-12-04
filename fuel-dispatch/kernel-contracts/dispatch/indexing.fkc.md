@@ -294,13 +294,13 @@ order** → bit-stable on the same hardware (`dispatch.rs:4564`); VK `f32, f64, 
 **contiguous-only**, but the Vulkan path accumulates via a **bounded CAS atomic** that is
 `PrecisionGuarantee::none` / **nondeterministic** (scheduler-dependent order; may drop a value under
 extreme contention — see the per-backend bundle). **There is no baracuda CUDA binding for IndexAdd in
-this crate.** OOB index `≥ base_dim_size` errors on CPU. Output dtype = base, contiguous, shape ==
+this crate.** An OOB index `≥ base_dim_size` skips its write on CPU (KISS-OPS-6.11-0005). Output dtype = base, contiguous, shape ==
 base, base-seeded then accumulated. Offset-0 only. The block below is the deterministic CPU binding.
 
 ```fkc
 kernel: index_add
 op_kind: IndexAdd
-blurb: "Accumulate src into a base copy at rank-1 U32 indices along one axis; f32/f64 native, bf16/f16 via f32 acc; CPU deterministic, OOB errors."
+blurb: "Accumulate src into a base copy at rank-1 U32 indices along one axis; f32/f64 native, bf16/f16 via f32 acc; CPU deterministic, OOB writes skipped."
 backend: Cpu
 kernel_source: "portable-cpu"
 entry_point: "fuel_dispatch::dispatch::index_add_cpu_wrapper"
@@ -317,7 +317,7 @@ accept:
       dtypes: [U32]
       layout: { contiguous: required, strided: rejected, broadcast_stride0: rejected, start_offset: rejected, reverse_strides: rejected }
       rank: 1
-      shape_constraint: "notes: length n_indices; each value < base_dim_size or the CPU kernel returns Err"
+      shape_constraint: "notes: length n_indices; a value >= base_dim_size skips its write on CPU"
     - name: src
       dtypes: [F32, F64, BF16, F16]   # same dtype as base
       layout: { contiguous: required, strided: rejected, broadcast_stride0: rejected, start_offset: rejected, reverse_strides: rejected }
@@ -381,14 +381,14 @@ store). The key is `[base, U32, src, out]`. **Per-backend coverage:** CPU dtypes
 (`dispatch.rs:4568`); CU `f32, f64`, **contiguous-only** (`baracuda_dispatch.rs:2500`); VK
 `f32, f64, bf16, f16`, **contiguous-only**, but `PrecisionGuarantee::none` / **nondeterministic** (the
 Vulkan path uses a bounded CAS atomic — scheduler-dependent order, may drop a value under contention,
-see the per-backend bundle). OOB index `≥ base_shape[dim]` errors on CPU. Output dtype = base,
+see the per-backend bundle). An OOB index `≥ base_shape[dim]` skips its write on CPU (KISS-OPS-6.11-0005). Output dtype = base,
 contiguous, shape == base, base-seeded then accumulated. Offset-0 only. The block below is the
 deterministic CPU binding.
 
 ```fkc
 kernel: scatter_add
 op_kind: ScatterAdd
-blurb: "N-D scatter-add (inverse of gather) into a base copy via a same-shape U32 index tensor; f32/f64 native, bf16/f16 via f32 acc; CPU deterministic, OOB errors."
+blurb: "N-D scatter-add (inverse of gather) into a base copy via a same-shape U32 index tensor; f32/f64 native, bf16/f16 via f32 acc; CPU deterministic, OOB writes skipped."
 backend: Cpu
 kernel_source: "portable-cpu"
 entry_point: "fuel_dispatch::dispatch::scatter_add_cpu_wrapper"
@@ -405,7 +405,7 @@ accept:
       dtypes: [U32]
       layout: { contiguous: required, strided: rejected, broadcast_stride0: rejected, start_offset: rejected, reverse_strides: rejected }
       rank: any
-      shape_constraint: "same_as=src"   # indices.shape == src_shape; each value < base_shape[dim] or the CPU kernel returns Err
+      shape_constraint: "same_as=src"   # indices.shape == src_shape; a value >= base_shape[dim] skips its write on CPU
     - name: src
       dtypes: [F32, F64, BF16, F16]   # same dtype as base
       layout: { contiguous: required, strided: rejected, broadcast_stride0: rejected, start_offset: rejected, reverse_strides: rejected }

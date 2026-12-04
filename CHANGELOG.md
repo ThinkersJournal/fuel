@@ -3,6 +3,10 @@ This documents the main changes to the `fuel` workspace.
 
 > **0.42.0 is not a `main` version.** It is reserved for a seam-only crates.io release (`fuel-kernel-seam-types` and `fuel-kernel-seam` on `unpopped-vocab` ^0.43.2) cut from the branch `seam-vocab-043`. Versions on `main` go 0.41.x, then 0.43.0 (the vocabulary bump); do not stamp 0.42.0 on `main`.
 
+## v0.69.0 - 2026-12-04 (PM-allocated; **BREAKING**: the CPU `Storage` / dyn path of `index_add` / `scatter_add` skips an out-of-range write instead of returning an error; written by pm-assist from the PR body)
+
+- **GAP-415 (KISS-OPS-6.11-0005):** the CPU `Storage` / dyn path now matches the dispatch path. The set form of `scatter` still returns an error. No signature changes; GAP-415 stays open for the other backends.
+
 ## v0.68.1 - 2026-12-04 (PM-allocated; written by pm-assist from the PR body)
 
 - **GAP-422:** `fuel-metal-kernels` multi-block argsort orders F32, F16, BF16, U8, U32 and I64 keys. No public signature changes; CUDA and Vulkan are untouched.
