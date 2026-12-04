@@ -32,9 +32,10 @@ ignore = [
     # use it. It is reached through two third-party edges, neither droppable by a feature: `parquet` / `arrow-array`
     # (`fuel-datasets`), and `hf-hub` -> `hf-xet` -> the `xet-*` crates (`fuel-hub`). ROADMAP row 175.
     { id = "RUSTSEC-2026-0543", reason = "renewed once (PM, CireSnave 2026-12-04, board 553 A); migration row 175 due 2027-01-09" },
-    # EXPIRES 2026-12-18. `humantime` 2.4.0 is flagged unmaintained (it wraps chrono), no fixed version. Reached
+    # EXPIRES 2027-01-16. `humantime` 2.4.0 is flagged unmaintained (it wraps chrono), no fixed version. Reached
     # only through `hf-hub` 1.x -> `hf-xet` (a required dependency, no feature drops it) -> `xet-runtime`.
-    { id = "RUSTSEC-2026-0542", reason = "humantime is flagged unmaintained; no fix; transitive through hf-hub/hf-xet" },
+    # ROADMAP row 175.
+    { id = "RUSTSEC-2026-0542", reason = "renewed once (PM, CireSnave 2026-12-04, board 555 A); migration row 175 due 2027-01-09" },
 ]
 
 [licenses]
