@@ -729,6 +729,10 @@ impl NomicBertWeights {
 pub struct NomicBertGguf {
     pub model: NomicBertModel,
     pub pooling: Pooling,
+    /// L2-normalise each pooled vector. The GGUF names no such setting, so
+    /// loading sets `true`; set `false` for a model whose own configuration
+    /// wants the raw pooled vector.
+    pub normalize: bool,
 }
 
 impl NomicBertGguf {
@@ -869,11 +873,12 @@ impl NomicBertGguf {
                 },
             },
             pooling,
+            normalize: true,
         })
     }
 
     /// Embed ONE sequence of token ids (special tokens included by the caller):
-    /// forward, pool per [`Self::pooling`], then L2-normalise.
+    /// forward, pool per [`Self::pooling`], then L2-normalise if [`Self::normalize`].
     pub fn embed(&self, token_ids: &[u32]) -> Result<Vec<f32>> {
         let mut out = self.embed_batch(&[token_ids])?;
         out.pop()
@@ -907,7 +912,7 @@ impl NomicBertGguf {
         batch
             .iter()
             .zip(hidden.chunks_exact(seq * h))
-            .map(|(row, states)| pool(self.pooling, &states[..row.len() * h], h))
+            .map(|(row, states)| pool(self.pooling, &states[..row.len() * h], h, self.normalize))
             .collect()
     }
 }
@@ -927,6 +932,10 @@ impl EmbeddingModel for NomicBertGguf {
 
     fn pooling(&self) -> Pooling {
         self.pooling
+    }
+
+    fn normalized(&self) -> bool {
+        self.normalize
     }
 }
 

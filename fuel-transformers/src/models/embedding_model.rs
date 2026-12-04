@@ -17,7 +17,8 @@ pub enum Pooling {
     LastToken,
 }
 
-/// A text encoder that turns token-id sequences into L2-normalised vectors.
+/// A text encoder that turns each token-id sequence into one pooled vector,
+/// L2-normalised unless [`Self::normalized`] says otherwise.
 /// The caller tokenizes, and the ids include the model's special tokens.
 pub trait EmbeddingModel {
     /// One vector of [`Self::hidden_size`] floats per row, in row order. An
@@ -33,6 +34,9 @@ pub trait EmbeddingModel {
 
     /// The pooling the model file declares.
     fn pooling(&self) -> Pooling;
+
+    /// Whether [`Self::embed_batch`] L2-normalises each vector.
+    fn normalized(&self) -> bool;
 }
 
 /// Shorten a Matryoshka-trained embedding to `dim` values, in the order

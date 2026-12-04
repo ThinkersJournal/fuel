@@ -726,6 +726,10 @@ fn transpose<T: Copy + Default>(flat: &[T], rows: usize, cols: usize) -> Vec<T> 
 pub struct BertGguf {
     pub model: BertModel,
     pub pooling: Pooling,
+    /// L2-normalise each pooled vector. The GGUF names no such setting, so
+    /// loading sets `true`; set `false` for a model whose own configuration
+    /// wants the raw pooled vector.
+    pub normalize: bool,
 }
 
 impl BertGguf {
@@ -890,11 +894,12 @@ impl BertGguf {
         Ok(Self {
             model: BertModel::new(config, weights),
             pooling,
+            normalize: true,
         })
     }
 
     /// Embed ONE sequence of token ids (special tokens included by the caller):
-    /// forward, pool per [`Self::pooling`], then L2-normalise. Returns `hidden_size` floats.
+    /// forward, pool per [`Self::pooling`], then L2-normalise if [`Self::normalize`]. Returns `hidden_size` floats.
     pub fn embed(&self, token_ids: &[u32]) -> fuel_ir::error::Result<Vec<f32>> {
         let mut out = self.embed_batch(&[token_ids])?;
         out.pop()
@@ -917,7 +922,7 @@ impl BertGguf {
         batch
             .iter()
             .zip(hidden.chunks_exact(seq * h))
-            .map(|(row, states)| pool(self.pooling, &states[..row.len() * h], h))
+            .map(|(row, states)| pool(self.pooling, &states[..row.len() * h], h, self.normalize))
             .collect()
     }
 }
@@ -938,10 +943,19 @@ impl EmbeddingModel for BertGguf {
     fn pooling(&self) -> Pooling {
         self.pooling
     }
+
+    fn normalized(&self) -> bool {
+        self.normalize
+    }
 }
 
-/// Pool the `[len, h]` states of one sequence and L2-normalise.
-pub(crate) fn pool(pooling: Pooling, states: &[f32], h: usize) -> fuel_ir::error::Result<Vec<f32>> {
+/// Pool the `[len, h]` states of one sequence, then L2-normalise if asked.
+pub(crate) fn pool(
+    pooling: Pooling,
+    states: &[f32],
+    h: usize,
+    normalize: bool,
+) -> fuel_ir::error::Result<Vec<f32>> {
     let len = states.len() / h;
     let mut v = match pooling {
         Pooling::Cls => states[..h].to_vec(),
@@ -959,6 +973,12 @@ pub(crate) fn pool(pooling: Pooling, states: &[f32], h: usize) -> fuel_ir::error
         Pooling::None => fuel_ir::bail!("embedding: the file declares no pooling"),
     };
     let norm = v.iter().map(|x| x * x).sum::<f32>().sqrt();
+    if !normalize {
+        if !norm.is_finite() {
+            fuel_ir::bail!("embedding: pooled vector has norm {norm}");
+        }
+        return Ok(v);
+    }
     if !(norm.is_finite() && norm > 0.0) {
         fuel_ir::bail!("embedding: pooled vector has norm {norm}");
     }
@@ -1358,11 +1378,9 @@ mod tests {
         assert!(cfg(r#","hidden_act":"relu""#).is_err());
     }
 
-    /// A padded batch must equal the same rows run one at a time; the retained
-    /// sabotage (padding fed as real tokens) shows the comparison can fail.
-    #[test]
-    fn padded_batch_matches_single_rows() {
-        let mut model = tiny_bert(8);
+    /// [`tiny_bert`] with seeded noise, so that its outputs depend on the tokens.
+    fn noisy_bert(max_position_embeddings: usize) -> BertModel {
+        let mut model = tiny_bert(max_position_embeddings);
         let mut seed = 1u32;
         let mut noise = |a: &mut Arc<[f32]>| {
             let v: Vec<f32> = (0..a.len())
@@ -1401,6 +1419,14 @@ mod tests {
             };
             noise(w);
         }
+        model
+    }
+
+    /// A padded batch must equal the same rows run one at a time; the retained
+    /// sabotage (padding fed as real tokens) shows the comparison can fail.
+    #[test]
+    fn padded_batch_matches_single_rows() {
+        let model = noisy_bert(8);
         let h = model.config.hidden_size;
         let (long, short): (&[u32], &[u32]) = (&[5, 9, 17, 3, 11], &[7, 2]);
         let batch = model.forward_batch(&[long, short]).unwrap().realize_f32();
@@ -1436,6 +1462,7 @@ mod tests {
         let model: Box<dyn EmbeddingModel> = Box::new(BertGguf {
             model: tiny_bert(4),
             pooling: Pooling::Mean,
+            normalize: true,
         });
         let cfg = tiny_bert(4).config;
         assert_eq!(model.hidden_size(), cfg.hidden_size);
@@ -1443,6 +1470,25 @@ mod tests {
         assert_eq!(model.pooling(), Pooling::Mean);
         assert!(model.embed_batch(&[&[1, 2, 3, 1, 2]]).is_err());
         assert!(model.embed_batch(&[]).is_err());
+    }
+
+    /// Oracle: the raw vector divided by its own norm is the normalised one.
+    /// Control: the raw vector's norm is not 1.
+    #[test]
+    fn normalize_false_returns_the_raw_pooled_vector() {
+        let mut model = BertGguf {
+            model: noisy_bert(4),
+            pooling: Pooling::Mean,
+            normalize: true,
+        };
+        let unit = model.embed(&[1, 2, 3]).unwrap();
+        model.normalize = false;
+        assert!(!EmbeddingModel::normalized(&model));
+        let raw = model.embed(&[1, 2, 3]).unwrap();
+        let norm = raw.iter().map(|x| x * x).sum::<f32>().sqrt();
+        assert!((norm - 1.0).abs() > 1e-2, "raw norm is {norm}");
+        let scaled: Vec<f32> = raw.iter().map(|x| x / norm).collect();
+        fuel_tensor::test_utils::assert_allclose_f32(&scaled, &unit, 1e-6, 1e-6);
     }
 
     #[test]
