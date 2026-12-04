@@ -30,6 +30,7 @@ This documents the main changes to the `fuel` workspace.
 ## v0.67.0 - 2026-12-03 (PM-allocated; **BREAKING** hotfix: weights loaded from GGUF files that declare `llama` change; written by pm-assist from the PR body)
 
 - **GGUF attention rows:** `QuantizedLlama3Model::from_gguf` restores the `attn_q` / `attn_k` output row order (and biases) when the file declares `general.architecture = llama`. Other declared architectures, and files that declare none, load as before. No public signature changes. Fixes #749.
+- Before 0.67.0 (0.19.1 to 0.66.0), `QuantizedLlama3Model::from_gguf` loaded `llama` GGUF attention query/key rows in the file's stored order, so such models answered worse than the same model as safetensors; safetensors loading and non-llama architectures were never affected; 0.67.0 restores the order.
 - **Not run (the lane's words):** no real checkpoint, no CUDA or Vulkan. Other architecture loaders (SmolLM3 and others) were not checked.
 
 ## v0.66.0 - 2026-12-03 (PM-allocated; **BREAKING**: `fuel-datasets` public items now name `fuel_hub` types where they named `hf_hub` types; written by pm-assist from the PR body)
