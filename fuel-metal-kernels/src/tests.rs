@@ -3276,3 +3276,403 @@ fn index_ops_handle_ids_outside_the_source_index_add() {
         [70.0, 2.0, 0.0, 0.0, 80.0]
     );
 }
+
+/// `rmsnorm` (`beta == None`) or `layernorm` over one row of 4. Norms take a scalar `eps` and per-element affine
+/// weights.
+fn run_norm<T: Clone>(
+    name: &'static str,
+    x: &[T],
+    alpha: &[T],
+    beta: Option<&[T]>,
+    eps: f32,
+) -> Vec<T> {
+    let device = device();
+    let kernels = Kernels::new();
+    let command_queue = device.new_command_queue().unwrap();
+    let semaphore = Arc::new(CommandSemaphore::new());
+    let command_buffer = create_command_buffer(&command_queue, semaphore).unwrap();
+    let input = new_buffer(&device, x);
+    let alpha = new_buffer(&device, alpha);
+    let output = new_buffer(&device, x);
+    let n = x.len();
+    match beta {
+        None => call_rms_norm(
+            &device,
+            &command_buffer,
+            &kernels,
+            name,
+            n,
+            n,
+            eps,
+            &input,
+            0,
+            &alpha,
+            0,
+            &output,
+        )
+        .unwrap(),
+        Some(beta) => {
+            let beta = new_buffer(&device, beta);
+            call_layer_norm(
+                &device,
+                &command_buffer,
+                &kernels,
+                name,
+                n,
+                n,
+                eps,
+                &input,
+                0,
+                &alpha,
+                0,
+                &beta,
+                0,
+                &output,
+            )
+            .unwrap()
+        }
+    }
+    command_buffer.commit();
+    command_buffer.wait_until_completed();
+
+    read_to_vec(&output, n)
+}
+
+/// Subnormal behaviour of the Metal `rmsnorm` and `layernorm` kernels per dtype (GAP-410): printed as
+/// `METALSUB4 <case>: got .. want .. PRESERVED|FLUSHED|OTHER`. A record, not a gate. `control` has only normal values,
+/// so a dispatch that wrote nothing is not read as a flush. `operand`: a subnormal input scaled up by `1/sqrt(eps)` to
+/// a normal result. `result`: normal inputs and weights with a subnormal result.
+#[test]
+fn subnormal_norms_record() {
+    let line = |name: String, got: f32, want: f32| {
+        let kind = if (got - want).abs() <= want.abs() * 0.05 {
+            "PRESERVED"
+        } else if got == 0.0 {
+            "FLUSHED"
+        } else {
+            "OTHER"
+        };
+        println!("METALSUB4 {name}: got {got:e} want {want:e} {kind}");
+    };
+    macro_rules! record {
+        ($t:ty, $suffix:literal, $sub:expr, $eps:expr, $weight:expr, $shift:expr) => {{
+            let v = |x: f32| <$t>::from_f32(x);
+            let ones = [v(1.0); 4];
+            let zeros = [v(0.0); 4];
+            let alternating = [v(1.0), v(-1.0), v(1.0), v(-1.0)];
+            let ramp = [v(1.0), v(3.0), v(1.0), v(3.0)];
+            let rms = concat!("rmsnorm_", $suffix);
+            let ln = concat!("layernorm_", $suffix);
+            let inv_rms = 1.0 / 5.0f32.sqrt();
+
+            let r = run_norm(rms, &ramp, &ones, None, 0.0);
+            line(format!("{rms} control"), r[0].to_f32(), inv_rms);
+            let r = run_norm(ln, &alternating, &ones, Some(&ones), 0.0);
+            line(format!("{ln} control"), r[0].to_f32(), 2.0);
+
+            let s = v($sub);
+            let tiny = [s, v(-$sub), s, v(-$sub)];
+            let want = s.to_f32() / ($eps as f32).sqrt();
+            let r = run_norm(rms, &tiny, &ones, None, $eps);
+            line(format!("{rms} operand"), r[0].to_f32(), want);
+            let r = run_norm(ln, &tiny, &ones, Some(&zeros), $eps);
+            line(format!("{ln} operand"), r[0].to_f32(), want);
+
+            let w = v($weight);
+            let r = run_norm(rms, &ramp, &[w; 4], None, 0.0);
+            line(format!("{rms} result"), r[0].to_f32(), w.to_f32() * inv_rms);
+            let b = v(-$shift);
+            let r = run_norm(ln, &alternating, &[w; 4], Some(&[b; 4]), 0.0);
+            line(
+                format!("{ln} result"),
+                r[0].to_f32(),
+                w.to_f32() + b.to_f32(),
+            );
+        }};
+    }
+    record!(Wide, "f32", 1.0e-40, 1.0e-37, 1.5e-38, 1.4e-38);
+    record!(bf16, "bf16", 1.0e-40, 1.0e-37, 1.5e-38, 1.4e-38);
+    record!(f16, "f16", 1.0e-6, 1.0e-6, 1.0e-4, 9.0e-5);
+}
+
+/// `f32` with the `from_f32` / `to_f32` surface of the half types, for `subnormal_norms_record`.
+#[derive(Clone, Copy)]
+#[repr(transparent)]
+struct Wide(f32);
+
+impl Wide {
+    fn from_f32(x: f32) -> Self {
+        Wide(x)
+    }
+    fn to_f32(self) -> f32 {
+        self.0
+    }
+}
+
+/// One head, one query, `kl` keys, head dim 32, through `sdpa_vector` or (`full`) `steel_attention`. `q0` and `k0`
+/// are element 0 of the query and of the first key (every other q/k element is 0); the first key's value row is `v0`,
+/// the rest are 0. Returns output element 0.
+fn run_attention<T: Clone>(
+    full: bool,
+    itype: SdpaDType,
+    zero: T,
+    kl: usize,
+    q0: T,
+    k0: T,
+    v0: T,
+    scale: f32,
+) -> T {
+    const D: usize = 32;
+    let device = device();
+    let kernels = Kernels::new();
+    let command_queue = device.new_command_queue().unwrap();
+    let semaphore = Arc::new(CommandSemaphore::new());
+    let command_buffer = create_command_buffer(&command_queue, semaphore).unwrap();
+    let mut q = vec![zero.clone(); D];
+    q[0] = q0;
+    let mut k = vec![zero.clone(); kl * D];
+    k[0] = k0;
+    let mut v = vec![zero.clone(); kl * D];
+    v[..D].fill(v0);
+    let q = new_buffer(&device, &q);
+    let k = new_buffer(&device, &k);
+    let v = new_buffer(&device, &v);
+    let output = new_buffer(&device, &vec![zero; D]);
+    let q_shape = [1, 1, 1, D];
+    let k_shape = [1, 1, kl, D];
+    let q_strides = [D, D, D];
+    let k_strides = [kl * D, kl * D, D];
+    if full {
+        call_sdpa_full(
+            &device,
+            &command_buffer,
+            &kernels,
+            0,
+            &q_shape,
+            &q_strides,
+            &q,
+            0,
+            &k_shape,
+            &k_strides,
+            &k,
+            0,
+            &v,
+            &k_strides,
+            None,
+            None,
+            None,
+            &output,
+            &q_strides,
+            scale,
+            false,
+            itype,
+        )
+        .unwrap();
+    } else {
+        call_sdpa_vector(
+            &device,
+            &command_buffer,
+            &kernels,
+            0,
+            &q_shape,
+            &q,
+            0,
+            &k_shape,
+            &k_strides,
+            &k,
+            0,
+            &k_strides,
+            &v,
+            &output,
+            scale,
+            1.0,
+            itype,
+        )
+        .unwrap();
+    }
+    command_buffer.commit();
+    command_buffer.wait_until_completed();
+
+    read_to_vec::<T>(&output, 1)[0].clone()
+}
+
+/// Subnormal behaviour of the Metal `sdpa_vector` and `steel_attention` kernels per dtype (GAP-410): printed as
+/// `METALSUB5 <case>: got .. want .. PRESERVED|FLUSHED|OTHER`. A record, not a gate. `control`: normal values, score 1,
+/// out = e/(1+e). `value operand`: one key (weight 1), subnormal value. `query operand`: subnormal q times a large key
+/// gives score 1 if read, 0 if flushed (out 0.5, printed FLUSHED-TO-HALF). `result`: zero scores (weights 0.5) and a
+/// normal value whose half is subnormal.
+#[test]
+fn subnormal_attention_record() {
+    let line = |name: String, got: f32, want: f32| {
+        let kind = if (got - want).abs() <= want.abs() * 0.05 {
+            "PRESERVED"
+        } else if got == 0.0 {
+            "FLUSHED"
+        } else if got == 0.5 {
+            "FLUSHED-TO-HALF"
+        } else {
+            "OTHER"
+        };
+        println!("METALSUB5 {name}: got {got:e} want {want:e} {kind}");
+    };
+    let shifted = std::f32::consts::E / (1.0 + std::f32::consts::E);
+    macro_rules! record {
+        ($t:ty, $itype:expr, $label:literal, $sub:expr, $big:expr, $scale:expr, $normal:expr) => {{
+            let v = |x: f32| <$t>::from_f32(x);
+            for (full, kernel) in [(false, "sdpa_vector"), (true, "steel_attention")] {
+                let run = |kl: usize, q0: f32, k0: f32, v0: f32, scale: f32| {
+                    run_attention(full, $itype, v(0.0), kl, v(q0), v(k0), v(v0), scale).to_f32()
+                };
+                let name = |case: &str| format!("{kernel}_{} {case}", $label);
+                line(name("control"), run(2, 1.0, 1.0, 1.0, 1.0), shifted);
+                line(
+                    name("value operand"),
+                    run(1, 0.0, 0.0, $sub, 1.0),
+                    v($sub).to_f32(),
+                );
+                line(
+                    name("query operand"),
+                    run(2, $sub, $big, 1.0, $scale),
+                    shifted,
+                );
+                line(
+                    name("result"),
+                    run(2, 0.0, 0.0, $normal, 1.0),
+                    v($normal).to_f32() * 0.5,
+                );
+            }
+        }};
+    }
+    // score = q * k * scale = 1 for the query-operand case
+    record!(Wide, SdpaDType::F32, "f32", 1.0e-40, 1.0e38, 100.0, 1.5e-38);
+    record!(
+        bf16,
+        SdpaDType::BF16,
+        "bf16",
+        1.0e-40,
+        1.0e38,
+        100.0,
+        1.5e-38
+    );
+    record!(f16, SdpaDType::F16, "f16", 1.0e-6, 1.0e4, 100.0, 1.0e-4);
+}
+
+/// Subnormal behaviour of the Metal rope, gather, scatter, index_add and argsort kernels per dtype (GAP-410):
+/// `METALSUB6 <case>: got .. want .. PRESERVED|FLUSHED|OTHER`; argsort lines print the index order. A record, not a gate.
+#[test]
+fn subnormal_rope_index_sort_record() {
+    let line = |name: String, got: f32, want: f32| {
+        let kind = if (got - want).abs() <= want.abs() * 0.05 {
+            "PRESERVED"
+        } else if got == 0.0 {
+            "FLUSHED"
+        } else {
+            "OTHER"
+        };
+        println!("METALSUB6 {name}: got {got:e} want {want:e} {kind}");
+    };
+    macro_rules! record {
+        ($t:ty, $l:literal, $dt:expr, $sub:expr, $big:expr, $normal:expr, $neg:expr) => {{
+            let v = |x: f32| <$t>::from_f32(x);
+            for kernel in ["rope", "rope_i", "rope_thd"] {
+                let run = |s0: f32, c: f32| {
+                        let d = device();
+                        let src = new_buffer(&d, &[v(s0), v(0.0)]);
+                        let cos = new_buffer(&d, &[v(c)]);
+                        let sin = new_buffer(&d, &[v(0.0)]);
+                        let dst = new_buffer(&d, &[v(0.0), v(0.0)]);
+                        run_kernel_once(|device, cb, kernels| {
+                            let name: &'static str = Box::leak(format!("{kernel}_{}", $l).into_boxed_str());
+                            match kernel {
+                                "rope" => call_rope(device, cb, kernels, name, 1, 2, 2, 0, &src, 0, &cos, 0, &sin, 0, &dst),
+                                "rope_i" => call_rope_i(device, cb, kernels, name, 1, 2, 0, &src, 0, &cos, 0, &sin, 0, &dst),
+                                _ => call_rope_thd(device, cb, kernels, name, 1, 1, 1, 2, 0, &src, 0, &cos, 0, &sin, 0, &dst),
+                            }
+                            .unwrap();
+                        });
+                        read_to_vec::<$t>(&dst, 1)[0].to_f32()
+                };
+                let name = |case: &str| format!("{kernel}_{} {case}", $l);
+                line(name("control"), run(2.0, 1.0), 2.0);
+                line(name("value operand"), run($sub, 1.0), v($sub).to_f32());
+                line(name("cos operand"), run($big, $sub), v($big).to_f32() * v($sub).to_f32());
+                line(name("result"), run($normal, 0.5), v($normal).to_f32() * 0.5);
+            }
+
+            // gather / set-scatter move one element; the two adds take (dst, src).
+            for (kind, prefix) in [("gather", "gather_u32_"), ("scatter", "s_u32_"), ("scatter_add", "sa_u32_"), ("index_add", "ia_u32_")] {
+                let run = |dst0: f32, src0: f32| {
+                    let d = device();
+                    let src = new_buffer(&d, &[v(src0)]);
+                    let ids = new_buffer(&d, &[0u32]);
+                    let dst = new_buffer(&d, &[v(dst0)]);
+                    run_kernel_once(|device, cb, kernels| {
+                        let name: &'static str = Box::leak(format!("{prefix}{}", $l).into_boxed_str());
+                        let (i, x) = (BufferOffset::zero_offset(&ids), BufferOffset::zero_offset(&src));
+                        match kind {
+                            "gather" => call_gather(device, cb, kernels, name, &[1], 1, 0, x, i, &dst),
+                            "index_add" => call_index_add(device, cb, kernels, name, &[1], &[1], &[1], 0, x, i, &dst),
+                            _ => call_scatter(device, cb, kernels, name, &[1], &[1], 0, x, i, BufferOffset::zero_offset(&dst)),
+                        }
+                        .unwrap();
+                    });
+                    read_to_vec::<$t>(&dst, 1)[0].to_f32()
+                };
+                let name = |case: &str| format!("{kind}_{} {case}", $l);
+                line(name("operand"), run(0.0, $sub), v($sub).to_f32());
+                if kind.ends_with("add") {
+                    line(name("control"), run(1.0, 1.0), 2.0);
+                    line(name("result"), run($normal, $neg), v($normal).to_f32() + v($neg).to_f32());
+                }
+            }
+
+            // Single-block argsorts over [2*sub, sub]: [1, 0] ascending if the keys are read as distinct.
+            for kernel in ["asort_asc", "asort_desc"] {
+                for (case, keys) in [("control", [2.0f32, 1.0]), ("operand", [2.0 * $sub, $sub]), ("operand reversed", [$sub, 2.0 * $sub])] {
+                    let d = device();
+                    let src = new_buffer(&d, &[v(keys[0]), v(keys[1])]);
+                    let dst = new_buffer(&d, &[0u32, 0]);
+                    run_kernel_once(|device, cb, kernels| {
+                        let name: &'static str = Box::leak(format!("{kernel}_{}", $l).into_boxed_str());
+                        call_arg_sort(device, cb, kernels, name, 1, 2, 2, BufferOffset::zero_offset(&src), &dst).unwrap();
+                    });
+                    println!("METALSUB6 {kernel}_{} {case} {keys:?}: order {:?}", $l, read_to_vec::<u32>(&dst, 2));
+                }
+            }
+            // MLX argsort: one block (ncols 2) and multi-block (ncols 16000).
+            for (case, keys) in [("control", [2.0f32, 1.0]), ("operand", [2.0 * $sub, $sub]), ("operand reversed", [$sub, 2.0 * $sub])] {
+                for ncols in [2usize, 16000] {
+                    let d = device();
+                    let mut input = vec![v($big); ncols];
+                    input[0] = v(keys[0]);
+                    input[ncols - 1] = v(keys[1]);
+                    let src = new_buffer(&d, &input);
+                    let dst = new_buffer(&d, &vec![0u32; ncols]);
+                    run_kernel_once(|device, cb, kernels| {
+                        call_mlx_arg_sort(device, cb, kernels, $dt, 1, ncols, BufferOffset::zero_offset(&src), &dst).unwrap();
+                    });
+                    println!("METALSUB6 mlx_argsort_{} ncols {ncols} {case} {keys:?}: first two {:?}", $l, &read_to_vec::<u32>(&dst, ncols)[..2]);
+                }
+            }
+        }};
+    }
+    record!(
+        Wide,
+        "f32",
+        MetalDType::F32,
+        1.0e-40,
+        1.0e38,
+        1.5e-38,
+        -1.4e-38
+    );
+    record!(
+        bf16,
+        "bf16",
+        MetalDType::BF16,
+        1.0e-40,
+        1.0e38,
+        1.5e-38,
+        -1.4e-38
+    );
+    record!(f16, "f16", MetalDType::F16, 1.0e-6, 1.0e4, 1.0e-4, -9.0e-5);
+}

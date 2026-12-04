@@ -186,7 +186,7 @@ precision:
   max_relative: ~
   max_absolute: ~
   audited: true
-  notes: "exact element gather; output bytes copied verbatim from source; bit-identical. Declined Exact (KISS-OPS-6.17-0002): this kernel's own subnormal behaviour is UNMEASURED; arithmetic on this device flushes f32/bf16 subnormal operands and results (measured on add, mul, affine, sum: vulkane run 45748530618, fuel run 45748920513) and data movement preserves them (measured on index_select, where_cond, narrowing cast, neg/abs: fuel run 45749639333). Not bit-stable; no MathFidelity value (KISS-OPS-6.17-0003) admits flushing. Not a KISS Contract (KISS-CONTRACT-6.8-0001 needs math_fidelity). f16 preserved subnormals on every measured kernel. bit_stable_on_same_hardware here is a deterministic-re-run claim, NOT KISS bit-stable."
+  notes: "exact element gather; output bytes copied verbatim from source; bit-identical. Subnormal values are preserved by this kernel in f32, bf16 and f16 (one value operand measured: fuel run 47134151889, hosted macOS Apple Paravirtual device); an Exact declaration has not been reviewed. Not a KISS Contract (KISS-CONTRACT-6.8-0001 needs math_fidelity). bit_stable_on_same_hardware here is a deterministic-re-run claim, NOT KISS bit-stable."
 
 determinism: bitwise   # exact copy; each tid owns a disjoint output element
 ```
@@ -279,7 +279,7 @@ precision:
   max_relative: ~
   max_absolute: ~
   audited: true
-  notes: "exact element SET into dst; each tid owns a disjoint (left,right) column so writes do not race; bit-identical. Declined Exact (KISS-OPS-6.17-0002): this kernel's own subnormal behaviour is UNMEASURED; arithmetic on this device flushes f32/bf16 subnormal operands and results (measured on add, mul, affine, sum: vulkane run 45748530618, fuel run 45748920513) and data movement preserves them (measured on index_select, where_cond, narrowing cast, neg/abs: fuel run 45749639333). Not bit-stable; no MathFidelity value (KISS-OPS-6.17-0003) admits flushing. Not a KISS Contract (KISS-CONTRACT-6.8-0001 needs math_fidelity). f16 preserved subnormals on every measured kernel. bit_stable_on_same_hardware here is a deterministic-re-run claim, NOT KISS bit-stable."
+  notes: "exact element SET into dst; each tid owns a disjoint (left,right) column so writes do not race; bit-identical. Subnormal values are preserved by this kernel in f32, bf16 and f16 (one value operand measured: fuel run 47134151889, hosted macOS Apple Paravirtual device); an Exact declaration has not been reviewed. Not a KISS Contract (KISS-CONTRACT-6.8-0001 needs math_fidelity). bit_stable_on_same_hardware here is a deterministic-re-run claim, NOT KISS bit-stable."
 
 determinism: bitwise   # disjoint-column exact writes; no atomic accumulation
 ```
@@ -360,7 +360,7 @@ precision:
   max_relative: ~
   max_absolute: ~
   audited: true
-  notes: "non-atomic += but each tid owns a disjoint (left,right) column so no race; accumulation in value dtype T (no f32 promotion); bit-identical on same hardware. Declined Exact (KISS-OPS-6.17-0002): this kernel's own subnormal behaviour is UNMEASURED; arithmetic on this device flushes f32/bf16 subnormal operands and results (measured on add, mul, affine, sum: vulkane run 45748530618, fuel run 45748920513) and data movement preserves them (measured on index_select, where_cond, narrowing cast, neg/abs: fuel run 45749639333). Not bit-stable; no MathFidelity value (KISS-OPS-6.17-0003) admits flushing. Not a KISS Contract (KISS-CONTRACT-6.8-0001 needs math_fidelity). f16 preserved subnormals on every measured kernel. bit_stable_on_same_hardware here is a deterministic-re-run claim, NOT KISS bit-stable."
+  notes: "non-atomic += but each tid owns a disjoint (left,right) column so no race; accumulation in value dtype T (no f32 promotion); bit-identical on same hardware. Declined Exact (KISS-OPS-6.17-0002): this kernel flushes f32/bf16 subnormal operands and results (measured: fuel run 47134151889, hosted macOS Apple Paravirtual device); f16 subnormals were preserved. Not bit-stable; no MathFidelity value (KISS-OPS-6.17-0003) admits flushing. Not a KISS Contract (KISS-CONTRACT-6.8-0001 needs math_fidelity). bit_stable_on_same_hardware here is a deterministic-re-run claim, NOT KISS bit-stable."
 
 determinism: same_hardware_bitwise   # FP accumulate order is fixed (disjoint columns); not cross-hardware exact for half
 ```
@@ -443,7 +443,7 @@ precision:
   max_relative: ~
   max_absolute: ~
   audited: true
-  notes: "base copied then non-atomic += over disjoint (left,right) columns (no race); accumulation in value dtype T (no f32 promotion); bit-identical on same hardware. Declined Exact (KISS-OPS-6.17-0002): this kernel's own subnormal behaviour is UNMEASURED; arithmetic on this device flushes f32/bf16 subnormal operands and results (measured on add, mul, affine, sum: vulkane run 45748530618, fuel run 45748920513) and data movement preserves them (measured on index_select, where_cond, narrowing cast, neg/abs: fuel run 45749639333). Not bit-stable; no MathFidelity value (KISS-OPS-6.17-0003) admits flushing. Not a KISS Contract (KISS-CONTRACT-6.8-0001 needs math_fidelity). f16 preserved subnormals on every measured kernel. bit_stable_on_same_hardware here is a deterministic-re-run claim, NOT KISS bit-stable."
+  notes: "base copied then non-atomic += over disjoint (left,right) columns (no race); accumulation in value dtype T (no f32 promotion); bit-identical on same hardware. Declined Exact (KISS-OPS-6.17-0002): this kernel flushes f32/bf16 subnormal operands and results (measured: fuel run 47134151889, hosted macOS Apple Paravirtual device); f16 subnormals were preserved. Not bit-stable; no MathFidelity value (KISS-OPS-6.17-0003) admits flushing. Not a KISS Contract (KISS-CONTRACT-6.8-0001 needs math_fidelity). bit_stable_on_same_hardware here is a deterministic-re-run claim, NOT KISS bit-stable."
 
 determinism: same_hardware_bitwise   # fixed accumulate order (disjoint columns); not cross-hardware exact for half
 ```

@@ -3,6 +3,11 @@ This documents the main changes to the `fuel` workspace.
 
 > **0.42.0 is not a `main` version.** It is reserved for a seam-only crates.io release (`fuel-kernel-seam-types` and `fuel-kernel-seam` on `unpopped-vocab` ^0.43.2) cut from the branch `seam-vocab-043`. Versions on `main` go 0.41.x, then 0.43.0 (the vocabulary bump); do not stamp 0.42.0 on `main`.
 
+## v0.71.0 - 2026-12-04 (PM-allocated; **BREAKING**: dependency bump, dependency types appear in public items; written by pm-assist from the PR body)
+
+- **Dependencies (BREAKING):** baracuda `0.1.0-alpha.249`, baracuda-cuda-seam 0.67, fireline-grammar / fireline-synth `~0.15`, unpopped-vocab `~0.67`.
+- **GAP-410 (Metal):** tests and contract docs record norm, attention, rope, indexing and argsort subnormal behaviour.
+
 ## v0.70.0 - 2026-12-04 (PM-allocated; **BREAKING**: Metal index ops handle ids outside the source as the CPU backend does; calls that returned `Ok` before can now return an error; written by pm-assist from the PR body)
 
 - **GAP-415 (Metal slice):** `gather` declines with `InvalidIndex` (the id type's maximum still writes zero) and now waits for queued work; `scatter`, `scatter_add` and `index_add` skip the write; `index_select` still clamps; `MetalStorage` declines operand shapes that do not match. No dependency changes.
