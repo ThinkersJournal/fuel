@@ -18,3 +18,8 @@ C. B is rejected (a silent result is the defect being fixed). A is the fallback 
 ## Next
 1. Find where the executor can hold per-run state that a CUDA wrapper can reach, without a thread-local.
 2. Born-red: the pinned out-of-range tests in `fuel-cuda-dispatch/tests/baracuda_half_index_live.rs` change from "returns a value" to "returns the typed error".
+
+## Seam, first read
+- `execute_compiled_with_wait_hint` (`fuel-dispatch/src/compiled.rs`) calls the `KernelRef` with `(inputs, outputs, layouts, params)`; nothing per-run reaches it.
+- The pipelined executor already has one realize-end drain over active CUDA devices (`pipelined::sync_active_cuda_devices`): the natural place for C's check. Not yet read: mid-walk host readbacks (cross-device `Copy`/`Move`), which also consume results and need the same check.
+- Two threads realizing on one device share its stream, so the word must belong to the run, not the device.
