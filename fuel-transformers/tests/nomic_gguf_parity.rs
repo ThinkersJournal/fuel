@@ -55,6 +55,21 @@ fn nomic_v15_f16_gguf_matches_reference_embeddings() {
         "pooling comes from the file"
     );
 
+    // All cases in ONE padded batch meet the same threshold.
+    let rows: Vec<Vec<u32>> = cases
+        .iter()
+        .map(|c| serde_json::from_value(c["ids"].clone()).unwrap())
+        .collect();
+    let rows: Vec<&[u32]> = rows.iter().map(Vec::as_slice).collect();
+    let batched = model.embed_batch(&rows).unwrap();
+    assert_eq!(batched.len(), cases.len());
+    for (case, got) in cases.iter().zip(&batched) {
+        let want: Vec<f32> = serde_json::from_value(case["embedding"].clone()).unwrap();
+        let c = cos(got, &want);
+        println!("batched {}: cos {c}", case["text"]);
+        assert!(c >= MIN_COS, "batched {}: cos {c}", case["text"]);
+    }
+
     for case in cases {
         let ids: Vec<u32> = serde_json::from_value(case["ids"].clone()).unwrap();
         let want: Vec<f32> = serde_json::from_value(case["embedding"].clone()).unwrap();
