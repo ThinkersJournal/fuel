@@ -42,6 +42,8 @@
 //! the pooling/normalization out of the model itself — they're
 //! a one-liner on the caller side and trivially composable.
 
+use crate::models::embedding_model::{EmbeddingModel, Pooling};
+use crate::models::lazy_bert::pool;
 use crate::models::lazy_glm4::apply_interleaved_partial_rope;
 use fuel_ir::Shape;
 use fuel_ir::error::Result;
@@ -618,6 +620,204 @@ impl NomicBertWeights {
             embed_ln_bias,
             layers,
         })
+    }
+}
+
+// ---- GGUF encoder embeddings (ROADMAP row 173, slice 3) --------------------
+
+/// A Nomic-BERT encoder loaded from a GGUF file plus the pooling its metadata
+/// names.
+#[derive(Debug, Clone)]
+pub struct NomicBertGguf {
+    pub model: NomicBertModel,
+    pub pooling: Pooling,
+}
+
+impl NomicBertGguf {
+    /// Load a `nomic-bert`-architecture GGUF (nomic-embed-text v1 / v1.5).
+    /// Weights are dequantised to f32 at load; tensor names are llama.cpp's.
+    /// The file has no position table (RoPE), a fused `attn_qkv` and a gated
+    /// FFN (`ffn_up` times `silu(ffn_gate)`).
+    pub fn from_gguf<P: AsRef<std::path::Path>>(path: P) -> Result<Self> {
+        use fuel_loaders::quantized::gguf_mmap::MmapedContent;
+        let mc = MmapedContent::from_path(path)?;
+        let content = mc.content();
+        let md = &content.metadata;
+        let get = |k: &str| {
+            md.get(k).ok_or_else(|| {
+                fuel_ir::error::Error::Msg(format!("gguf metadata: missing key {k:?}"))
+            })
+        };
+        let arch = get("general.architecture")?.to_string()?;
+        if arch != "nomic-bert" {
+            fuel_ir::bail!(
+                "gguf nomic-bert: architecture {arch:?} is not supported (only \"nomic-bert\")"
+            );
+        }
+        if get("nomic-bert.attention.causal")?.to_bool()? {
+            fuel_ir::bail!("gguf nomic-bert: causal attention is not supported");
+        }
+        let u = |k: &str| -> Result<usize> { Ok(get(k)?.to_u32()? as usize) };
+        let h = u("nomic-bert.embedding_length")?;
+        let n_layer = u("nomic-bert.block_count")?;
+        let n_inner = u("nomic-bert.feed_forward_length")?;
+        let n_head = u("nomic-bert.attention.head_count")?;
+        let n_positions = u("nomic-bert.context_length")?;
+        let eps = get("nomic-bert.attention.layer_norm_epsilon")?.to_f32()? as f64;
+        let rope_base = get("nomic-bert.rope.freq_base")?.to_f32()? as f64;
+        let pooling = Pooling::from_gguf_code(get("nomic-bert.pooling_type")?.to_u32()?)?;
+
+        let data_off = content.tensor_data_offset as usize;
+        let load = |name: &str| -> Result<(Vec<f32>, Vec<usize>)> {
+            let info = content
+                .tensor_infos
+                .get(name)
+                .ok_or_else(|| content.missing_tensor_error(name))?;
+            let elems = info.shape.elem_count();
+            let len = elems / info.ggml_dtype.block_size() * info.ggml_dtype.type_size();
+            let bytes = mc.bytes_at(data_off + info.offset as usize, len)?;
+            let v = fuel_quantized::dequant_ggml_bytes(bytes, info.ggml_dtype, name)?;
+            Ok((v, info.shape.dims().to_vec()))
+        };
+        let vec_of = |name: &str, n: usize| -> Result<Arc<[f32]>> {
+            let (v, _) = load(name)?;
+            if v.len() != n {
+                fuel_ir::bail!(
+                    "gguf nomic-bert: {name:?} has {} elements, expected {n}",
+                    v.len()
+                );
+            }
+            Ok(Arc::from(v))
+        };
+        // [out, in] in the file; `x @ w` wants [in, out].
+        let linear = |name: &str, out_f: usize, in_f: usize| -> Result<WeightStorage> {
+            let (flat, dims) = load(name)?;
+            if dims != [out_f, in_f] {
+                fuel_ir::bail!(
+                    "gguf nomic-bert: {name:?} has dims {dims:?}, expected [{out_f}, {in_f}]"
+                );
+            }
+            let mut out = vec![0.0_f32; flat.len()];
+            for i in 0..out_f {
+                for j in 0..in_f {
+                    out[j * out_f + i] = flat[i * in_f + j];
+                }
+            }
+            Ok(WeightStorage::F32(Arc::from(out)))
+        };
+
+        let (word, wdims) = load("token_embd.weight")?;
+        let vocab = *wdims.first().ok_or_else(|| {
+            fuel_ir::error::Error::Msg("gguf nomic-bert: token_embd has no dims".into())
+        })?;
+        if word.len() != vocab * h {
+            fuel_ir::bail!(
+                "gguf nomic-bert: token_embd has {} elements, expected {}",
+                word.len(),
+                vocab * h
+            );
+        }
+        let (types, tdims) = load("token_types.weight")?;
+        let type_vocab_size = *tdims.first().unwrap_or(&0);
+        if type_vocab_size == 0 || types.len() != type_vocab_size * h {
+            fuel_ir::bail!("gguf nomic-bert: token_types has dims {tdims:?}");
+        }
+        let mut layers = Vec::with_capacity(n_layer);
+        for i in 0..n_layer {
+            let p = format!("blk.{i}");
+            layers.push(NomicBertLayerWeights {
+                wqkv: linear(&format!("{p}.attn_qkv.weight"), 3 * h, h)?,
+                wqkv_bias: None,
+                out_proj: linear(&format!("{p}.attn_output.weight"), h, h)?,
+                out_proj_bias: None,
+                norm1_gain: vec_of(&format!("{p}.attn_output_norm.weight"), h)?,
+                norm1_bias: vec_of(&format!("{p}.attn_output_norm.bias"), h)?,
+                fc11: linear(&format!("{p}.ffn_up.weight"), n_inner, h)?,
+                fc11_bias: None,
+                fc12: linear(&format!("{p}.ffn_gate.weight"), n_inner, h)?,
+                fc12_bias: None,
+                fc2: linear(&format!("{p}.ffn_down.weight"), h, n_inner)?,
+                fc2_bias: None,
+                norm2_gain: vec_of(&format!("{p}.layer_output_norm.weight"), h)?,
+                norm2_bias: vec_of(&format!("{p}.layer_output_norm.bias"), h)?,
+            });
+        }
+        Ok(Self {
+            model: NomicBertModel {
+                config: NomicBertConfig {
+                    vocab_size: vocab,
+                    n_embd: h,
+                    n_head,
+                    n_layer,
+                    n_inner,
+                    n_positions,
+                    type_vocab_size,
+                    layer_norm_epsilon: eps,
+                    rotary_emb_fraction: 1.0,
+                    rotary_emb_base: rope_base,
+                    rotary_emb_interleaved: false,
+                    qkv_proj_bias: false,
+                    mlp_fc1_bias: false,
+                    mlp_fc2_bias: false,
+                    activation: NomicBertActivation::SwiGlu,
+                    prenorm: false,
+                },
+                weights: NomicBertWeights {
+                    word_embedding: Arc::from(word),
+                    token_type_embedding: Some(Arc::from(types)),
+                    embed_ln_gain: vec_of("token_embd_norm.weight", h)?,
+                    embed_ln_bias: vec_of("token_embd_norm.bias", h)?,
+                    layers,
+                },
+            },
+            pooling,
+        })
+    }
+
+    /// Embed ONE sequence of token ids (special tokens included by the caller):
+    /// forward, pool per [`Self::pooling`], then L2-normalise.
+    pub fn embed(&self, token_ids: &[u32]) -> Result<Vec<f32>> {
+        let cfg = &self.model.config;
+        if token_ids.is_empty() {
+            fuel_ir::bail!("NomicBertGguf: empty sequence");
+        }
+        if let Some(id) = token_ids.iter().find(|&&id| id as usize >= cfg.vocab_size) {
+            fuel_ir::bail!(
+                "NomicBertGguf: token id {id} is outside the vocabulary of {}",
+                cfg.vocab_size
+            );
+        }
+        let hidden = self.model.forward(token_ids, None, None)?.realize_f32();
+        if hidden.len() != token_ids.len() * cfg.n_embd {
+            fuel_ir::bail!(
+                "NomicBertGguf: forward returned {} floats, expected {}",
+                hidden.len(),
+                token_ids.len() * cfg.n_embd
+            );
+        }
+        pool(self.pooling, &hidden, cfg.n_embd)
+    }
+}
+
+impl EmbeddingModel for NomicBertGguf {
+    /// One forward pass per row (no padded batching yet).
+    fn embed_batch(&self, batch: &[&[u32]]) -> Result<Vec<Vec<f32>>> {
+        if batch.is_empty() {
+            fuel_ir::bail!("NomicBertGguf: empty batch");
+        }
+        batch.iter().map(|row| self.embed(row)).collect()
+    }
+
+    fn hidden_size(&self) -> usize {
+        self.model.config.n_embd
+    }
+
+    fn max_position(&self) -> usize {
+        self.model.config.n_positions
+    }
+
+    fn pooling(&self) -> Pooling {
+        self.pooling
     }
 }
 

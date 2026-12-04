@@ -678,7 +678,7 @@ fn load_transposed(
 pub use super::embedding_model::{EmbeddingModel, Pooling};
 
 impl Pooling {
-    fn from_gguf_code(code: u32) -> fuel_ir::error::Result<Self> {
+    pub(crate) fn from_gguf_code(code: u32) -> fuel_ir::error::Result<Self> {
         match code {
             0 => Ok(Self::None),
             1 => Ok(Self::Mean),
@@ -886,7 +886,7 @@ impl EmbeddingModel for BertGguf {
 }
 
 /// Pool the `[len, h]` states of one sequence and L2-normalise.
-fn pool(pooling: Pooling, states: &[f32], h: usize) -> fuel_ir::error::Result<Vec<f32>> {
+pub(crate) fn pool(pooling: Pooling, states: &[f32], h: usize) -> fuel_ir::error::Result<Vec<f32>> {
     let len = states.len() / h;
     let mut v = match pooling {
         Pooling::Cls => states[..h].to_vec(),
@@ -901,11 +901,11 @@ fn pool(pooling: Pooling, states: &[f32], h: usize) -> fuel_ir::error::Result<Ve
             acc.iter_mut().for_each(|x| *x /= len as f32);
             acc
         }
-        Pooling::None => fuel_ir::bail!("BertGguf: the file declares no pooling"),
+        Pooling::None => fuel_ir::bail!("embedding: the file declares no pooling"),
     };
     let norm = v.iter().map(|x| x * x).sum::<f32>().sqrt();
     if !(norm.is_finite() && norm > 0.0) {
-        fuel_ir::bail!("BertGguf: pooled vector has norm {norm}");
+        fuel_ir::bail!("embedding: pooled vector has norm {norm}");
     }
     v.iter_mut().for_each(|x| *x /= norm);
     Ok(v)
