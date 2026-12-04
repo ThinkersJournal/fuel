@@ -338,15 +338,20 @@ fn measure_h2d_d2h(device: &fuel_ir::probe::DeviceDescriptor, bytes: usize) -> O
 // ===========================================================================
 
 /// Transfer sizes the calibration probe times per path. Three sizes
-/// spanning three orders of magnitude so the linear fit separates the
-/// fixed per-call latency (dominates at 64 KiB) from the bandwidth
-/// term (dominates at 64 MiB).
-pub const CALIBRATION_SIZES: [usize; 3] = [64 * 1024, 4 << 20, 64 << 20];
+/// spanning six orders of magnitude so the linear fit separates the
+/// fixed per-call latency (dominates at 64 B) from the bandwidth
+/// term (dominates at 64 MiB). The smallest size was 64 KiB; the
+/// latency extrapolated from it often clamped to zero (ROADMAP row 176).
+pub const CALIBRATION_SIZES: [usize; 3] = [64, 4 << 20, 64 << 20];
 
-/// Timed iterations per (path, size); the median filters scheduler
-/// jitter. Kept small — the probe runs lazily on first planner
-/// request and should stay in the tens-of-ms range per device.
+/// Timed iterations per path at the largest size. Kept small: 64 MiB
+/// copies dominate the probe's wall time.
 pub const CALIBRATION_ITERS: u32 = 3;
+
+/// Timed iterations per path at the sizes below the largest, where a
+/// sample is cheap. Each point is the fastest sample: interference
+/// only ever adds time to a copy.
+pub const CALIBRATION_ITERS_SMALL: u32 = 15;
 
 /// Numeric cost model for one transfer path: a fixed per-call latency
 /// plus a bandwidth term. `time(bytes) ≈ latency_ns + bytes /
@@ -580,10 +585,10 @@ impl TransferCalibration {
 }
 
 /// Time H2D + D2H through a backend's byte-storage upload/download
-/// closures at every calibration size; median per size; two-point
+/// closures at every calibration size; fastest sample per size; two-point
 /// fit. Returns `None` if any transfer fails (backend unusable —
 /// the caller skips the device and fallbacks apply).
-#[cfg(any(feature = "cuda", feature = "vulkan"))]
+#[cfg(any(feature = "cuda", feature = "vulkan", test))]
 fn measure_calibration_points<S>(
     upload: impl Fn(&[u8]) -> Option<S>,
     download: impl Fn(&S) -> Option<Vec<u8>>,
@@ -599,21 +604,24 @@ fn measure_calibration_points<S>(
     let mut d2h_points = Vec::with_capacity(CALIBRATION_SIZES.len());
     for &size in CALIBRATION_SIZES.iter() {
         let host = vec![1_u8; size];
-        let mut h2d_ns = Vec::with_capacity(CALIBRATION_ITERS as usize);
-        let mut d2h_ns = Vec::with_capacity(CALIBRATION_ITERS as usize);
-        for _ in 0..CALIBRATION_ITERS {
+        let iters = if size == CALIBRATION_SIZES[CALIBRATION_SIZES.len() - 1] {
+            CALIBRATION_ITERS
+        } else {
+            CALIBRATION_ITERS_SMALL
+        };
+        let mut h2d_ns = u64::MAX;
+        let mut d2h_ns = u64::MAX;
+        for _ in 0..iters {
             let t0 = Instant::now();
             let storage = upload(&host)?;
-            h2d_ns.push(t0.elapsed().as_nanos() as u64);
+            h2d_ns = h2d_ns.min(t0.elapsed().as_nanos() as u64);
             let t1 = Instant::now();
             let back = download(&storage)?;
-            d2h_ns.push(t1.elapsed().as_nanos() as u64);
+            d2h_ns = d2h_ns.min(t1.elapsed().as_nanos() as u64);
             debug_assert_eq!(back.len(), size);
         }
-        h2d_ns.sort_unstable();
-        d2h_ns.sort_unstable();
-        h2d_points.push((size as u64, h2d_ns[h2d_ns.len() / 2]));
-        d2h_points.push((size as u64, d2h_ns[d2h_ns.len() / 2]));
+        h2d_points.push((size as u64, h2d_ns));
+        d2h_points.push((size as u64, d2h_ns));
     }
     Some((
         fit_transfer_estimate(&h2d_points)?,
@@ -884,6 +892,44 @@ mod tests {
         let mixed = TransferEstimate::compose_staged(fast, slow);
         assert_eq!(mixed.bandwidth_bytes_per_sec, 3_000_000_000);
         assert_eq!(mixed.latency_ns, 3_000);
+    }
+
+    /// Row 176: the smallest probe size is small enough to measure fixed latency, small sizes get
+    /// more samples than the 64 MiB one, and each point is the FASTEST sample, so one slow copy
+    /// (or a majority of them) does not move the estimate.
+    #[test]
+    fn probe_samples_small_sizes_more_and_takes_the_fastest() {
+        use std::cell::RefCell;
+        use std::collections::BTreeMap;
+        use std::time::Duration;
+        assert!(
+            CALIBRATION_SIZES[0] <= 64,
+            "latency must be measured, not extrapolated"
+        );
+        let uploads: RefCell<BTreeMap<usize, u32>> = RefCell::new(BTreeMap::new());
+        let (h2d, _) = measure_calibration_points(
+            |b: &[u8]| {
+                let mut m = uploads.borrow_mut();
+                let n = m.entry(b.len()).or_insert(0);
+                *n += 1;
+                // At the smallest size: the warm-up and every timed copy but the last are slow.
+                if b.len() == CALIBRATION_SIZES[0] && *n < 1 + CALIBRATION_ITERS_SMALL {
+                    std::thread::sleep(Duration::from_millis(20));
+                }
+                Some(b.len())
+            },
+            |&len: &usize| Some(vec![0_u8; len]),
+        )
+        .expect("fake transfers succeed");
+        let m = uploads.borrow();
+        assert_eq!(m[&CALIBRATION_SIZES[0]], 1 + CALIBRATION_ITERS_SMALL);
+        assert_eq!(m[&CALIBRATION_SIZES[1]], CALIBRATION_ITERS_SMALL);
+        assert_eq!(m[&CALIBRATION_SIZES[2]], CALIBRATION_ITERS);
+        assert!(
+            h2d.latency_ns < 10_000_000,
+            "slow samples leaked in: {}",
+            h2d.latency_ns
+        );
     }
 
     /// CPU-only hosts: zero paths, no probe, no error.
