@@ -92,10 +92,10 @@ CireSnave asked whether Fuel should remove the candle code it still carries so t
 | `fuel-tensor-tools` | 6 |  | 1 | 1 |  | 1 |  | 3 |
 | `fuel-test-support` | 12 |  |  |  |  | 9 |  | 3 |
 | `fuel-training` | 9 |  |  |  |  | 6 |  | 3 |
-| `fuel-transformers` | 203 | 2 | 4 | 154 |  | 37 | 3 | 3 |
+| `fuel-transformers` | 204 | 2 | 4 | 155 |  | 37 | 3 | 3 |
 | `fuel-vulkan-backend` | 27 |  |  |  |  | 24 |  | 3 |
 | `fuel-vulkan-dispatch` | 48 |  |  |  |  | 45 |  | 3 |
 | `fuel-vulkan-kernels` | 192 |  |  |  |  | 4 | 185 | 3 |
 | `scripts` | 81 |  |  | 1 |  | 80 |  |  |
-| **all** | **2059** | **109** | **216** | **261** | **4** | **1156** | **190** | **123** |
+| **all** | **2060** | **109** | **216** | **262** | **4** | **1156** | **190** | **123** |
 <!-- provenance-summary:end -->

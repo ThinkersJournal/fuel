@@ -434,7 +434,7 @@ fuel-cuda-dispatch/tests/baracuda_cumsum_live.rs	own		no lineage; 1 of 59 lines 
 fuel-cuda-dispatch/tests/baracuda_flash_attn_nan_rows_live.rs	own		no lineage; 5 of 129 lines verbatim in candle (4%)
 fuel-cuda-dispatch/tests/baracuda_flip_live.rs	own		no lineage; 1 of 74 lines verbatim in candle (1%)
 fuel-cuda-dispatch/tests/baracuda_gemm_int_live.rs	own		no lineage; 1 of 103 lines verbatim in candle (1%)
-fuel-cuda-dispatch/tests/baracuda_half_index_live.rs	own		no lineage; 1 of 149 lines verbatim in candle (1%)
+fuel-cuda-dispatch/tests/baracuda_half_index_live.rs	own		no lineage; 1 of 179 lines verbatim in candle (1%)
 fuel-cuda-dispatch/tests/baracuda_indexing_live.rs	own		no lineage; 1 of 113 lines verbatim in candle (1%)
 fuel-cuda-dispatch/tests/baracuda_inplace_expanded_live.rs	own		no lineage; 1 of 127 lines verbatim in candle (1%)
 fuel-cuda-dispatch/tests/baracuda_nan_spec_vectors_live.rs	own		no lineage; 1 of 109 lines verbatim in candle (1%)
@@ -1419,7 +1419,7 @@ fuel-tensor/src/inference_context.rs	own		no lineage; 16 of 1776 lines verbatim 
 fuel-tensor/src/judge/cache.rs	own		no lineage; 0 of 41 lines verbatim in candle (0%)
 fuel-tensor/src/judge/mod.rs	own		no lineage; 4 of 2130 lines verbatim in candle (0%)
 fuel-tensor/src/kv_block_pool_device.rs	own		no lineage; 4 of 1214 lines verbatim in candle (0%)
-fuel-tensor/src/lazy.rs	not-traced	candle-core/tests/bilinear_tests.rs	39 of 6432 lines also appear in candle (mostly candle-core/tests/bilinear_tests.rs); not judged
+fuel-tensor/src/lazy.rs	not-traced	candle-core/tests/bilinear_tests.rs	39 of 6435 lines also appear in candle (mostly candle-core/tests/bilinear_tests.rs); not judged
 fuel-tensor/src/lazy_latent_cache.rs	own		no lineage; 4 of 238 lines verbatim in candle (2%)
 fuel-tensor/src/lib.rs	own		no lineage; 8 of 84 lines verbatim in candle (10%)
 fuel-tensor/src/metal_backend/mod.rs	own		no lineage; 1 of 39 lines verbatim in candle (3%)
@@ -1508,6 +1508,7 @@ fuel-transformers/src/dev_tools/mod.rs	own		no lineage; 0 of 2 lines verbatim in
 fuel-transformers/src/dev_tools/qwen3_yardstick.rs	own		no lineage; 4 of 291 lines verbatim in candle (1%)
 fuel-transformers/src/generation/mod.rs	candle-modified	candle-transformers/src/generation/mod.rs	rename/copy 40%; 44% of 158 lines verbatim
 fuel-transformers/src/lib.rs	own		no lineage; 1 of 66 lines verbatim in candle (2%)
+fuel-transformers/src/models/embedding_model.rs	not-traced		lives in a directory that mirrors candle-transformers/src/models/; no same-name file; not judged
 fuel-transformers/src/models/input_guard.rs	not-traced		lives in a directory that mirrors candle-transformers/src/models/; no same-name file; not judged
 fuel-transformers/src/models/lazy_based.rs	not-traced	candle-transformers/src/models/based.rs	same file name as candle candle-transformers/src/models/based.rs; a port or re-expression is presumed until judged
 fuel-transformers/src/models/lazy_beit.rs	not-traced	candle-transformers/src/models/beit.rs	same file name as candle candle-transformers/src/models/beit.rs; a port or re-expression is presumed until judged
@@ -1769,7 +1770,7 @@ fuel-vulkan-dispatch/tests/vulkan_cross_vendor_masked_fill.rs	own		no lineage; 0
 fuel-vulkan-dispatch/tests/vulkan_deferred_eviction_live.rs	own		no lineage; 1 of 198 lines verbatim in candle (1%)
 fuel-vulkan-dispatch/tests/vulkan_dispatch_live.rs	own		no lineage; 3 of 5538 lines verbatim in candle (0%)
 fuel-vulkan-dispatch/tests/vulkan_flash_attn_nan_rows_live.rs	own		no lineage; 4 of 130 lines verbatim in candle (3%)
-fuel-vulkan-dispatch/tests/vulkan_index_oob_live.rs	own		no lineage; 1 of 47 lines verbatim in candle (2%)
+fuel-vulkan-dispatch/tests/vulkan_index_oob_live.rs	own		no lineage; 1 of 82 lines verbatim in candle (1%)
 fuel-vulkan-dispatch/tests/vulkan_nan_shipped_spv_live.rs	own		no lineage; 1 of 114 lines verbatim in candle (1%)
 fuel-vulkan-dispatch/tests/vulkan_sign_step_nan_live.rs	own		no lineage; 1 of 73 lines verbatim in candle (1%)
 fuel-vulkan-dispatch/tests/vulkan_write_slice_rotating_live.rs	own		no lineage; 1 of 116 lines verbatim in candle (1%)
