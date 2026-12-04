@@ -64,6 +64,23 @@ pub struct BertConfig {
     pub type_vocab_size: usize,
     #[serde(default = "default_layer_norm_eps")]
     pub layer_norm_eps: f64,
+    /// FFN activation. A `config.json` without the key means Hugging Face's
+    /// default, exact `gelu`.
+    #[serde(default)]
+    pub hidden_act: BertActivation,
+}
+
+/// The FFN activations a BERT config can name. Any other `hidden_act` string
+/// is a parse error, not a silent substitution.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+pub enum BertActivation {
+    /// Exact erf GELU (`"gelu"`).
+    #[default]
+    #[serde(rename = "gelu")]
+    Gelu,
+    /// The tanh approximation (`"gelu_new"`, `"gelu_pytorch_tanh"`).
+    #[serde(rename = "gelu_new", alias = "gelu_pytorch_tanh")]
+    GeluTanh,
 }
 
 fn default_type_vocab_size() -> usize {
@@ -419,7 +436,11 @@ fn encoder_layer(
 
     // --- FFN ---------------------------------------------------------------
     let h_ff = cfg.intermediate_size;
-    let mid = linear(&x, &lw.ffn_in_w, &lw.ffn_in_b, h, h_ff)?.gelu_tanh();
+    let mid = linear(&x, &lw.ffn_in_w, &lw.ffn_in_b, h, h_ff)?;
+    let mid = match cfg.hidden_act {
+        BertActivation::Gelu => mid.gelu(),
+        BertActivation::GeluTanh => mid.gelu_tanh(),
+    };
     let ffn_out = linear(&mid, &lw.ffn_out_w, &lw.ffn_out_b, h_ff, h)?;
 
     // Residual + LayerNorm.
@@ -807,6 +828,9 @@ impl BertGguf {
             max_position_embeddings: max_pos,
             type_vocab_size: types,
             layer_norm_eps: eps,
+            // The GGUF names no activation; this is the form llama.cpp's bert
+            // graph computes, and `bert_gguf_parity` holds against it.
+            hidden_act: BertActivation::GeluTanh,
         };
         Ok(Self {
             model: BertModel::new(config, weights),
@@ -1077,6 +1101,7 @@ mod tests {
             max_position_embeddings: 16,
             type_vocab_size: 2,
             layer_norm_eps: 1e-12,
+            hidden_act: BertActivation::GeluTanh,
         };
         let h = cfg.hidden_size;
         let zeros = |n: usize| Arc::from(vec![0.0_f32; n]);
@@ -1145,6 +1170,7 @@ mod tests {
             max_position_embeddings,
             type_vocab_size: 2,
             layer_norm_eps: 1e-12,
+            hidden_act: BertActivation::GeluTanh,
         };
         let h = cfg.hidden_size;
         let zeros = |n: usize| Arc::from(vec![0.0_f32; n]);
@@ -1180,6 +1206,101 @@ mod tests {
             config: cfg,
             weights,
         }
+    }
+
+    /// `hidden_act` picks the FFN activation. Only the FFN bias reaches the
+    /// activation here, so the output is `LN(LN(e) + act(b))`, with `act(b)`
+    /// taken from the standard normal CDF (`gelu(x) = x * Phi(x)`). The
+    /// retained sabotage runs the tanh form against the same oracle.
+    #[test]
+    fn hidden_act_selects_exact_or_tanh_gelu() {
+        fn ln(v: &[f32]) -> Vec<f32> {
+            let n = v.len() as f32;
+            let mean = v.iter().sum::<f32>() / n;
+            let var = v.iter().map(|x| (x - mean) * (x - mean)).sum::<f32>() / n;
+            v.iter()
+                .map(|x| (x - mean) / (var + 1e-12).sqrt())
+                .collect()
+        }
+        let b = [1.0_f32, -1.0, 0.5, 2.0];
+        let phi = [0.841_344_8_f32, 0.158_655_25, 0.691_462_47, 0.977_249_9];
+        let e = [0.3_f32, -0.2, 0.9, -1.0];
+        let first = ln(&e);
+        let summed: Vec<f32> = (0..4).map(|i| first[i] + b[i] * phi[i]).collect();
+        let want = ln(&summed);
+
+        let max_gap = |act: BertActivation| {
+            let mut model = tiny_bert(4);
+            model.config.hidden_size = 4;
+            model.config.num_attention_heads = 1;
+            model.config.intermediate_size = 4;
+            model.config.hidden_act = act;
+            let z = |n: usize| -> Arc<[f32]> { Arc::from(vec![0.0_f32; n]) };
+            let one = || -> Arc<[f32]> { Arc::from(vec![1.0_f32; 4]) };
+            let identity: Vec<f32> = (0..16).map(|i| f32::from(i % 5 == 0)).collect();
+            let w = &mut model.weights;
+            let mut words = vec![0.0_f32; 100 * 4];
+            words[..4].copy_from_slice(&e);
+            w.word_embeddings = Arc::from(words);
+            w.position_embeddings = z(16);
+            w.token_type_embeddings = z(8);
+            w.emb_ln_gamma = one();
+            w.emb_ln_beta = z(4);
+            let l = &mut w.layers[0];
+            for m in [
+                &mut l.attn_q_w,
+                &mut l.attn_k_w,
+                &mut l.attn_v_w,
+                &mut l.attn_out_w,
+            ] {
+                *m = z(16);
+            }
+            for v in [
+                &mut l.attn_q_b,
+                &mut l.attn_k_b,
+                &mut l.attn_v_b,
+                &mut l.attn_out_b,
+            ] {
+                *v = z(4);
+            }
+            l.attn_ln_gamma = one();
+            l.attn_ln_beta = z(4);
+            l.ffn_in_w = z(16);
+            l.ffn_in_b = Arc::from(b.to_vec());
+            l.ffn_out_w = Arc::from(identity);
+            l.ffn_out_b = z(4);
+            l.ffn_ln_gamma = one();
+            l.ffn_ln_beta = z(4);
+            // The attention residual adds zero, then a second LN over an
+            // already normalised row leaves it unchanged.
+            let got = model.forward(&[0]).unwrap().realize_f32();
+            got.iter()
+                .zip(&want)
+                .map(|(g, w)| (g - w).abs())
+                .fold(0.0_f32, f32::max)
+        };
+        let exact = max_gap(BertActivation::Gelu);
+        let tanh = max_gap(BertActivation::GeluTanh);
+        assert!(exact < 2e-6, "exact gelu is {exact} from the oracle");
+        assert!(
+            tanh > 1e-5,
+            "the oracle cannot tell the forms apart: {tanh}"
+        );
+    }
+
+    #[test]
+    fn config_hidden_act_is_parsed_and_an_unknown_one_declines() {
+        let cfg = |extra: &str| {
+            BertConfig::from_hf_json_str(&format!(
+                r#"{{"vocab_size":10,"hidden_size":4,"num_hidden_layers":1,
+                "num_attention_heads":1,"intermediate_size":4,
+                "max_position_embeddings":4{extra}}}"#
+            ))
+        };
+        assert_eq!(cfg("").unwrap().hidden_act, BertActivation::Gelu);
+        let tanh = cfg(r#","hidden_act":"gelu_new""#).unwrap();
+        assert_eq!(tanh.hidden_act, BertActivation::GeluTanh);
+        assert!(cfg(r#","hidden_act":"relu""#).is_err());
     }
 
     /// A padded batch must equal the same rows run one at a time; the retained
@@ -1284,6 +1405,7 @@ mod tests {
             max_position_embeddings: 16,
             type_vocab_size: 2,
             layer_norm_eps: 1e-12,
+            hidden_act: BertActivation::GeluTanh,
         };
         let h = cfg.hidden_size;
         let zeros = |n: usize| Arc::from(vec![0.0_f32; n]);

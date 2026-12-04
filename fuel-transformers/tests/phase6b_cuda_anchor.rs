@@ -217,6 +217,7 @@ fn bert_cuda_matches_reference() -> Result<()> {
         max_position_embeddings: 16,
         type_vocab_size: 2,
         layer_norm_eps: 1e-12,
+        hidden_act: fuel_transformers::models::lazy_bert::BertActivation::GeluTanh,
     };
     let h = cfg.hidden_size;
     let z = |n: usize| Arc::<[f32]>::from(vec![0.0_f32; n]);
