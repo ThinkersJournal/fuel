@@ -32,7 +32,7 @@ fn gguf_path() -> Option<PathBuf> {
     ) {
         return None;
     }
-    let api = hf_hub::api::sync::Api::new().expect("hf-hub api");
+    let api = fuel_hub::api::sync::Api::new().expect("hf-hub api");
     Some(api.model(REPO.to_string()).get(FILE).expect("cached GGUF"))
 }
 
