@@ -3,6 +3,10 @@ This documents the main changes to the `fuel` workspace.
 
 > **0.42.0 is not a `main` version.** It is reserved for a seam-only crates.io release (`fuel-kernel-seam-types` and `fuel-kernel-seam` on `unpopped-vocab` ^0.43.2) cut from the branch `seam-vocab-043`. Versions on `main` go 0.41.x, then 0.43.0 (the vocabulary bump); do not stamp 0.42.0 on `main`.
 
+## v0.70.0 - 2026-12-04 (PM-allocated; **BREAKING**: Metal index ops handle ids outside the source as the CPU backend does; calls that returned `Ok` before can now return an error; written by pm-assist from the PR body)
+
+- **GAP-415 (Metal slice):** `gather` declines with `InvalidIndex` (the id type's maximum still writes zero) and now waits for queued work; `scatter`, `scatter_add` and `index_add` skip the write; `index_select` still clamps; `MetalStorage` declines operand shapes that do not match. No dependency changes.
+
 ## v0.69.0 - 2026-12-04 (PM-allocated; **BREAKING**: the CPU `Storage` / dyn path of `index_add` / `scatter_add` skips an out-of-range write instead of returning an error; written by pm-assist from the PR body)
 
 - **GAP-415 (KISS-OPS-6.11-0005):** the CPU `Storage` / dyn path now matches the dispatch path. The set form of `scatter` still returns an error. No signature changes; GAP-415 stays open for the other backends.
