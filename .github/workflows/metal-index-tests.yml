@@ -1,0 +1,21 @@
+# Temporary, removed before merge: Metal index tests on a hosted macOS device.
+name: metal-index-tests
+on:
+  workflow_dispatch:
+  push:
+    branches: [metal-index-ids]
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: macos-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: kernels
+        run: cargo test --locked -j 3 -p fuel-metal-kernels --lib -- --test-threads=1
+      - name: backend
+        env:
+          RUSTFLAGS: "-C target-feature=+fp16,+fhm"
+        if: always()
+        run: cargo test --locked -j 3 -p fuel-metal-backend --lib -- --test-threads=1
