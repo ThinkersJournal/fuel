@@ -3099,3 +3099,62 @@ fn subnormal_matmul_softmax_record() {
     );
     line("softmax f16 subnormal result", r[1].to_f32(), want16 as f32);
 }
+
+fn run_kernel_once(encode: impl FnOnce(&Device, &crate::metal::CommandBuffer, &Kernels)) {
+    let device = device();
+    let kernels = Kernels::new();
+    let command_queue = device.new_command_queue().unwrap();
+    let semaphore = Arc::new(CommandSemaphore::new());
+    let command_buffer = create_command_buffer(&command_queue, semaphore).unwrap();
+    encode(&device, &command_buffer, &kernels);
+    command_buffer.commit();
+    command_buffer.wait_until_completed();
+}
+
+/// Multi-block argsort orders every supported key dtype.
+#[test]
+fn mlx_sort_multiblock_every_dtype() {
+    const NCOLS: usize = 16000;
+    fn check<T: Clone + Copy + PartialOrd>(
+        dtype: MetalDType,
+        key: impl Fn(usize) -> T,
+    ) -> Option<String> {
+        // distinct-enough keys in a scrambled order (7919 is coprime to NCOLS)
+        let input: Vec<T> = (0..NCOLS).map(|i| key((i * 7919) % NCOLS)).collect();
+        let d = device();
+        let src = new_buffer(&d, &input);
+        let dst = new_buffer(&d, &vec![0u32; NCOLS]);
+        let mut encoded = Ok(());
+        run_kernel_once(|device, cb, kernels| {
+            let (src, dst) = (BufferOffset::zero_offset(&src), &dst);
+            encoded = call_mlx_arg_sort(device, cb, kernels, dtype, 1, NCOLS, src, dst);
+        });
+        if let Err(e) = encoded {
+            return Some(format!("{dtype:?}: {e}"));
+        }
+        let out = read_to_vec::<u32>(&dst, NCOLS);
+        let mut seen = out.clone();
+        seen.sort_unstable();
+        seen.dedup();
+        if seen.len() != NCOLS || out.iter().any(|&i| i as usize >= NCOLS) {
+            return Some(format!("{dtype:?}: {} distinct indices", seen.len()));
+        }
+        let bad = out
+            .windows(2)
+            .filter(|w| input[w[0] as usize] > input[w[1] as usize])
+            .count();
+        (bad != 0).then(|| format!("{dtype:?}: {bad} adjacent pairs out of order"))
+    }
+    let failures: Vec<String> = [
+        check(MetalDType::F32, |i| i as f32),
+        check(MetalDType::F16, |i| f16::from_f32((i / 100) as f32)),
+        check(MetalDType::BF16, |i| bf16::from_f32((i / 100) as f32)),
+        check(MetalDType::U8, |i| (i / 100) as u8),
+        check(MetalDType::U32, |i| i as u32),
+        check(MetalDType::I64, |i| i as i64),
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
+    assert!(failures.is_empty(), "multi-block argsort: {failures:?}");
+}
