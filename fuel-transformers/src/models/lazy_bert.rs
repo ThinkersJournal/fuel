@@ -654,7 +654,7 @@ fn load_transposed(
 
 // ---- GGUF encoder embeddings (ROADMAP row 173, slice 1) --------------------
 
-pub use super::embedding::{EmbeddingModel, Pooling};
+pub use super::embedding_model::{EmbeddingModel, Pooling};
 
 impl Pooling {
     fn from_gguf_code(code: u32) -> fuel_ir::error::Result<Self> {
