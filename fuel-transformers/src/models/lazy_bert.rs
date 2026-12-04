@@ -654,20 +654,7 @@ fn load_transposed(
 
 // ---- GGUF encoder embeddings (ROADMAP row 173, slice 1) --------------------
 
-/// How a sequence of hidden states is reduced to one vector. Read from the
-/// GGUF key `<arch>.pooling_type` (llama.cpp encoding: 0 none, 1 mean, 2 CLS,
-/// 3 last token), never hard-coded per call.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Pooling {
-    /// No reduction: the caller wants per-token states.
-    None,
-    /// Mean over all tokens (a single unpadded sequence).
-    Mean,
-    /// The first token (`[CLS]`).
-    Cls,
-    /// The last token.
-    LastToken,
-}
+pub use super::embedding::{EmbeddingModel, Pooling};
 
 impl Pooling {
     fn from_gguf_code(code: u32) -> fuel_ir::error::Result<Self> {
@@ -853,6 +840,24 @@ impl BertGguf {
             .zip(hidden.chunks_exact(seq * h))
             .map(|(row, states)| pool(self.pooling, &states[..row.len() * h], h))
             .collect()
+    }
+}
+
+impl EmbeddingModel for BertGguf {
+    fn embed_batch(&self, batch: &[&[u32]]) -> fuel_ir::error::Result<Vec<Vec<f32>>> {
+        BertGguf::embed_batch(self, batch)
+    }
+
+    fn hidden_size(&self) -> usize {
+        self.model.config.hidden_size
+    }
+
+    fn max_position(&self) -> usize {
+        self.model.config.max_position_embeddings
+    }
+
+    fn pooling(&self) -> Pooling {
+        self.pooling
     }
 }
 
@@ -1232,6 +1237,20 @@ mod tests {
     /// a size-4 position table), so an `is_err()`-only test would pass on a
     /// downstream failure it never saw. The fixture lives in `tiny_bert` (no
     /// assertions); both assertion cases stay inline here.
+    #[test]
+    fn embedding_model_reports_the_loaded_shape_and_declines_over_length() {
+        let model: Box<dyn EmbeddingModel> = Box::new(BertGguf {
+            model: tiny_bert(4),
+            pooling: Pooling::Mean,
+        });
+        let cfg = tiny_bert(4).config;
+        assert_eq!(model.hidden_size(), cfg.hidden_size);
+        assert_eq!(model.max_position(), 4);
+        assert_eq!(model.pooling(), Pooling::Mean);
+        assert!(model.embed_batch(&[&[1, 2, 3, 1, 2]]).is_err());
+        assert!(model.embed_batch(&[]).is_err());
+    }
+
     #[test]
     fn forward_declines_seq_over_max_position_embeddings() {
         let model = tiny_bert(4);
