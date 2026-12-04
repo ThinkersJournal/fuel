@@ -34,6 +34,14 @@ METAL_FUNC uint get_strided_index(
     return strided_i;
 }
 
+// True when `idx` addresses an element of a dimension of size `size`. The
+// maximum value of the id type is the "no element" marker; a negative id
+// converts to a huge `size_t` and so is outside every dimension.
+template<typename INDEX_TYPENAME>
+METAL_FUNC bool in_dim(INDEX_TYPENAME idx, size_t size) {
+    return idx != max_value<INDEX_TYPENAME>() && static_cast<size_t>(idx) < size;
+}
+
 template<typename TYPENAME, typename INDEX_TYPENAME>
 METAL_FUNC void index(
     constant size_t &dst_size,
@@ -53,17 +61,13 @@ METAL_FUNC void index(
         return;
     }
     const size_t id_i = (tid / right_size) % ids_size;
-    if (input_ids[id_i] == max_value<INDEX_TYPENAME>()) {
+    if (input_ids[id_i] == max_value<INDEX_TYPENAME>() || src_dim_size == 0) {
       output[tid] = static_cast<TYPENAME>(0);
     } else {
-      const INDEX_TYPENAME input_i = min(input_ids[id_i], (INDEX_TYPENAME)(src_dim_size - 1));
+      // Clamp as size_t, so that a negative id clamps to the last element too.
+      const size_t input_i = min(static_cast<size_t>(input_ids[id_i]), src_dim_size - 1);
       const size_t right_rank_i = tid % right_size;
       const size_t left_rank_i = tid / right_size / ids_size;
-      /*
-      // Force prevent out of bounds indexing
-      // since there doesn't seem to be a good way to force crash
-      // No need to check for zero we're only allowing unsized.
-      */
       const size_t src_i = left_rank_i * src_dim_size * right_size + input_i * right_size + right_rank_i;
       const size_t strided_src_i = contiguous ? src_i : get_strided_index(src_i, src_dim_size, src_dims, src_strides);
       output[tid] = input[strided_src_i];
@@ -105,7 +109,7 @@ METAL_FUNC void gather(
         return;
     }
     const INDEX_TYPENAME input_i = input_ids[tid];
-    if (input_i == max_value<INDEX_TYPENAME>()) {
+    if (!in_dim(input_i, src_dim_size)) {
       output[tid] = static_cast<TYPENAME>(0);
     } else {
       const size_t right_rank_i = tid % right_size;
@@ -150,7 +154,7 @@ METAL_FUNC void scatter(
     for (unsigned int j = 0; j < src_dim_size; ++j) {
         const size_t src_i = (left_rank_i * src_dim_size + j) * right_size + right_rank_i;
         const INDEX_TYPENAME idx = input_ids[src_i];
-        if (idx < max_value<INDEX_TYPENAME>()) {
+        if (in_dim(idx, dst_dim_size)) {
           const size_t dst_i = (left_rank_i * dst_dim_size + idx) * right_size + right_rank_i;
           output[dst_i] = input[src_i];
         }
@@ -177,7 +181,7 @@ METAL_FUNC void scatter_add(
     for (unsigned int j = 0; j < src_dim_size; ++j) {
         const size_t src_i = (left_rank_i * src_dim_size + j) * right_size + right_rank_i;
         const INDEX_TYPENAME idx = input_ids[src_i];
-        if (idx < max_value<INDEX_TYPENAME>()) {
+        if (in_dim(idx, dst_dim_size)) {
           const size_t dst_i = (left_rank_i * dst_dim_size + idx) * right_size + right_rank_i;
           output[dst_i] += input[src_i];
         }
@@ -234,7 +238,7 @@ METAL_FUNC void index_add(
     const size_t left_rank_i = tid / right_size;
     for (unsigned int j = 0; j < ids_dim_size; ++j) {
         const INDEX_TYPENAME idx = input_ids[j];
-        if (idx < max_value<INDEX_TYPENAME>()) {
+        if (in_dim(idx, dst_dim_size)) {
           const size_t src_i = (left_rank_i * src_dim_size + j) * right_size + right_rank_i;
           const size_t dst_i = (left_rank_i * dst_dim_size + idx) * right_size + right_rank_i;
           output[dst_i] += input[src_i];

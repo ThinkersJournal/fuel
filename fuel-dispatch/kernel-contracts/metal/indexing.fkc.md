@@ -35,7 +35,7 @@ the importer reads only the ` ```fkc ` blocks.
 
 Pick slices from a source tensor along `dim` using an index tensor, one output slice per index:
 `output[tid] = input[left*dimsz*right + id*right + right_off]` with `id` clamped to `[0, dim-1]`
-and the sentinel max-value id writing 0. The index tensor must be contiguous (the backend
+and the sentinel max-value id writing 0 (a negative id clamps to the last element). The index tensor must be contiguous (the backend
 enforces this, `storage.rs:1589-1654`). The source supports a `contiguous` flag: when false, the
 source element is addressed through `get_strided_index(src_i, src_dims, src_strides)`, so the
 source may carry arbitrary / non-contiguous strides; when true the source is walked as dense.
@@ -117,7 +117,9 @@ determinism: bitwise   # exact copy; each tid owns a disjoint output element
 
 Gather along `dim` where the index tensor has the output shape and supplies the source `dim`
 coordinate at every output position: `output[tid] = input[(left*dimsz + ids[tid])*right +
-right_off]`; a sentinel max-value id writes 0. The index tensor must be contiguous (backend,
+right_off]`; a sentinel max-value id writes 0, as does an id outside the source dimension in the kernel
+itself; the backend declines such an id before launch with `InvalidIndex`, as the CPU backend does, and
+requires ids and source to agree outside `dim`. The index tensor must be contiguous (backend,
 `storage.rs:1439-1487`). Unlike `index_select`, the gather kernel addresses the source with an
 **implied contiguous layout** — there is no strided remap inside the kernel — so the source is
 effectively contiguous-assumed; both source and ids are offset-capable via `BufferOffset`. Output
@@ -192,7 +194,9 @@ determinism: bitwise   # exact copy; each tid owns a disjoint output element
 ## scatter  (N-D scatter SET along dim; in-place write into dst)
 
 Scatter-write source values into a destination along `dim`: `out[(left*dst_dimsz + idx)*right +
-r] = in[src_i]`, looping over `src_dim_size`; ids ≥ the max-value sentinel are skipped. Writes
+r] = in[src_i]`, looping over `src_dim_size`; the sentinel, negative ids and ids at or beyond the
+destination dimension are skipped (KISS-OPS-6.11-0005). The backend requires ids to have the source's
+shape and the destination to agree with it outside `dim`. Writes
 into the caller's destination storage (the backend `scatter_set` mutates the dst buffer in place,
 `storage.rs:1489-1537`). All three operands — destination, ids, and source — must be **contiguous**
 (the backend enforces `RequiresContiguous`); byte offsets via `BufferOffset` are still applied,
@@ -283,7 +287,7 @@ determinism: bitwise   # disjoint-column exact writes; no atomic accumulation
 ## scatter_add  (N-D scatter-add along dim; in-place accumulate into dst)
 
 The accumulate form of `scatter`: `out[(left*dst_dimsz + idx)*right + r] += in[src_i]`, looping
-over `src_dim_size`; sentinel ids are skipped. The functional inverse of `gather`. Writes into the
+over `src_dim_size`; ids are skipped and shapes required as in `scatter`. The functional inverse of `gather`. Writes into the
 caller's destination storage (`scatter_add_set`, `storage.rs:1539-1587`); the `+=` is **non-atomic**,
 which is safe here because each `tid` owns a disjoint `(left,right)` column, so concurrent threads
 never touch the same destination element. All three operands — dst, ids, src — must be
@@ -363,7 +367,9 @@ determinism: same_hardware_bitwise   # FP accumulate order is fixed (disjoint co
 
 ## index_add  (accumulate src slices into a copied base along dim, rank-1 indices)
 
-Accumulate source slices into a copy of `base` at index-selected positions along `dim`:
+Accumulate source slices into a copy of `base` at index-selected positions along `dim`. The sentinel,
+negative ids and ids at or beyond the base dimension are skipped; the backend requires one id per source
+slice and a base that agrees with the source outside `dim`:
 `out[(left*dst_dimsz + ids[j])*right + r] += in[(left*src_dimsz + j)*right + r]` over
 `ids_dim_size`. Unlike `scatter_add`, the destination is a **fresh accumulator buffer**: the
 backend copies `base` into a new buffer (`copy_strided_src` of the base into a fresh allocation,
