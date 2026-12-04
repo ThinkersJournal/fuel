@@ -2278,3 +2278,77 @@ fn read_to_vec<T: Clone>(buffer: &Buffer, n: usize) -> Vec<T> {
     let slice = unsafe { std::slice::from_raw_parts(ptr, n) };
     slice.to_vec()
 }
+
+#[cfg(test)]
+mod index_arg_tests {
+    use super::*;
+
+    fn dev() -> MetalDevice {
+        MetalDevice::new(0).unwrap()
+    }
+
+    fn st<T: fuel_ir::dtype::WithDType + fuel_ir::HostDType>(
+        d: &MetalDevice,
+        v: &[T],
+        shape: &[usize],
+    ) -> (MetalStorage, Layout) {
+        (d.storage_from_slice(v).unwrap(), Layout::contiguous(shape))
+    }
+
+    #[test]
+    fn index_ops_handle_ids_outside_the_source_gather_declines() {
+        let d = dev();
+        let (src, src_l) = st(&d, &[1.0f32, 2.0, 3.0], &[3]);
+        for bad in [3i64, -1] {
+            let (ids, ids_l) = st(&d, &[0i64, bad], &[2]);
+            assert!(src.gather(&src_l, &ids, &ids_l, 0).is_err(), "id {bad}");
+        }
+        let (ids, ids_l) = st(&d, &[2u32, u32::MAX], &[2]);
+        let out = src.gather(&src_l, &ids, &ids_l, 0).unwrap();
+        assert_eq!(out.to_cpu::<f32>().unwrap(), [3.0, 0.0]);
+    }
+
+    #[test]
+    fn index_ops_decline_mismatched_shapes() {
+        let d = dev();
+        let (src, src_l) = st(&d, &[1.0f32; 6], &[2, 3]);
+        let (ids, ids_l) = st(&d, &[0u32; 2], &[1, 2]);
+        // gather: the other dimension differs.
+        assert!(src.gather(&src_l, &ids, &ids_l, 0).is_err());
+
+        let (mut dst, dst_l) = st(&d, &[0.0f32; 4], &[2, 2]);
+        let (ids, ids_l) = st(&d, &[0u32; 6], &[2, 3]);
+        // scatter: the destination is narrower than the source.
+        assert!(
+            dst.scatter_set(&dst_l, &ids, &ids_l, &src, &src_l, 0)
+                .is_err()
+        );
+        assert!(
+            dst.scatter_add_set(&dst_l, &ids, &ids_l, &src, &src_l, 0)
+                .is_err()
+        );
+        // scatter: ids and source shapes differ.
+        let (mut dst, dst_l) = st(&d, &[0.0f32; 6], &[2, 3]);
+        let (ids, ids_l) = st(&d, &[0u32; 3], &[1, 3]);
+        assert!(
+            dst.scatter_set(&dst_l, &ids, &ids_l, &src, &src_l, 0)
+                .is_err()
+        );
+
+        // index_add: id count differs from the source's size along `dim`,
+        // and a narrower destination.
+        let (ids, ids_l) = st(&d, &[0u32; 3], &[3]);
+        assert!(
+            dst.index_add(&dst_l, &ids, &ids_l, &src, &src_l, 0)
+                .is_err()
+        );
+        let (ids, ids_l) = st(&d, &[0u32; 2], &[2]);
+        let (narrow, narrow_l) = st(&d, &[0.0f32; 4], &[2, 2]);
+        assert!(
+            narrow
+                .index_add(&narrow_l, &ids, &ids_l, &src, &src_l, 0)
+                .is_err()
+        );
+        assert!(dst.index_add(&dst_l, &ids, &ids_l, &src, &src_l, 0).is_ok());
+    }
+}

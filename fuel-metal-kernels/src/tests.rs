@@ -3158,3 +3158,121 @@ fn mlx_sort_multiblock_every_dtype() {
     .collect();
     assert!(failures.is_empty(), "multi-block argsort: {failures:?}");
 }
+
+/// Runs `encode` on a fresh command buffer and waits for it.
+fn run_encoded(device: &Device, encode: impl FnOnce(&crate::metal::CommandBuffer, &Kernels)) {
+    let command_queue = device.new_command_queue().unwrap();
+    let semaphore = Arc::new(CommandSemaphore::new());
+    let command_buffer = create_command_buffer(&command_queue, semaphore).unwrap();
+    encode(&command_buffer, &Kernels::new());
+    command_buffer.commit();
+    command_buffer.wait_until_completed();
+}
+
+// The buffers below are larger than the logical shapes: the extra elements are
+// markers, so an access outside the shape shows up as a value.
+
+#[test]
+fn index_ops_handle_ids_outside_the_source_gather() {
+    let device = device();
+    // Logical source [3], two markers before and two after.
+    let input = new_buffer(&device, &[70.0f32, 71.0, 1.0, 2.0, 3.0, 80.0, 81.0]);
+    let ids = new_buffer(&device, &[0i64, 3, 4, -1, -2, i64::MAX]);
+    let out = new_buffer(&device, &[9.0f32; 6]);
+    run_encoded(&device, |cb, k| {
+        let src = BufferOffset {
+            buffer: &input,
+            offset_in_bytes: 8,
+        };
+        let ids = BufferOffset::zero_offset(&ids);
+        call_gather(&device, cb, k, "gather_i64_f32", &[3], 6, 0, src, ids, &out).unwrap();
+    });
+    assert_eq!(read_to_vec::<f32>(&out, 6), [1.0, 0.0, 0.0, 0.0, 0.0, 0.0]);
+}
+
+#[test]
+fn index_ops_handle_ids_outside_the_source_index_select() {
+    let device = device();
+    let input = new_buffer(&device, &[70.0f32, 71.0, 1.0, 2.0, 3.0, 80.0]);
+    let ids = new_buffer(&device, &[1i64, -1, -2, 7]);
+    let out = new_buffer(&device, &[9.0f32; 4]);
+    run_encoded(&device, |cb, k| {
+        let src = BufferOffset {
+            buffer: &input,
+            offset_in_bytes: 8,
+        };
+        let ids = BufferOffset::zero_offset(&ids);
+        call_index_select(
+            &device,
+            cb,
+            k,
+            "is_i64_f32",
+            &[3],
+            4,
+            0,
+            true,
+            &[3],
+            &[1],
+            src,
+            ids,
+            &out,
+        )
+        .unwrap();
+    });
+    // Out-of-range ids keep clamping to the last element, negative ones too.
+    assert_eq!(read_to_vec::<f32>(&out, 4), [2.0, 3.0, 3.0, 3.0]);
+}
+
+/// One scatter-family kernel into a logical `[3]` destination that sits between
+/// two markers. Returns the five elements.
+fn run_write(name: &'static str, ids: &[i64]) -> Vec<f32> {
+    let device = device();
+    let buf = new_buffer(&device, &[70.0f32, 0.0, 0.0, 0.0, 80.0]);
+    let src_values: Vec<f32> = (1..=ids.len()).map(|v| v as f32).collect();
+    let src = new_buffer(&device, &src_values);
+    let ids_buf = new_buffer(&device, ids);
+    run_encoded(&device, |cb, k| {
+        let dst = BufferOffset {
+            buffer: &buf,
+            offset_in_bytes: 4,
+        };
+        let input = BufferOffset::zero_offset(&src);
+        let ids_o = BufferOffset::zero_offset(&ids_buf);
+        let n = ids.len();
+        if name.starts_with("ia_") {
+            // `call_index_add` takes the output without an offset, so the
+            // destination starts at element 0 here and the markers follow.
+            let out = &buf;
+            call_index_add(&device, cb, k, name, &[n], &[3], &[n], 0, input, ids_o, out).unwrap();
+        } else {
+            call_scatter(&device, cb, k, name, &[n], &[3], 0, input, ids_o, dst).unwrap();
+        }
+    });
+    read_to_vec(&buf, 5)
+}
+
+#[test]
+fn index_ops_handle_ids_outside_the_source_scatter() {
+    // Only id 1 (the second source value) is inside the destination.
+    assert_eq!(
+        run_write("s_i64_f32", &[3, 1, -1, i64::MAX]),
+        [70.0, 0.0, 2.0, 0.0, 80.0]
+    );
+}
+
+#[test]
+fn index_ops_handle_ids_outside_the_source_scatter_add() {
+    assert_eq!(
+        run_write("sa_i64_f32", &[3, 1, -1, 1]),
+        [70.0, 0.0, 6.0, 0.0, 80.0]
+    );
+}
+
+#[test]
+fn index_ops_handle_ids_outside_the_source_index_add() {
+    // Destination is elements 0..3 of the same buffer; 3 and 4 are markers.
+    assert_eq!(
+        run_write("ia_i64_f32", &[3, 1, -1, 4]),
+        [70.0, 2.0, 0.0, 0.0, 80.0]
+    );
+}
