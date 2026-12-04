@@ -3,6 +3,10 @@ This documents the main changes to the `fuel` workspace.
 
 > **0.42.0 is not a `main` version.** It is reserved for a seam-only crates.io release (`fuel-kernel-seam-types` and `fuel-kernel-seam` on `unpopped-vocab` ^0.43.2) cut from the branch `seam-vocab-043`. Versions on `main` go 0.41.x, then 0.43.0 (the vocabulary bump); do not stamp 0.42.0 on `main`.
 
+## v0.68.1 - 2026-12-04 (PM-allocated; written by pm-assist from the PR body)
+
+- **GAP-422:** `fuel-metal-kernels` multi-block argsort orders F32, F16, BF16, U8, U32 and I64 keys. No public signature changes; CUDA and Vulkan are untouched.
+
 ## v0.68.0 - 2026-12-03 (PM-allocated; **BREAKING**: CPU dispatch-path `index_add` / `scatter_add` skip an out-of-range source element instead of returning an error; written by pm-assist from the PR body)
 
 - **GAP-415 (CPU write slice, KISS-OPS-6.11-0005):** f32, f64, bf16 and f16. No signature changes; other backends are unchanged and GAP-415 stays open for them. **Correction (2026-12-03):** this holds for the dispatch (graph) path only. The CPU `Storage` / dyn path (`ops.rs` `IndexAdd` and the `Scatter` add case) still returns an error on an out-of-range index; that fix is not in 0.68.0. The Vulkan f32 `index_select` out-of-range clamp is pinned as a known divergence.
