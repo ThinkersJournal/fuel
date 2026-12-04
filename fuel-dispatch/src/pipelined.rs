@@ -5862,7 +5862,7 @@ type IndexReads = fuel_cuda_backend::index_read_check::IndexReadChecks;
 /// Non-CUDA builds note nothing, so there is nothing to check.
 #[cfg(not(feature = "cuda"))]
 #[derive(Default)]
-struct IndexReads;
+struct IndexReads {}
 
 #[cfg(not(feature = "cuda"))]
 impl IndexReads {
