@@ -8,6 +8,7 @@
 
 use std::path::PathBuf;
 
+use fuel_tensor::lazy::WeightStorage;
 use fuel_transformers::models::embedding_model::{EmbeddingModel, Pooling};
 use fuel_transformers::models::lazy_nomic_bert::NomicBertGguf;
 
@@ -93,4 +94,48 @@ fn nomic_v15_f16_gguf_matches_reference_embeddings() {
         assert!(shifted < MIN_COS, "dropped first token passes: {shifted}");
         assert!(rope < MIN_COS, "interleaved RoPE passes: {rope}");
     }
+}
+
+/// The file's F16 linear weights held as F16 give the same embeddings.
+#[test]
+fn nomic_v15_f16_weights_kept_as_f16_match_reference_embeddings() {
+    let Some(path) = gguf_path() else { return };
+    let fixture: serde_json::Value =
+        serde_json::from_str(include_str!("fixtures/nomic_v15_f16_ollama.json")).unwrap();
+    let mut model = NomicBertGguf::from_gguf_keep_f16(path).expect("load GGUF");
+    for layer in &model.model.weights.layers {
+        for w in [
+            &layer.wqkv,
+            &layer.out_proj,
+            &layer.fc11,
+            &layer.fc12,
+            &layer.fc2,
+        ] {
+            assert!(
+                matches!(w, WeightStorage::F16(_)),
+                "a linear weight widened"
+            );
+        }
+    }
+    let cases = fixture["cases"].as_array().unwrap();
+    assert_eq!(cases.len(), 6);
+    for case in cases {
+        let ids: Vec<u32> = serde_json::from_value(case["ids"].clone()).unwrap();
+        let want: Vec<f32> = serde_json::from_value(case["embedding"].clone()).unwrap();
+        let c = cos(&model.embed(&ids).unwrap(), &want);
+        println!("f16 {}: cos {c}", case["text"]);
+        assert!(c >= MIN_COS, "{}: cos {c}", case["text"]);
+    }
+
+    // Retained sabotage: the F16 matrices are what the forward pass reads.
+    for layer in &mut model.model.weights.layers {
+        let WeightStorage::F16(w) = &mut layer.fc2 else {
+            panic!("f16 weights")
+        };
+        *w = vec![Default::default(); w.len()].into();
+    }
+    let ids: Vec<u32> = serde_json::from_value(cases[0]["ids"].clone()).unwrap();
+    let want: Vec<f32> = serde_json::from_value(cases[0]["embedding"].clone()).unwrap();
+    let c = cos(&model.embed(&ids).unwrap(), &want);
+    assert!(c < MIN_COS, "zeroed F16 weights pass: {c}");
 }

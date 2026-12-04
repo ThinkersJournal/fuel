@@ -43,6 +43,7 @@
 
 use fuel_ir::Shape;
 use fuel_tensor::lazy::Tensor;
+use fuel_tensor::lazy::WeightStorage;
 use serde::Deserialize;
 use std::sync::Arc;
 
@@ -119,45 +120,28 @@ impl BertConfig {
 
 // ---- Weight storage --------------------------------------------------------
 
-/// A linear-layer weight matrix, `[in, out]`, in the precision it is held in.
-///
-/// A half-precision matrix stays half-precision in memory; the f32 activation
-/// multiplies it through the mixed `[F32, F16, F32]` matmul. Only the CPU
-/// path is tested here.
-#[derive(Debug, Clone)]
-pub enum BertMatrix {
-    F32(Arc<[f32]>),
-    F16(Arc<[half::f16]>),
-}
-
-impl From<Arc<[f32]>> for BertMatrix {
-    fn from(v: Arc<[f32]>) -> Self {
-        Self::F32(v)
-    }
-}
-
 /// Per-layer weights — one `BertLayerWeights` per transformer block.
 #[derive(Debug, Clone)]
 pub struct BertLayerWeights {
     // Self-attention (Q/K/V/output).
     /// Shape `[hidden, hidden]` — stored as [in, out] ready for `x @ w`.
-    pub attn_q_w: BertMatrix,
+    pub attn_q_w: WeightStorage,
     pub attn_q_b: Arc<[f32]>,
-    pub attn_k_w: BertMatrix,
+    pub attn_k_w: WeightStorage,
     pub attn_k_b: Arc<[f32]>,
-    pub attn_v_w: BertMatrix,
+    pub attn_v_w: WeightStorage,
     pub attn_v_b: Arc<[f32]>,
-    pub attn_out_w: BertMatrix,
+    pub attn_out_w: WeightStorage,
     pub attn_out_b: Arc<[f32]>,
     // Post-attention LayerNorm (gain + bias).
     pub attn_ln_gamma: Arc<[f32]>,
     pub attn_ln_beta: Arc<[f32]>,
     // FFN (intermediate + output).
     /// Shape `[hidden, intermediate]`.
-    pub ffn_in_w: BertMatrix,
+    pub ffn_in_w: WeightStorage,
     pub ffn_in_b: Arc<[f32]>,
     /// Shape `[intermediate, hidden]`.
-    pub ffn_out_w: BertMatrix,
+    pub ffn_out_w: WeightStorage,
     pub ffn_out_b: Arc<[f32]>,
     // Post-FFN LayerNorm.
     pub ffn_ln_gamma: Arc<[f32]>,
@@ -390,7 +374,7 @@ fn layer_norm_affine(
 /// the graph for the weight/bias consts.
 fn linear(
     x: &Tensor,
-    w: &BertMatrix,
+    w: &WeightStorage,
     b: &Arc<[f32]>,
     in_f: usize,
     out_f: usize,
@@ -398,10 +382,7 @@ fn linear(
     let dims = x.shape().dims().to_vec();
     let (batch, seq) = (dims[0], dims[1]);
     let w_shape = Shape::from_dims(&[in_f, out_f]);
-    let w_t = match w {
-        BertMatrix::F32(w) => x.const_f32_like(w.clone(), w_shape)?,
-        BertMatrix::F16(w) => x.const_f16_like(w.clone(), w_shape)?,
-    };
+    let w_t = w.const_like(x, w_shape)?;
     let bias = x
         .const_f32_like(b.clone(), Shape::from_dims(&[out_f]))?
         .reshape(Shape::from_dims(&[1, 1, out_f]))?
@@ -549,19 +530,19 @@ impl BertWeights {
             let ffn_ln_gamma = load_layer_norm_param(st, &ffn_ln_stem, true)?;
             let ffn_ln_beta = load_layer_norm_param(st, &ffn_ln_stem, false)?;
             layers.push(BertLayerWeights {
-                attn_q_w: BertMatrix::F32(Arc::from(attn_q_w)),
+                attn_q_w: WeightStorage::F32(Arc::from(attn_q_w)),
                 attn_q_b: Arc::from(attn_q_b),
-                attn_k_w: BertMatrix::F32(Arc::from(attn_k_w)),
+                attn_k_w: WeightStorage::F32(Arc::from(attn_k_w)),
                 attn_k_b: Arc::from(attn_k_b),
-                attn_v_w: BertMatrix::F32(Arc::from(attn_v_w)),
+                attn_v_w: WeightStorage::F32(Arc::from(attn_v_w)),
                 attn_v_b: Arc::from(attn_v_b),
-                attn_out_w: BertMatrix::F32(Arc::from(attn_out_w)),
+                attn_out_w: WeightStorage::F32(Arc::from(attn_out_w)),
                 attn_out_b: Arc::from(attn_out_b),
                 attn_ln_gamma: Arc::from(attn_ln_gamma),
                 attn_ln_beta: Arc::from(attn_ln_beta),
-                ffn_in_w: BertMatrix::F32(Arc::from(ffn_in_w)),
+                ffn_in_w: WeightStorage::F32(Arc::from(ffn_in_w)),
                 ffn_in_b: Arc::from(ffn_in_b),
-                ffn_out_w: BertMatrix::F32(Arc::from(ffn_out_w)),
+                ffn_out_w: WeightStorage::F32(Arc::from(ffn_out_w)),
                 ffn_out_b: Arc::from(ffn_out_b),
                 ffn_ln_gamma: Arc::from(ffn_ln_gamma),
                 ffn_ln_beta: Arc::from(ffn_ln_beta),
@@ -711,7 +692,7 @@ impl Pooling {
 }
 
 /// Row-major `[rows, cols]` to row-major `[cols, rows]`.
-fn transpose<T: Copy + Default>(flat: &[T], rows: usize, cols: usize) -> Vec<T> {
+pub(crate) fn transpose<T: Copy + Default>(flat: &[T], rows: usize, cols: usize) -> Vec<T> {
     let mut out = vec![T::default(); flat.len()];
     for i in 0..rows {
         for j in 0..cols {
@@ -810,7 +791,7 @@ impl BertGguf {
         let linear = |name: &str,
                       out_f: usize,
                       in_f: usize|
-         -> fuel_ir::error::Result<BertMatrix> {
+         -> fuel_ir::error::Result<WeightStorage> {
             let info = content
                 .tensor_infos
                 .get(name)
@@ -827,10 +808,10 @@ impl BertGguf {
                     .iter()
                     .map(|c| half::f16::from_le_bytes(*c))
                     .collect();
-                return Ok(BertMatrix::F16(transpose(&flat, out_f, in_f).into()));
+                return Ok(WeightStorage::F16(transpose(&flat, out_f, in_f).into()));
             }
             let (flat, _) = load(name)?;
-            Ok(BertMatrix::F32(transpose(&flat, out_f, in_f).into()))
+            Ok(WeightStorage::F32(transpose(&flat, out_f, in_f).into()))
         };
 
         let (word, wdims) = load("token_embd.weight")?;
@@ -1189,19 +1170,19 @@ mod tests {
             emb_ln_beta: zeros(h),
             layers: (0..cfg.num_hidden_layers)
                 .map(|_| BertLayerWeights {
-                    attn_q_w: zeros(h * h).into(),
+                    attn_q_w: WeightStorage::F32(zeros(h * h)),
                     attn_q_b: zeros(h),
-                    attn_k_w: zeros(h * h).into(),
+                    attn_k_w: WeightStorage::F32(zeros(h * h)),
                     attn_k_b: zeros(h),
-                    attn_v_w: zeros(h * h).into(),
+                    attn_v_w: WeightStorage::F32(zeros(h * h)),
                     attn_v_b: zeros(h),
-                    attn_out_w: zeros(h * h).into(),
+                    attn_out_w: WeightStorage::F32(zeros(h * h)),
                     attn_out_b: zeros(h),
                     attn_ln_gamma: ones(h),
                     attn_ln_beta: zeros(h),
-                    ffn_in_w: zeros(h * cfg.intermediate_size).into(),
+                    ffn_in_w: WeightStorage::F32(zeros(h * cfg.intermediate_size)),
                     ffn_in_b: zeros(cfg.intermediate_size),
-                    ffn_out_w: zeros(cfg.intermediate_size * h).into(),
+                    ffn_out_w: WeightStorage::F32(zeros(cfg.intermediate_size * h)),
                     ffn_out_b: zeros(h),
                     ffn_ln_gamma: ones(h),
                     ffn_ln_beta: zeros(h),
@@ -1258,19 +1239,19 @@ mod tests {
             emb_ln_beta: zeros(h),
             layers: (0..cfg.num_hidden_layers)
                 .map(|_| BertLayerWeights {
-                    attn_q_w: zeros(h * h).into(),
+                    attn_q_w: WeightStorage::F32(zeros(h * h)),
                     attn_q_b: zeros(h),
-                    attn_k_w: zeros(h * h).into(),
+                    attn_k_w: WeightStorage::F32(zeros(h * h)),
                     attn_k_b: zeros(h),
-                    attn_v_w: zeros(h * h).into(),
+                    attn_v_w: WeightStorage::F32(zeros(h * h)),
                     attn_v_b: zeros(h),
-                    attn_out_w: zeros(h * h).into(),
+                    attn_out_w: WeightStorage::F32(zeros(h * h)),
                     attn_out_b: zeros(h),
                     attn_ln_gamma: ones(h),
                     attn_ln_beta: zeros(h),
-                    ffn_in_w: zeros(h * cfg.intermediate_size).into(),
+                    ffn_in_w: WeightStorage::F32(zeros(h * cfg.intermediate_size)),
                     ffn_in_b: zeros(cfg.intermediate_size),
-                    ffn_out_w: zeros(cfg.intermediate_size * h).into(),
+                    ffn_out_w: WeightStorage::F32(zeros(cfg.intermediate_size * h)),
                     ffn_out_b: zeros(h),
                     ffn_ln_gamma: ones(h),
                     ffn_ln_beta: zeros(h),
@@ -1328,7 +1309,7 @@ mod tests {
                 &mut l.attn_v_w,
                 &mut l.attn_out_w,
             ] {
-                *m = z(16).into();
+                *m = WeightStorage::F32(z(16));
             }
             for v in [
                 &mut l.attn_q_b,
@@ -1340,9 +1321,9 @@ mod tests {
             }
             l.attn_ln_gamma = one();
             l.attn_ln_beta = z(4);
-            l.ffn_in_w = z(16).into();
+            l.ffn_in_w = WeightStorage::F32(z(16));
             l.ffn_in_b = Arc::from(b.to_vec());
-            l.ffn_out_w = BertMatrix::F32(Arc::from(identity));
+            l.ffn_out_w = WeightStorage::F32(Arc::from(identity));
             l.ffn_out_b = z(4);
             l.ffn_ln_gamma = one();
             l.ffn_ln_beta = z(4);
@@ -1394,27 +1375,27 @@ mod tests {
         noise(&mut model.weights.word_embeddings);
         noise(&mut model.weights.position_embeddings);
         for lw in &mut model.weights.layers {
-            let BertMatrix::F32(w) = &mut lw.attn_q_w else {
+            let WeightStorage::F32(w) = &mut lw.attn_q_w else {
                 panic!("f32 weights")
             };
             noise(w);
-            let BertMatrix::F32(w) = &mut lw.attn_k_w else {
+            let WeightStorage::F32(w) = &mut lw.attn_k_w else {
                 panic!("f32 weights")
             };
             noise(w);
-            let BertMatrix::F32(w) = &mut lw.attn_v_w else {
+            let WeightStorage::F32(w) = &mut lw.attn_v_w else {
                 panic!("f32 weights")
             };
             noise(w);
-            let BertMatrix::F32(w) = &mut lw.attn_out_w else {
+            let WeightStorage::F32(w) = &mut lw.attn_out_w else {
                 panic!("f32 weights")
             };
             noise(w);
-            let BertMatrix::F32(w) = &mut lw.ffn_in_w else {
+            let WeightStorage::F32(w) = &mut lw.ffn_in_w else {
                 panic!("f32 weights")
             };
             noise(w);
-            let BertMatrix::F32(w) = &mut lw.ffn_out_w else {
+            let WeightStorage::F32(w) = &mut lw.ffn_out_w else {
                 panic!("f32 weights")
             };
             noise(w);
@@ -1544,19 +1525,19 @@ mod tests {
             emb_ln_beta: zeros(h),
             layers: (0..cfg.num_hidden_layers)
                 .map(|_| BertLayerWeights {
-                    attn_q_w: vec_of(h * h).into(),
+                    attn_q_w: WeightStorage::F32(vec_of(h * h)),
                     attn_q_b: vec_of(h),
-                    attn_k_w: vec_of(h * h).into(),
+                    attn_k_w: WeightStorage::F32(vec_of(h * h)),
                     attn_k_b: vec_of(h),
-                    attn_v_w: vec_of(h * h).into(),
+                    attn_v_w: WeightStorage::F32(vec_of(h * h)),
                     attn_v_b: vec_of(h),
-                    attn_out_w: vec_of(h * h).into(),
+                    attn_out_w: WeightStorage::F32(vec_of(h * h)),
                     attn_out_b: vec_of(h),
                     attn_ln_gamma: ones(h),
                     attn_ln_beta: zeros(h),
-                    ffn_in_w: vec_of(h * cfg.intermediate_size).into(),
+                    ffn_in_w: WeightStorage::F32(vec_of(h * cfg.intermediate_size)),
                     ffn_in_b: vec_of(cfg.intermediate_size),
-                    ffn_out_w: vec_of(cfg.intermediate_size * h).into(),
+                    ffn_out_w: WeightStorage::F32(vec_of(cfg.intermediate_size * h)),
                     ffn_out_b: vec_of(h),
                     ffn_ln_gamma: ones(h),
                     ffn_ln_beta: zeros(h),

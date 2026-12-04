@@ -15,7 +15,8 @@
 
 use std::path::PathBuf;
 
-use fuel_transformers::models::lazy_bert::{BertGguf, BertMatrix, Pooling};
+use fuel_tensor::lazy::WeightStorage;
+use fuel_transformers::models::lazy_bert::{BertGguf, Pooling};
 
 const REPO: &str = "CompendiumLabs/bge-small-en-v1.5-gguf";
 const FILE: &str = "bge-small-en-v1.5-f16.gguf";
@@ -119,7 +120,10 @@ fn bge_small_f16_weights_kept_as_f16_match_reference_embeddings() {
             &layer.ffn_in_w,
             &layer.ffn_out_w,
         ] {
-            assert!(matches!(w, BertMatrix::F16(_)), "a linear weight widened");
+            assert!(
+                matches!(w, WeightStorage::F16(_)),
+                "a linear weight widened"
+            );
         }
     }
     let cases = fixture["cases"].as_array().unwrap();
@@ -132,7 +136,7 @@ fn bge_small_f16_weights_kept_as_f16_match_reference_embeddings() {
 
     // Retained sabotage: the F16 matrices are what the forward pass reads.
     for layer in &mut model.model.weights.layers {
-        let BertMatrix::F16(w) = &mut layer.ffn_out_w else {
+        let WeightStorage::F16(w) = &mut layer.ffn_out_w else {
             panic!("f16 weights")
         };
         *w = vec![Default::default(); w.len()].into();

@@ -8612,6 +8612,10 @@ pub type ConvWeightBias = (Arc<[f32]>, Arc<[f32]>);
 pub enum WeightStorage {
     F32(Arc<[f32]>),
     BF16(Arc<[half::bf16]>),
+    /// IEEE half precision, e.g. the linear weights of an F16 GGUF. The f32
+    /// activation multiplies it through the mixed `[F32, F16, F32]` matmul.
+    /// Tested on the CPU only.
+    F16(Arc<[half::f16]>),
     /// GGML Q4_0 blocks (raw byte stream), laid out as `[out_features,
     /// in_features / 32]` blocks (18 bytes each, llama.cpp convention).
     /// Stored as `Arc<[u32]>` — the byte stream reinterpreted as u32
@@ -8754,6 +8758,7 @@ impl WeightStorage {
         match self {
             Self::F32(a) => a.len() * std::mem::size_of::<f32>(),
             Self::BF16(a) => a.len() * std::mem::size_of::<half::bf16>(),
+            Self::F16(a) => a.len() * std::mem::size_of::<half::f16>(),
             Self::Q4_0 { bytes_len, .. } | Self::Ggml { bytes_len, .. } => *bytes_len,
             Self::Awq(w) => {
                 w.weight.len() * std::mem::size_of::<u32>()
@@ -8773,6 +8778,7 @@ impl WeightStorage {
         match self {
             Self::F32(a) => a.len(),
             Self::BF16(a) => a.len(),
+            Self::F16(a) => a.len(),
             // Logical element count for a Q4_0 weight matrix is n*k.
             Self::Q4_0 {
                 in_features,
@@ -8797,6 +8803,7 @@ impl WeightStorage {
         match self {
             Self::F32(_) => fuel_ir::DType::F32,
             Self::BF16(_) => fuel_ir::DType::BF16,
+            Self::F16(_) => fuel_ir::DType::F16,
             // Q4_0 surfaces as U32 at the graph level (raw bytes
             // reinterpreted). Callers that care about the "actual"
             // quantization type should match on the variant directly.
@@ -8827,6 +8834,7 @@ impl WeightStorage {
         match self {
             Self::F32(a) => anchor.const_f32_like(a.clone(), shape),
             Self::BF16(a) => anchor.const_bf16_like(a.clone(), shape),
+            Self::F16(a) => anchor.const_f16_like(a.clone(), shape),
             Self::Q4_0 { words, .. } | Self::Ggml { words, .. } => {
                 let _ = shape; // shape arg unused — Q4_0 const is 1-D U32
                 // Arc-clone the precomputed u32 view; no byte copy.
@@ -8919,7 +8927,7 @@ impl WeightStorage {
             }
         }
         match self {
-            Self::F32(_) | Self::BF16(_) => {
+            Self::F32(_) | Self::BF16(_) | Self::F16(_) => {
                 let w = self.const_like(x, Shape::from_dims(&[in_features, out_features]))?;
                 x.matmul(&w)
             }
