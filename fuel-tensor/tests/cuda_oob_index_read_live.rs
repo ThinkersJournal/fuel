@@ -33,9 +33,9 @@ fn case(ids: [u32; 2], gather: bool, cuda: &CudaDevice) -> fuel_ir::Result<Vec<f
         .const_u32_like(ids.to_vec(), Shape::from_dims(&[2]))
         .unwrap();
     let out = if gather {
-        src.gather(&idx, 0usize).unwrap()
+        src.gather(0usize, &idx).unwrap()
     } else {
-        src.index_select(&idx, 0usize).unwrap()
+        src.index_select(0usize, &idx).unwrap()
     };
     realize_on_cuda(&out, cuda)
 }
