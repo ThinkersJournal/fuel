@@ -85,7 +85,7 @@ impl IndexReadChecks {
                 index.buffer().as_raw().0 as *const c_void,
                 slot.flag.as_raw().0 as *mut c_void,
                 clear,
-                device.stream().as_raw() as *mut c_void,
+                device.stream().as_raw(),
             )
         };
         status_check(status, "index_bounds")?;
@@ -110,8 +110,8 @@ impl IndexReadChecks {
             }
             for n in &d.noted {
                 let bytes = n.index.to_cpu_bytes()?;
-                for raw in bytes.chunks_exact(4).take(n.numel) {
-                    let index = u32::from_le_bytes([raw[0], raw[1], raw[2], raw[3]]) as usize;
+                for raw in bytes.as_chunks::<4>().0.iter().take(n.numel) {
+                    let index = u32::from_le_bytes(*raw) as usize;
                     if index >= n.bound {
                         return Err(Error::InvalidIndex {
                             op: n.op,

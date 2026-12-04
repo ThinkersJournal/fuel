@@ -50,7 +50,7 @@ CireSnave asked whether Fuel should remove the candle code it still carries so t
 | `(root)` | 25 | 4 | 4 |  |  | 17 |  |  |
 | `.cargo` | 1 |  | 1 |  |  |  |  |  |
 | `.github` | 10 | 1 | 2 |  |  | 7 |  |  |
-| `docs` | 208 |  |  |  |  | 208 |  |  |
+| `docs` | 209 |  |  |  |  | 209 |  |  |
 | `fuel` | 9 |  |  |  |  | 6 |  | 3 |
 | `fuel-aocl-cpu-backend` | 8 |  |  |  |  | 5 |  | 3 |
 | `fuel-backend-contract` | 10 |  |  | 3 |  | 4 |  | 3 |
@@ -58,7 +58,7 @@ CireSnave asked whether Fuel should remove the candle code it still carries so t
 | `fuel-correctness-fixtures` | 8 |  |  |  |  | 5 |  | 3 |
 | `fuel-cpu-backend` | 31 | 1 | 3 | 5 |  | 19 |  | 3 |
 | `fuel-cpu-kernels` | 13 | 1 | 4 |  |  | 5 |  | 3 |
-| `fuel-cuda-backend` | 58 |  | 3 | 11 |  | 41 |  | 3 |
+| `fuel-cuda-backend` | 59 |  | 3 | 11 |  | 42 |  | 3 |
 | `fuel-cuda-dispatch` | 89 |  |  |  |  | 86 |  | 3 |
 | `fuel-datasets` | 13 |  | 7 |  |  | 3 |  | 3 |
 | `fuel-dispatch` | 211 |  |  | 1 |  | 207 |  | 3 |
@@ -88,7 +88,7 @@ CireSnave asked whether Fuel should remove the candle code it still carries so t
 | `fuel-parallel` | 14 |  |  |  |  | 11 |  | 3 |
 | `fuel-posttrain` | 7 |  |  | 2 |  | 2 |  | 3 |
 | `fuel-quantized` | 16 |  | 2 | 1 | 4 | 6 |  | 3 |
-| `fuel-tensor` | 75 | 1 | 2 | 3 |  | 64 | 2 | 3 |
+| `fuel-tensor` | 76 | 1 | 2 | 3 |  | 65 | 2 | 3 |
 | `fuel-tensor-tools` | 6 |  | 1 | 1 |  | 1 |  | 3 |
 | `fuel-test-support` | 12 |  |  |  |  | 9 |  | 3 |
 | `fuel-training` | 9 |  |  |  |  | 6 |  | 3 |
@@ -97,5 +97,5 @@ CireSnave asked whether Fuel should remove the candle code it still carries so t
 | `fuel-vulkan-dispatch` | 48 |  |  |  |  | 45 |  | 3 |
 | `fuel-vulkan-kernels` | 192 |  |  |  |  | 4 | 185 | 3 |
 | `scripts` | 81 |  |  | 1 |  | 80 |  |  |
-| **all** | **2060** | **109** | **216** | **262** | **4** | **1156** | **190** | **123** |
+| **all** | **2063** | **109** | **216** | **262** | **4** | **1159** | **190** | **123** |
 <!-- provenance-summary:end -->
