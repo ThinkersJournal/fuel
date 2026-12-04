@@ -19,6 +19,7 @@ This documents the main changes to the `fuel` workspace.
 ## v0.68.1 - 2026-12-04 (PM-allocated; written by pm-assist from the PR body)
 
 - **GAP-422:** `fuel-metal-kernels` multi-block argsort orders F32, F16, BF16, U8, U32 and I64 keys. No public signature changes; CUDA and Vulkan are untouched.
+- Before 0.68.1 (0.19.1 to 0.68.0), `fuel-metal-kernels` multi-block argsort (long rows) ordered only F32 keys correctly; F16, BF16, U8 and U32 keys came back misordered or without a valid permutation and I64 keys returned an error; 0.68.1 fixes every supported key type. This concerns the Metal backend only.
 
 ## v0.68.0 - 2026-12-03 (PM-allocated; **BREAKING**: CPU dispatch-path `index_add` / `scatter_add` skip an out-of-range source element instead of returning an error; written by pm-assist from the PR body)
 
