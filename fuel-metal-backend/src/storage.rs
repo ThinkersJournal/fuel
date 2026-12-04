@@ -1494,11 +1494,45 @@ impl MetalStorage {
         Ok(Self::new(buffer, self.device.clone(), dst_el, self.dtype))
     }
 
+    /// Declines a `gather` id outside the source's `size` along `dim`, as the
+    /// CPU backend does. The id type's maximum is the "write zero" marker. The
+    /// ids are read on the host, which waits for queued work.
+    fn check_gather_ids(&self, ids_l: &Layout, size: usize) -> Result<()> {
+        let start = ids_l.start_offset();
+        let range = start..start + ids_l.shape().elem_count();
+        let bad = match self.dtype {
+            DType::U8 => self.to_cpu::<u8>()?[range]
+                .iter()
+                .find(|&&i| i != u8::MAX && usize::from(i) >= size)
+                .map(|&i| usize::from(i)),
+            DType::U32 => self.to_cpu::<u32>()?[range]
+                .iter()
+                .find(|&&i| i != u32::MAX && i as usize >= size)
+                .map(|&i| i as usize),
+            DType::I64 => self.to_cpu::<i64>()?[range]
+                .iter()
+                .find(|&&i| i != i64::MAX && i as usize >= size)
+                .map(|&i| i as usize),
+            other => fuel_ir::bail!("Metal gather ids should be u8/u32/i64, got {other:?}"),
+        };
+        match bad {
+            Some(index) => Err(Error::InvalidIndex {
+                index,
+                size,
+                op: "gather",
+            }
+            .bt()),
+            None => Ok(()),
+        }
+    }
+
     /// Gathers along `dim` using `ids`.
     pub fn gather(&self, src_l: &Layout, ids: &Self, ids_l: &Layout, dim: usize) -> Result<Self> {
         if !ids_l.is_contiguous() {
             return Err(fuel_ir::Error::RequiresContiguous { op: "gather" }.bt());
         };
+        same_dims_except("gather", ids_l.dims(), src_l.dims(), dim)?;
+        ids.check_gather_ids(ids_l, src_l.dims()[dim])?;
         let ids_el = ids_l.dims()[dim];
         let dst_el = ids_l.shape().elem_count();
         let dtype = self.dtype;
@@ -1558,6 +1592,7 @@ impl MetalStorage {
         if !l.is_contiguous() || !ids_l.is_contiguous() || !src_l.is_contiguous() {
             return Err(fuel_ir::Error::RequiresContiguous { op: "scatter" }.bt());
         };
+        check_scatter_shapes("scatter", l.dims(), ids_l.dims(), src_l.dims(), dim)?;
         let name = match (ids.dtype, self.dtype) {
             (DType::U8, DType::F32) => "s_u8_f32",
             (DType::U8, DType::F16) => "s_u8_f16",
@@ -1609,6 +1644,7 @@ impl MetalStorage {
         if !l.is_contiguous() || !ids_l.is_contiguous() || !src_l.is_contiguous() {
             return Err(fuel_ir::Error::RequiresContiguous { op: "scatter-add" }.bt());
         };
+        check_scatter_shapes("scatter-add", l.dims(), ids_l.dims(), src_l.dims(), dim)?;
         let name = match (ids.dtype, self.dtype) {
             (DType::U8, DType::F32) => "sa_u8_f32",
             (DType::U8, DType::F16) => "sa_u8_f16",
@@ -1657,6 +1693,12 @@ impl MetalStorage {
     ) -> Result<Self> {
         if !ids_l.is_contiguous() {
             fuel_ir::bail!("Metal index_select requires contiguous ids")
+        }
+        if dim >= src_l.dims().len() {
+            fuel_ir::bail!(
+                "Metal index_select: dim {dim} is out of range for shape {:?}",
+                src_l.dims()
+            );
         }
         let left_size: usize = src_l.dims()[..dim].iter().product();
         let right_size: usize = src_l.dims()[dim + 1..].iter().product();
@@ -1723,6 +1765,14 @@ impl MetalStorage {
         src_l: &Layout,
         dim: usize,
     ) -> Result<Self> {
+        same_dims_except("index-add", src_l.dims(), l.dims(), dim)?;
+        if ids_l.dims() != [src_l.dims()[dim]] {
+            fuel_ir::bail!(
+                "Metal index-add: ids shape {:?} does not match source shape {:?} along dim {dim}",
+                ids_l.dims(),
+                src_l.dims()
+            );
+        }
         let mut acc = self.device.zeros_impl(l.shape(), self.dtype())?;
         self.copy_strided_src(&mut acc, 0, l)?;
         if !ids_l.is_contiguous() || !src_l.is_contiguous() {
@@ -2272,9 +2322,114 @@ impl MetalDevice {
     }
 }
 
+/// `a` and `b` have the same rank, `dim` is one of their dimensions, and they
+/// agree on every other one. The indexing kernels address both with one set of
+/// outer and inner sizes.
+fn same_dims_except(op: &str, a: &[usize], b: &[usize], dim: usize) -> Result<()> {
+    let agree = a.len() == b.len()
+        && dim < a.len()
+        && a.iter()
+            .zip(b)
+            .enumerate()
+            .all(|(i, (x, y))| i == dim || x == y);
+    if !agree {
+        fuel_ir::bail!("Metal {op}: shapes {a:?} and {b:?} are not compatible along dim {dim}");
+    }
+    Ok(())
+}
+
+/// `scatter`: ids have the source's shape, and the destination agrees with the
+/// source outside `dim`.
+fn check_scatter_shapes(
+    op: &str,
+    dst: &[usize],
+    ids: &[usize],
+    src: &[usize],
+    dim: usize,
+) -> Result<()> {
+    if ids != src {
+        fuel_ir::bail!("Metal {op}: ids shape {ids:?} differs from source shape {src:?}");
+    }
+    same_dims_except(op, src, dst, dim)
+}
+
 fn read_to_vec<T: Clone>(buffer: &Buffer, n: usize) -> Vec<T> {
     let ptr = buffer.contents() as *const T;
     assert!(!ptr.is_null());
     let slice = unsafe { std::slice::from_raw_parts(ptr, n) };
     slice.to_vec()
+}
+
+#[cfg(test)]
+mod index_arg_tests {
+    use super::*;
+
+    fn dev() -> MetalDevice {
+        MetalDevice::new(0).unwrap()
+    }
+
+    fn st<T: fuel_ir::dtype::WithDType + fuel_ir::HostDType>(
+        d: &MetalDevice,
+        v: &[T],
+        shape: &[usize],
+    ) -> (MetalStorage, Layout) {
+        (d.storage_from_slice(v).unwrap(), Layout::contiguous(shape))
+    }
+
+    #[test]
+    fn index_ops_handle_ids_outside_the_source_gather_declines() {
+        let d = dev();
+        let (src, src_l) = st(&d, &[1.0f32, 2.0, 3.0], &[3]);
+        for bad in [3i64, -1] {
+            let (ids, ids_l) = st(&d, &[0i64, bad], &[2]);
+            assert!(src.gather(&src_l, &ids, &ids_l, 0).is_err(), "id {bad}");
+        }
+        let (ids, ids_l) = st(&d, &[2u32, u32::MAX], &[2]);
+        let out = src.gather(&src_l, &ids, &ids_l, 0).unwrap();
+        assert_eq!(out.to_cpu::<f32>().unwrap(), [3.0, 0.0]);
+    }
+
+    #[test]
+    fn index_ops_decline_mismatched_shapes() {
+        let d = dev();
+        let (src, src_l) = st(&d, &[1.0f32; 6], &[2, 3]);
+        let (ids, ids_l) = st(&d, &[0u32; 2], &[1, 2]);
+        // gather: the other dimension differs.
+        assert!(src.gather(&src_l, &ids, &ids_l, 0).is_err());
+
+        let (mut dst, dst_l) = st(&d, &[0.0f32; 4], &[2, 2]);
+        let (ids, ids_l) = st(&d, &[0u32; 6], &[2, 3]);
+        // scatter: the destination is narrower than the source.
+        assert!(
+            dst.scatter_set(&dst_l, &ids, &ids_l, &src, &src_l, 0)
+                .is_err()
+        );
+        assert!(
+            dst.scatter_add_set(&dst_l, &ids, &ids_l, &src, &src_l, 0)
+                .is_err()
+        );
+        // scatter: ids and source shapes differ.
+        let (mut dst, dst_l) = st(&d, &[0.0f32; 6], &[2, 3]);
+        let (ids, ids_l) = st(&d, &[0u32; 3], &[1, 3]);
+        assert!(
+            dst.scatter_set(&dst_l, &ids, &ids_l, &src, &src_l, 0)
+                .is_err()
+        );
+
+        // index_add: id count differs from the source's size along `dim`,
+        // and a narrower destination.
+        let (ids, ids_l) = st(&d, &[0u32; 3], &[3]);
+        assert!(
+            dst.index_add(&dst_l, &ids, &ids_l, &src, &src_l, 0)
+                .is_err()
+        );
+        let (ids, ids_l) = st(&d, &[0u32; 2], &[2]);
+        let (narrow, narrow_l) = st(&d, &[0.0f32; 4], &[2, 2]);
+        assert!(
+            narrow
+                .index_add(&narrow_l, &ids, &ids_l, &src, &src_l, 0)
+                .is_err()
+        );
+        assert!(dst.index_add(&dst_l, &ids, &ids_l, &src, &src_l, 0).is_ok());
+    }
 }
