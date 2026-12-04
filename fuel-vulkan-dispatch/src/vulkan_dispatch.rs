@@ -67,6 +67,44 @@ fn vulkan_input(s: &Storage) -> Result<&fuel_vulkan_backend::VulkanStorageBytes>
     }
 }
 
+/// GAP-415: decline an out-of-range index READ before it is dispatched (KISS-OPS-6.11-0004/-0015).
+///
+/// The `index_select` shaders clamp and the `gather` shaders have no bounds check, so the first `numel`
+/// U32 values of `ids` are read back and compared with `bound`. The read flushes and waits for the
+/// device, once per call.
+fn decline_oob_index_read(
+    op: &'static str,
+    backend: &fuel_vulkan_backend::VulkanBackend,
+    ids: &fuel_vulkan_backend::VulkanStorageBytes,
+    numel: usize,
+    bound: usize,
+) -> Result<()> {
+    if numel == 0 {
+        return Ok(());
+    }
+    let bytes = backend.download_bytes(ids)?;
+    let words = bytes.as_chunks::<4>().0;
+    if words.len() < numel {
+        return Err(Error::Msg(format!(
+            "{op}: index buffer holds {} values, {numel} are needed",
+            words.len()
+        ))
+        .bt());
+    }
+    for raw in &words[..numel] {
+        let index = u32::from_le_bytes(*raw) as usize;
+        if index >= bound {
+            return Err(Error::InvalidIndex {
+                op,
+                index,
+                size: bound,
+            }
+            .bt());
+        }
+    }
+    Ok(())
+}
+
 /// Helper: extract `&mut VulkanStorageBytes` from `&mut Storage`.
 fn vulkan_output(s: &mut Storage) -> Result<&mut fuel_vulkan_backend::VulkanStorageBytes> {
     match &mut s.inner {
@@ -2308,6 +2346,11 @@ pub mod gather {
             )
             .bt()
         })?;
+        let bound = source_shape.get(dim).copied().ok_or_else(|| {
+            Error::Msg(format!("gather: dim {dim} is outside {source_shape:?}")).bt()
+        })?;
+        let numel = output_shape.iter().product();
+        decline_oob_index_read("gather", backend, indices, numel, bound)?;
         let out = vulkan_output(&mut out_guard)?;
         backend.gather_bytes(
             src,
@@ -3656,6 +3699,7 @@ pub mod indexing {
             )
             .bt()
         })?;
+        decline_oob_index_read("index_select", backend, ids, n_indices, source_dim_size)?;
         let out = vulkan_output(&mut out_guard)?;
         backend.index_select_f32_bytes(
             src,
@@ -3778,6 +3822,7 @@ pub mod indexing {
             ))
             .bt()
         })?;
+        decline_oob_index_read("index_select", backend, ids, n_indices, source_dim_size)?;
         let out = vulkan_output(&mut out_guard)?;
         call(
             backend,

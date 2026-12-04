@@ -20,9 +20,11 @@ always `U32`, contiguous**. Two families split by behavior:
 
 - **Pure data movers** (`index_select*`, `gather_b*`) copy `dtype_size` / byte-width bytes per
   element with **no arithmetic** — bit-exact, deterministic. `index_select` is **dtype-monomorphized**
-  (one kernel per element type) and **clamps** an out-of-range index to `axis_in-1` (does not error);
-  `gather_b*` is **byte-width-keyed** (one kernel per element size) and applies **no bounds clamp**
-  (the caller must pre-validate indices).
+  (one kernel per element type); `gather_b*` is **byte-width-keyed** (one kernel per element size).
+  For both, **the wrapper declines an out-of-range index with `InvalidIndex` before dispatch** (GAP-415): the dispatch wrapper
+  reads the index buffer back, which flushes and waits for the device once per call. The shaders
+  themselves still clamp (`index_select*`) or check nothing (`gather_b*`), so a direct
+  `VulkanBackend` method call that bypasses the wrapper must pre-validate its indices.
 - **Atomic accumulators** (`scatter_add_*`, `index_add_*`) seed the output from `base` (the wrapper
   pre-initializes / copies base → out), then accumulate `src` via a **bounded compare-and-swap (CAS)
   atomic add** — f32 via `uint` CAS, f64 via `u64` CAS (needs `shaderInt64` + f64 atomics), bf16/f16
@@ -42,8 +44,7 @@ flattened to `[outer, axis_in, inner]` for the source and `[outer, axis_out, inn
 with `outer` = product of the dims before the selected axis and `inner` = product of the dims after
 it. For each `(outer, out_index, inner)` the source row is read at the `ids[out_index]`-th position
 along the selected axis and copied through (f32 data move, no arithmetic). The index tensor is `U32`,
-contiguous, length `axis_out`. An **out-of-range index is clamped to `axis_in-1`** (it does NOT
-error) — the GPU shader reads a valid in-bounds row rather than faulting. Output is **F32**,
+contiguous, length `axis_out`. An **out-of-range index is an `InvalidIndex` error**: the wrapper declines an out-of-range index with `InvalidIndex` before dispatch. Output is **F32**,
 contiguous row-major, fully overwritten; the selected dim is resized to `len(ids)`. Contiguous,
 offset-0 only; no broadcasting, no strided input. Source `index_select.slang:30`; wrapper
 `index_select_f32_bytes` `fuel-vulkan-backend/src/lib.rs:8025`.
@@ -51,7 +52,7 @@ offset-0 only; no broadcasting, no strided input. Source `index_select.slang:30`
 ```fkc
 kernel: index_select
 op_kind: IndexSelect
-blurb: "Row-wise lookup along a dim by a rank-1 U32 index tensor; f32 byte copy; OOB index clamped to axis_in-1."
+blurb: "Row-wise lookup along a dim by a rank-1 U32 index tensor; f32 byte copy; OOB index declined."
 backend: Vulkan
 kernel_source: "vulkan-slang"
 entry_point: "fuel_vulkan_backend::fkc::index_select_f32_bytes"
@@ -73,7 +74,7 @@ accept:
     variant: IndexSelect          # OpParams::IndexSelect (primitive namespace; §3.7)
     fields:
       outer_count:     { kind: usize, note: "outer = product of dims before the selected axis" }
-      source_dim_size: { kind: usize, note: "axis_in = size of the selected source axis; clamp bound axis_in-1" }
+      source_dim_size: { kind: usize, note: "axis_in = size of the selected source axis; an index >= axis_in is declined" }
       n_indices:       { kind: usize, note: "axis_out = number of indices == output selected-dim size" }
       inner_count:     { kind: usize, note: "inner = product of dims after the selected axis" }
 
@@ -109,7 +110,7 @@ precision:
   max_relative: ~
   max_absolute: ~
   audited: true
-  notes: "exact byte-for-byte copy of selected slices; no arithmetic, bit-identical across any hardware. OOB index clamped to axis_in-1 (no fault)."
+  notes: "exact byte-for-byte copy of selected slices; no arithmetic, bit-identical across any hardware. OOB index declined (InvalidIndex) before dispatch."
 
 determinism: bitwise
 ```
@@ -117,7 +118,7 @@ determinism: bitwise
 ## index_select_f16  (row-wise lookup along a dim by a rank-1 U32 index tensor, f16)
 
 Same algorithm and `[outer, axis_in, inner]` flattening as `index_select` (one thread per output
-element, read source row at `ids[out_index]`, OOB index **clamped to `axis_in-1`**), for **F16** I/O.
+element, read source row at `ids[out_index]`, OOB index **declined with `InvalidIndex` before dispatch**), for **F16** I/O.
 A pure data move — the f16 lanes are copied through without unpacking to f32 (no arithmetic). Index
 tensor is `U32`, contiguous, length `axis_out`. Output is **F16**, contiguous, selected dim resized
 to `len(ids)`, fully overwritten. Contiguous, offset-0 only. Source `index_select.slang:30`;
@@ -126,7 +127,7 @@ typed wrapper `index_select_typed_bytes` `fuel-vulkan-backend/src/lib.rs:8172`.
 ```fkc
 kernel: index_select_f16
 op_kind: IndexSelect
-blurb: "Row-wise lookup along a dim by a rank-1 U32 index tensor; f16 data move; OOB index clamped to axis_in-1."
+blurb: "Row-wise lookup along a dim by a rank-1 U32 index tensor; f16 data move; OOB index declined."
 backend: Vulkan
 kernel_source: "vulkan-slang"
 entry_point: "fuel_vulkan_backend::fkc::index_select_typed_bytes::f16"
@@ -148,7 +149,7 @@ accept:
     variant: IndexSelect          # OpParams::IndexSelect (primitive namespace; §3.7)
     fields:
       outer_count:     { kind: usize, note: "outer = product of dims before the selected axis" }
-      source_dim_size: { kind: usize, note: "axis_in = size of the selected source axis; clamp bound axis_in-1" }
+      source_dim_size: { kind: usize, note: "axis_in = size of the selected source axis; an index >= axis_in is declined" }
       n_indices:       { kind: usize, note: "axis_out = number of indices == output selected-dim size" }
       inner_count:     { kind: usize, note: "inner = product of dims after the selected axis" }
 
@@ -183,7 +184,7 @@ precision:
   max_relative: ~
   max_absolute: ~
   audited: true
-  notes: "exact f16-lane copy of selected slices; no arithmetic, bit-identical across any hardware. OOB index clamped to axis_in-1."
+  notes: "exact f16-lane copy of selected slices; no arithmetic, bit-identical across any hardware. OOB index declined."
 
 determinism: bitwise
 ```
@@ -193,7 +194,7 @@ determinism: bitwise
 Same `[outer, axis_in, inner]` lookup as `index_select`, for **BF16** I/O. The bf16 lanes are stored
 packed two-per-u32, so the kernel is **pair-threaded**: it moves whole u32 words (two bf16 elements)
 and therefore **requires `inner % 2 == 0`** (the wrapper validates this). It is a pure data move (no
-unpack to f32, no arithmetic). An out-of-range index is **clamped to `axis_in-1`** (no error). Index
+unpack to f32, no arithmetic). An out-of-range index is an `InvalidIndex` error (declined before dispatch). Index
 tensor is `U32`, contiguous, length `axis_out`. Output is **BF16**, contiguous, selected dim resized
 to `len(ids)`, fully overwritten. Contiguous, offset-0 only. Source `index_select_bf16.slang:28`;
 typed wrapper `index_select_typed_bytes` `fuel-vulkan-backend/src/lib.rs:8172`.
@@ -201,7 +202,7 @@ typed wrapper `index_select_typed_bytes` `fuel-vulkan-backend/src/lib.rs:8172`.
 ```fkc
 kernel: index_select_bf16
 op_kind: IndexSelect
-blurb: "Row-wise lookup along a dim by a rank-1 U32 index tensor; bf16 packed-u32 pair-thread (inner even); OOB index clamped."
+blurb: "Row-wise lookup along a dim by a rank-1 U32 index tensor; bf16 packed-u32 pair-thread (inner even); OOB index declined."
 backend: Vulkan
 kernel_source: "vulkan-slang"
 entry_point: "fuel_vulkan_backend::fkc::index_select_typed_bytes::bf16"
@@ -223,7 +224,7 @@ accept:
     variant: IndexSelect          # OpParams::IndexSelect (primitive namespace; §3.7)
     fields:
       outer_count:     { kind: usize, note: "outer = product of dims before the selected axis" }
-      source_dim_size: { kind: usize, note: "axis_in = size of the selected source axis; clamp bound axis_in-1" }
+      source_dim_size: { kind: usize, note: "axis_in = size of the selected source axis; an index >= axis_in is declined" }
       n_indices:       { kind: usize, note: "axis_out = number of indices == output selected-dim size" }
       inner_count:     { kind: usize, constraint: "inner_count % 2 == 0", note: "inner = product of dims after the selected axis; must be even (pair-thread)" }
 
@@ -258,7 +259,7 @@ precision:
   max_relative: ~
   max_absolute: ~
   audited: true
-  notes: "exact bf16-lane (packed-u32 word) copy of selected slices; no arithmetic, bit-identical across any hardware. Requires inner % 2 == 0. OOB index clamped to axis_in-1."
+  notes: "exact bf16-lane (packed-u32 word) copy of selected slices; no arithmetic, bit-identical across any hardware. Requires inner % 2 == 0. OOB index declined."
 
 determinism: bitwise
 ```
@@ -266,15 +267,15 @@ determinism: bitwise
 ## index_select_f64  (row-wise lookup along a dim by a rank-1 U32 index tensor, f64)
 
 Same `[outer, axis_in, inner]` lookup as `index_select`, for **F64** (native double) I/O. A pure
-data move — the f64 element is copied through without arithmetic. An out-of-range index is **clamped
-to `axis_in-1`** (no error). Index tensor is `U32`, contiguous, length `axis_out`. Output is **F64**,
+data move — the f64 element is copied through without arithmetic. An out-of-range index is an
+`InvalidIndex` error (declined before dispatch). Index tensor is `U32`, contiguous, length `axis_out`. Output is **F64**,
 contiguous, selected dim resized to `len(ids)`, fully overwritten. Contiguous, offset-0 only. Source
 `index_select.slang:30`; typed wrapper `index_select_typed_bytes` `fuel-vulkan-backend/src/lib.rs:8172`.
 
 ```fkc
 kernel: index_select_f64
 op_kind: IndexSelect
-blurb: "Row-wise lookup along a dim by a rank-1 U32 index tensor; f64 data move; OOB index clamped to axis_in-1."
+blurb: "Row-wise lookup along a dim by a rank-1 U32 index tensor; f64 data move; OOB index declined."
 backend: Vulkan
 kernel_source: "vulkan-slang"
 entry_point: "fuel_vulkan_backend::fkc::index_select_typed_bytes::f64"
@@ -296,7 +297,7 @@ accept:
     variant: IndexSelect          # OpParams::IndexSelect (primitive namespace; §3.7)
     fields:
       outer_count:     { kind: usize, note: "outer = product of dims before the selected axis" }
-      source_dim_size: { kind: usize, note: "axis_in = size of the selected source axis; clamp bound axis_in-1" }
+      source_dim_size: { kind: usize, note: "axis_in = size of the selected source axis; an index >= axis_in is declined" }
       n_indices:       { kind: usize, note: "axis_out = number of indices == output selected-dim size" }
       inner_count:     { kind: usize, note: "inner = product of dims after the selected axis" }
 
@@ -331,7 +332,7 @@ precision:
   max_relative: ~
   max_absolute: ~
   audited: true
-  notes: "exact f64 copy of selected slices; no arithmetic, bit-identical across any hardware. OOB index clamped to axis_in-1."
+  notes: "exact f64 copy of selected slices; no arithmetic, bit-identical across any hardware. OOB index declined."
 
 determinism: bitwise
 ```
@@ -343,15 +344,14 @@ shape equals the index tensor's shape. For each output position the source is re
 multi-index except the `dim` coordinate, which is taken from the `U32` index value. **Byte-width-keyed
 (`b1` = 1-byte elements: U8/I8)** — a dtype-agnostic word-mover that copies 1 byte per output
 element; row-major src/out strides are computed from `shape_buf = [src_shape, out_shape]`. Rank ≤ 8.
-**No bounds clamp** is applied (unlike `index_select`, the caller must pre-validate that every index
-< `src_shape[dim]`). Output is the **same element width as the source**, contiguous row-major
+**An index >= `src_shape[dim]` is an `InvalidIndex` error**, declined by the wrapper before dispatch. Output is the **same element width as the source**, contiguous row-major
 (shape == out_shape), fully overwritten. Contiguous, offset-0 only. Source `gather_b4.slang:29`
 (shared byte-width kernel); wrapper `gather_bytes` `fuel-vulkan-backend/src/lib.rs:5546`.
 
 ```fkc
 kernel: gather_b1
 op_kind: Gather
-blurb: "N-D gather along dim by a same-shape U32 index tensor; 1-byte (u8/i8) data move; no bounds clamp."
+blurb: "N-D gather along dim by a same-shape U32 index tensor; 1-byte (u8/i8) data move; OOB index declined."
 backend: Vulkan
 kernel_source: "vulkan-slang"
 entry_point: "fuel_vulkan_backend::fkc::gather_bytes::b1"
@@ -368,13 +368,13 @@ accept:
       dtypes: [U32]
       layout: { contiguous: required, strided: rejected, broadcast_stride0: rejected, start_offset: rejected, reverse_strides: rejected }
       rank: 1..=8
-      shape_constraint: "same_as=out"   # indices.shape == out_shape; agrees with src on every axis != dim; NO bounds clamp (caller pre-validates < src_shape[dim])
+      shape_constraint: "same_as=out"   # indices.shape == out_shape; agrees with src on every axis != dim; an index >= src_shape[dim] is declined
   op_params:
     variant: Gather               # OpParams::Gather (primitive namespace; §3.7)
     fields:
       source_shape: { kind: "Vec<usize>", note: "row-major source extents; rank <= 8" }
       output_shape: { kind: "Vec<usize>", constraint: "== indices.shape; agrees with source_shape on every axis != dim", note: "output == index tensor shape" }
-      dim:          { kind: usize, constraint: "< source_shape.len()", note: "gathered axis; NO bounds clamp on index values" }
+      dim:          { kind: usize, constraint: "< source_shape.len()", note: "gathered axis; an index >= source_shape[dim] is declined" }
 
 return:
   outputs:
@@ -408,7 +408,7 @@ precision:
   max_relative: ~
   max_absolute: ~
   audited: true
-  notes: "exact byte-for-byte gather copy; no arithmetic, bit-identical across any hardware. No bounds clamp on indices."
+  notes: "exact byte-for-byte gather copy; no arithmetic, bit-identical across any hardware. Out-of-range indices declined."
 
 determinism: bitwise
 ```
@@ -416,8 +416,8 @@ determinism: bitwise
 ## gather_b2  (N-D gather along dim by a same-shape U32 index tensor; 2-byte elements)
 
 Same N-D gather algorithm as `gather_b1` (output position read at the source multi-index with the
-`dim` coordinate taken from the `U32` index; `shape_buf = [src_shape, out_shape]`; rank ≤ 8; **no
-bounds clamp**), for **2-byte elements** (F16/BF16/I16/U16) read as half-words of u32 words. A
+`dim` coordinate taken from the `U32` index; `shape_buf = [src_shape, out_shape]`; rank ≤ 8; **out-of-range
+indices declined**), for **2-byte elements** (F16/BF16/I16/U16) read as half-words of u32 words. A
 dtype-agnostic data move. Output is the **same 2-byte width as the source**, contiguous row-major
 (shape == out_shape), fully overwritten. Contiguous, offset-0 only. Source `gather_b4.slang:29`
 (shared byte-width kernel); wrapper `gather_bytes` `fuel-vulkan-backend/src/lib.rs:5546`.
@@ -425,7 +425,7 @@ dtype-agnostic data move. Output is the **same 2-byte width as the source**, con
 ```fkc
 kernel: gather_b2
 op_kind: Gather
-blurb: "N-D gather along dim by a same-shape U32 index tensor; 2-byte (f16/bf16/i16/u16) data move; no bounds clamp."
+blurb: "N-D gather along dim by a same-shape U32 index tensor; 2-byte (f16/bf16/i16/u16) data move; OOB index declined."
 backend: Vulkan
 kernel_source: "vulkan-slang"
 entry_point: "fuel_vulkan_backend::fkc::gather_bytes::b2"
@@ -442,13 +442,13 @@ accept:
       dtypes: [U32]
       layout: { contiguous: required, strided: rejected, broadcast_stride0: rejected, start_offset: rejected, reverse_strides: rejected }
       rank: 1..=8
-      shape_constraint: "same_as=out"   # indices.shape == out_shape; agrees with src on every axis != dim; NO bounds clamp
+      shape_constraint: "same_as=out"   # indices.shape == out_shape; agrees with src on every axis != dim; out-of-range indices declined
   op_params:
     variant: Gather               # OpParams::Gather (primitive namespace; §3.7)
     fields:
       source_shape: { kind: "Vec<usize>", note: "row-major source extents; rank <= 8" }
       output_shape: { kind: "Vec<usize>", constraint: "== indices.shape; agrees with source_shape on every axis != dim", note: "output == index tensor shape" }
-      dim:          { kind: usize, constraint: "< source_shape.len()", note: "gathered axis; NO bounds clamp on index values" }
+      dim:          { kind: usize, constraint: "< source_shape.len()", note: "gathered axis; an index >= source_shape[dim] is declined" }
 
 return:
   outputs:
@@ -481,7 +481,7 @@ precision:
   max_relative: ~
   max_absolute: ~
   audited: true
-  notes: "exact 2-byte gather copy; no arithmetic, bit-identical across any hardware. No bounds clamp on indices."
+  notes: "exact 2-byte gather copy; no arithmetic, bit-identical across any hardware. Out-of-range indices declined."
 
 determinism: bitwise
 ```
@@ -489,7 +489,7 @@ determinism: bitwise
 ## gather_b4  (N-D gather along dim by a same-shape U32 index tensor; 4-byte elements)
 
 Same N-D gather algorithm as `gather_b1` (output read at the source multi-index with the `dim`
-coordinate from the `U32` index; `shape_buf = [src_shape, out_shape]`; rank ≤ 8; **no bounds clamp**),
+coordinate from the `U32` index; `shape_buf = [src_shape, out_shape]`; rank ≤ 8; **out-of-range indices declined**),
 for **4-byte elements** (F32/I32/U32) read as whole u32 words — the canonical width and the home of
 the shared Slang source. A dtype-agnostic word move. Output is the **same 4-byte width as the
 source**, contiguous row-major (shape == out_shape), fully overwritten. Contiguous, offset-0 only.
@@ -498,7 +498,7 @@ Source `gather_b4.slang:29`; wrapper `gather_bytes` `fuel-vulkan-backend/src/lib
 ```fkc
 kernel: gather_b4
 op_kind: Gather
-blurb: "N-D gather along dim by a same-shape U32 index tensor; 4-byte (f32/i32/u32) word move; no bounds clamp."
+blurb: "N-D gather along dim by a same-shape U32 index tensor; 4-byte (f32/i32/u32) word move; OOB index declined."
 backend: Vulkan
 kernel_source: "vulkan-slang"
 entry_point: "fuel_vulkan_backend::fkc::gather_bytes::b4"
@@ -515,13 +515,13 @@ accept:
       dtypes: [U32]
       layout: { contiguous: required, strided: rejected, broadcast_stride0: rejected, start_offset: rejected, reverse_strides: rejected }
       rank: 1..=8
-      shape_constraint: "same_as=out"   # indices.shape == out_shape; agrees with src on every axis != dim; NO bounds clamp
+      shape_constraint: "same_as=out"   # indices.shape == out_shape; agrees with src on every axis != dim; out-of-range indices declined
   op_params:
     variant: Gather               # OpParams::Gather (primitive namespace; §3.7)
     fields:
       source_shape: { kind: "Vec<usize>", note: "row-major source extents; rank <= 8" }
       output_shape: { kind: "Vec<usize>", constraint: "== indices.shape; agrees with source_shape on every axis != dim", note: "output == index tensor shape" }
-      dim:          { kind: usize, constraint: "< source_shape.len()", note: "gathered axis; NO bounds clamp on index values" }
+      dim:          { kind: usize, constraint: "< source_shape.len()", note: "gathered axis; an index >= source_shape[dim] is declined" }
 
 return:
   outputs:
@@ -554,7 +554,7 @@ precision:
   max_relative: ~
   max_absolute: ~
   audited: true
-  notes: "exact 4-byte gather copy; no arithmetic, bit-identical across any hardware. No bounds clamp on indices."
+  notes: "exact 4-byte gather copy; no arithmetic, bit-identical across any hardware. Out-of-range indices declined."
 
 determinism: bitwise
 ```
@@ -562,7 +562,7 @@ determinism: bitwise
 ## gather_b8  (N-D gather along dim by a same-shape U32 index tensor; 8-byte elements)
 
 Same N-D gather algorithm as `gather_b1` (output read at the source multi-index with the `dim`
-coordinate from the `U32` index; `shape_buf = [src_shape, out_shape]`; rank ≤ 8; **no bounds clamp**),
+coordinate from the `U32` index; `shape_buf = [src_shape, out_shape]`; rank ≤ 8; **out-of-range indices declined**),
 for **8-byte elements** (F64/I64) moved as two u32 words per element. A dtype-agnostic data move.
 Output is the **same 8-byte width as the source**, contiguous row-major (shape == out_shape), fully
 overwritten. Contiguous, offset-0 only. Source `gather_b4.slang:29` (shared byte-width kernel);
@@ -571,7 +571,7 @@ wrapper `gather_bytes` `fuel-vulkan-backend/src/lib.rs:5546`.
 ```fkc
 kernel: gather_b8
 op_kind: Gather
-blurb: "N-D gather along dim by a same-shape U32 index tensor; 8-byte (f64/i64) data move; no bounds clamp."
+blurb: "N-D gather along dim by a same-shape U32 index tensor; 8-byte (f64/i64) data move; OOB index declined."
 backend: Vulkan
 kernel_source: "vulkan-slang"
 entry_point: "fuel_vulkan_backend::fkc::gather_bytes::b8"
@@ -588,13 +588,13 @@ accept:
       dtypes: [U32]
       layout: { contiguous: required, strided: rejected, broadcast_stride0: rejected, start_offset: rejected, reverse_strides: rejected }
       rank: 1..=8
-      shape_constraint: "same_as=out"   # indices.shape == out_shape; agrees with src on every axis != dim; NO bounds clamp
+      shape_constraint: "same_as=out"   # indices.shape == out_shape; agrees with src on every axis != dim; out-of-range indices declined
   op_params:
     variant: Gather               # OpParams::Gather (primitive namespace; §3.7)
     fields:
       source_shape: { kind: "Vec<usize>", note: "row-major source extents; rank <= 8" }
       output_shape: { kind: "Vec<usize>", constraint: "== indices.shape; agrees with source_shape on every axis != dim", note: "output == index tensor shape" }
-      dim:          { kind: usize, constraint: "< source_shape.len()", note: "gathered axis; NO bounds clamp on index values" }
+      dim:          { kind: usize, constraint: "< source_shape.len()", note: "gathered axis; an index >= source_shape[dim] is declined" }
 
 return:
   outputs:
@@ -627,7 +627,7 @@ precision:
   max_relative: ~
   max_absolute: ~
   audited: true
-  notes: "exact 8-byte gather copy; no arithmetic, bit-identical across any hardware. No bounds clamp on indices."
+  notes: "exact 8-byte gather copy; no arithmetic, bit-identical across any hardware. Out-of-range indices declined."
 
 determinism: bitwise
 ```
