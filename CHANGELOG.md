@@ -3,6 +3,13 @@ This documents the main changes to the `fuel` workspace.
 
 > **0.42.0 is not a `main` version.** It is reserved for a seam-only crates.io release (`fuel-kernel-seam-types` and `fuel-kernel-seam` on `unpopped-vocab` ^0.43.2) cut from the branch `seam-vocab-043`. Versions on `main` go 0.41.x, then 0.43.0 (the vocabulary bump); do not stamp 0.42.0 on `main`.
 
+## v0.72.0 - 2026-12-05 (PM-allocated; **BREAKING**: new `Architecture::Bert` variant; written by pm-assist from the PR body)
+
+- **GGUF BERT embeddings on the CPU (ROADMAP row 173):** `BertGguf::from_gguf`, `embed`, `embed_batch`, the `EmbeddingModel` trait with `Pooling`, and `Architecture::Bert` for GGUF `general.architecture = bert`.
+- **BREAKING:** lazy BERT takes its FFN activation from the config (`BertConfig.hidden_act`).
+- The unused `chrono` line in `fuel-examples` is removed.
+- **Not run (the lane's words):** CUDA or Vulkan on this head.
+
 ## v0.71.0 - 2026-12-04 (PM-allocated; **BREAKING**: dependency bump, dependency types appear in public items; written by pm-assist from the PR body)
 
 - **Dependencies (BREAKING):** baracuda `0.1.0-alpha.249`, baracuda-cuda-seam 0.67, fireline-grammar / fireline-synth `~0.15`, unpopped-vocab `~0.67`.
