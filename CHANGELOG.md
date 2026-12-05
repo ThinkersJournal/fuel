@@ -7,7 +7,7 @@ This documents the main changes to the `fuel` workspace.
 
 - **GAP-415 (CUDA, BREAKING):** a graph `index_select` / `gather` realized on CUDA with an out-of-range index now returns `InvalidIndex`. Before, it returned Ok and the output lane was left as it was (`index_select`) or zero (`gather`).
 - A Vulkan test pins today's f16, bf16 and f64 `index_select` clamp.
-- **Not covered (the lane's words):** captured replay, fused kernels that gather inside, direct kernel or dispatch-table calls, other mid-run host reads of a result, scatter writes. The cost of the added sync on a decode loop is not measured.
+- Other index paths are not yet covered; see GAP-415 in `docs/gaps.md`. The cost of the added sync on a decode loop is not measured.
 
 ## v0.72.0 - 2026-12-05 (PM-allocated; **BREAKING**: new `Architecture::Bert` variant; written by pm-assist from the PR body)
 
