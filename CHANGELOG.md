@@ -3,11 +3,17 @@ This documents the main changes to the `fuel` workspace.
 
 > **0.42.0 is not a `main` version.** It is reserved for a seam-only crates.io release (`fuel-kernel-seam-types` and `fuel-kernel-seam` on `unpopped-vocab` ^0.43.2) cut from the branch `seam-vocab-043`. Versions on `main` go 0.41.x, then 0.43.0 (the vocabulary bump); do not stamp 0.42.0 on `main`.
 
+## v0.74.0 - 2026-12-05 (PM-allocated; **BREAKING**: Vulkan out-of-range index_select / gather reads are InvalidIndex errors; written by pm-assist from the PR body)
+
+- **GAP-415 (Vulkan, BREAKING):** the `index_select` (f32, f16, bf16, f64) and `gather` dispatch wrappers decline an out-of-range index with `InvalidIndex` before dispatch. Before, `index_select` clamped and `gather` had no bounds check.
+- The multi-block argsort fix shipped in 0.69.0 (not 0.68.1); use `fuel-metal-kernels` 0.70.0 or newer.
+- Other index paths are not yet covered; see GAP-415 in `docs/gaps.md`. The cost of the added device read on a decode loop is not measured.
+
 ## v0.73.0 - 2026-12-05 (PM-allocated; **BREAKING**: a CUDA graph `index_select` / `gather` with an out-of-range index returns `InvalidIndex`; written by pm-assist from the PR body)
 
 - **GAP-415 (CUDA, BREAKING):** a graph `index_select` / `gather` realized on CUDA with an out-of-range index now returns `InvalidIndex`. Before, it returned Ok and the output lane was left as it was (`index_select`) or zero (`gather`).
 - A Vulkan test pins today's f16, bf16 and f64 `index_select` clamp.
-- **Not covered (the lane's words):** captured replay, fused kernels that gather inside, direct kernel or dispatch-table calls, other mid-run host reads of a result, scatter writes. The cost of the added sync on a decode loop is not measured.
+- Other index paths are not yet covered; see GAP-415 in `docs/gaps.md`. The cost of the added sync on a decode loop is not measured.
 
 ## v0.72.0 - 2026-12-05 (PM-allocated; **BREAKING**: new `Architecture::Bert` variant; written by pm-assist from the PR body)
 
@@ -29,10 +35,10 @@ This documents the main changes to the `fuel` workspace.
 
 - **GAP-415 (KISS-OPS-6.11-0005):** the CPU `Storage` / dyn path now matches the dispatch path. The set form of `scatter` still returns an error. No signature changes; GAP-415 stays open for the other backends.
 
-## v0.68.1 - 2026-12-04 (PM-allocated; written by pm-assist from the PR body)
+## v0.68.1 - 2026-12-04 (the change that shipped in 0.69.0; PM-allocated; written by pm-assist from the PR body)
 
 - **GAP-422:** `fuel-metal-kernels` multi-block argsort orders F32, F16, BF16, U8, U32 and I64 keys. No public signature changes; CUDA and Vulkan are untouched.
-- Before 0.68.1 (0.19.1 to 0.68.0), `fuel-metal-kernels` multi-block argsort (long rows) ordered only F32 keys correctly; F16, BF16, U8 and U32 keys came back misordered or without a valid permutation and I64 keys returned an error; 0.68.1 fixes every supported key type. This concerns the Metal backend only.
+- Before 0.69.0 (0.19.1 to 0.68.0), `fuel-metal-kernels` multi-block argsort (long rows) ordered only F32 keys correctly; F16, BF16, U8 and U32 keys came back misordered or without a valid permutation and I64 keys returned an error; fixed in 0.69.0 for every supported key type. The `fuel-metal-kernels` versions up to 0.69.0 are yanked: use 0.70.0 or newer. This concerns the Metal backend only.
 
 ## v0.68.0 - 2026-12-03 (PM-allocated; **BREAKING**: CPU dispatch-path `index_add` / `scatter_add` skip an out-of-range source element instead of returning an error; written by pm-assist from the PR body)
 
