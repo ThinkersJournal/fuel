@@ -97,3 +97,7 @@ can fail (a wrong leaky slope is flagged).
 - (RESOLVED by the revision at the top: no closed activation list; the recipe is the epilogue.)
 - Is the per-channel scale ever a per-(channel, group) or per-pixel tensor? Assumed `[Cout]`.
 - Estimate: 2 to 3 lane-days, as the row says (the CPU half; CUDA depends on the baracuda decision).
+
+## Built (2026-12-05)
+
+The CPU kernel (`fuel-cpu-backend/src/epilogue.rs`) and the optimizer arm (`fuel-dispatch/src/conv_epilogue_pathfinder.rs`) exist. The kernel runs the conv, then rewrites the output in blocks with the standalone ops' per-element functions. Not built: GPU kernels, more than one operand beyond x and weight, and any timing.

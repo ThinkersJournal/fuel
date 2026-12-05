@@ -470,8 +470,7 @@ const LOWER_WHEN_NO_DEVICE_KERNEL: &[fuel_graph::registry::FusedOpId] =
 /// Lower every reachable [`LOWER_WHEN_NO_DEVICE_KERNEL`] fused node whose pinned backend has no
 /// kernel (`bound(op, backend)` is false) to its primitive recipe, in place. A no-op unless the
 /// pinned device is CUDA (the measured case; a CPU or Vulkan pin keeps the fused host kernel),
-/// except for `CONV2D_EPILOGUE`, lowered on every pinned backend with no kernel for it.
-/// `CONV2D_EPILOGUE` is lowered the same way on EVERY pinned backend with no kernel for it.
+/// except for `CONV2D_EPILOGUE`, which is lowered the same way on EVERY pinned backend with no kernel for it.
 /// Returns the number of nodes lowered; reported through `tracing` so a deoptimization is visible
 /// (C-6: fuel never changes a plan silently).
 ///

@@ -204,6 +204,7 @@ pub(crate) fn lower_op_kind(s: &str, section: &str) -> Result<OpKind, FkcError> 
         "RowScaledMatMul" => Some(OpKind::RowScaledMatMul),
         "TopKLastDim" => Some(OpKind::TopKLastDim),
         "MatMulTopK" => Some(OpKind::MatMulTopK),
+        "Conv2DEpilogue" => Some(OpKind::Conv2DEpilogue),
         "FlashAttn" => Some(OpKind::FlashAttn),
         "FlashAttnBackwardQ" => Some(OpKind::FlashAttnBackwardQ),
         "FlashAttnBackwardK" => Some(OpKind::FlashAttnBackwardK),

@@ -289,6 +289,81 @@ determinism: same_hardware_bitwise
 
 ---
 
+## conv2d_epilogue  (2-D convolution with an elementwise epilogue, fused)
+
+`FusedOps::CONV2D_EPILOGUE` (id 29; `fuel-graph/src/registry/conv2d_epilogue.rs`, ROADMAP row 172 item 3). Inputs `x`, `weight`, optional `bias`; output = the elementwise recipe applied to `conv2d(x, weight, bias)`. `decompose` lowers to `CONV2D` followed by the recipe's ops. The registered tuples carry at most one operand beyond `x` and `weight`.
+
+```fkc
+kernel: conv2d_epilogue
+fused_op: CONV2D_EPILOGUE
+blurb: "Conv2D with an elementwise epilogue recipe, one node."
+backend: Cpu
+kernel_source: "portable-cpu"
+entry_point: "fuel_dispatch::dispatch::conv2d_epilogue_cpu"
+kernel_revision_hash: auto
+
+accept:
+  inputs:
+    - name: x
+      dtypes: [F32, F64, BF16, F16]
+      layout: { contiguous: required, strided: rejected, broadcast_stride0: rejected, start_offset: rejected, reverse_strides: rejected }
+      rank: 4
+    - name: weight
+      dtypes: [F32, F64, BF16, F16]
+      layout: { contiguous: required, strided: rejected, broadcast_stride0: rejected, start_offset: rejected, reverse_strides: rejected }
+      rank: 4
+      shape_constraint: "divisible(x.dim[1], groups)"
+    - name: bias
+      dtypes: [F32, F64, BF16, F16]
+      layout: { contiguous: required, strided: rejected, broadcast_stride0: rejected, start_offset: rejected, reverse_strides: rejected }
+      rank: 1
+      shape_constraint: "dim[0]=weight"
+      optional: true
+  op_params:
+    variant: Conv2DEpilogue
+    fields:
+      stride:  { kind: "(usize, usize)" }
+      padding: { kind: "(usize, usize)" }
+      groups:  { kind: usize, constraint: "x.dim[1] % groups == 0; weight.dim[0] % groups == 0" }
+      has_bias: { kind: bool }
+      recipe:   { kind: PatternNode, note: "elementwise region; bind 0 = the conv output" }
+      scalars:  { kind: "Vec<f64>", note: "the recipe's open slots in pre-order" }
+
+return:
+  outputs:
+    - name: out
+      shape_rule: conv2d(params)
+      dtype_rule: passthrough(x)
+      layout_guarantee: contiguous
+      aliasing: none
+
+caps:
+  awkward_layout_strategy: requires_contiguous
+  fast_paths: []
+  in_place: false
+  alignment_bytes: 64
+  access_granularity_bits: 32
+
+cost:
+  provenance: judge_measured
+  class: conv
+  flops: "2 * out_elems * (x.dim[1] / groups) * weight.dim[2] * weight.dim[3]"
+  bytes_moved: "(x_elems + weight_elems + out_elems) * dtype_bytes"
+  memory: { device_bytes: 0, host_bytes: 0, disk_bytes: 0 }
+
+precision:
+  bit_stable_on_same_hardware: true
+  max_ulp: ~
+  max_relative: ~
+  max_absolute: ~
+  audited: true
+  notes: "The conv loop followed by the per-element functions of the standalone elementwise kernels in recipe order, each step rounded to the element dtype. Deterministic on same hardware."
+
+determinism: same_hardware_bitwise
+```
+
+---
+
 ## conv_transpose2d  (2-D transposed / fractionally-strided convolution, optional bias, fused)
 
 Fused 2-D transposed (fractionally-strided) convolution. Two or three inputs: `x [N, Cin, H, W]`,

@@ -3933,6 +3933,9 @@ pub(crate) fn op_to_op_kind(op: &Op) -> Option<OpKind> {
         // `Op::RmsNormLastDim` / `Op::LayerNormLastDim` / `Op::Rope`
         // arms were dropped together with the variants.
         Op::Fused(fid, _) if *fid == fuel_graph::registry::FusedOps::CONV2D => Some(OpKind::Conv2D),
+        Op::Fused(fid, _) if *fid == fuel_graph::registry::FusedOps::CONV2D_EPILOGUE => {
+            Some(OpKind::Conv2DEpilogue)
+        }
         // Phase 7.6 step 5 (final): legacy `Op::ConvTranspose2D` /
         // `Op::FlashAttn` / `Op::PagedAttn` arms dropped with the
         // variants; dispatch flows only through `Op::Fused`.
@@ -5427,6 +5430,59 @@ fn op_to_op_params(
                 padding: *padding,
                 dilation: (1, 1),
                 groups: *groups,
+            }
+        }
+        Op::Fused(
+            _,
+            fuel_graph::registry::FusedOpParams::Conv2DEpilogue {
+                stride,
+                padding,
+                groups,
+                has_bias,
+                recipe,
+                scalars,
+            },
+        ) => {
+            // Inputs x, weight, [bias iff has_bias], then the recipe's extras.
+            let conv_arity = 2 + usize::from(*has_bias);
+            if node.inputs.len() < conv_arity {
+                return Err(Error::Msg(format!(
+                    "Conv2DEpilogue expects at least {conv_arity} inputs, got {}",
+                    node.inputs.len(),
+                ))
+                .bt());
+            }
+            let rank4 = |what: &str, dims: &[usize]| -> Result<[usize; 4]> {
+                <[usize; 4]>::try_from(dims).map_err(|_| {
+                    Error::Msg(format!(
+                        "Conv2DEpilogue: {what} must be rank 4, got {dims:?}"
+                    ))
+                    .bt()
+                })
+            };
+            let out_shape = rank4("output", node.shape.dims())?;
+            // The kernel reads each extra as one element per output element.
+            for &extra in &node.inputs[conv_arity..] {
+                let layout = input_layout(extra);
+                let dims = layout.shape().dims();
+                if dims != node.shape.dims() {
+                    return Err(Error::Msg(format!(
+                        "Conv2DEpilogue: extra operand {dims:?} is not output-shaped {:?}",
+                        node.shape.dims(),
+                    ))
+                    .bt());
+                }
+            }
+            OpParams::Conv2DEpilogue {
+                x_shape: rank4("x", input_layout(node.inputs[0]).shape().dims())?,
+                w_shape: rank4("weight", input_layout(node.inputs[1]).shape().dims())?,
+                out_shape,
+                stride: *stride,
+                padding: *padding,
+                groups: *groups,
+                has_bias: *has_bias,
+                recipe: recipe.clone(),
+                scalars: scalars.clone(),
             }
         }
         // Phase 7.6 step 5 (final): legacy `Op::PagedAttn` arm dropped.

@@ -1159,6 +1159,7 @@ variant_table!(
     Matmul => None,
     Conv1D => None,
     Conv2D => None,
+    Conv2DEpilogue => None,
     ConvTranspose1D => None,
     ConvTranspose2D => None,
     ReduceSumTo => None,

@@ -573,6 +573,9 @@ pub enum OpKind {
     /// last axis; geometry rides in `OpParams::MatMulTopK`. See
     /// `FusedOps::MATMUL_TOP_K`.
     MatMulTopK,
+    /// Conv2D with an elementwise epilogue recipe as one node (ROADMAP row 172 item 3);
+    /// the recipe rides in `OpParams::Conv2DEpilogue`. See `FusedOps::CONV2D_EPILOGUE`.
+    Conv2DEpilogue,
     /// A **runtime-registered** (Tier-2, JIT-synthesized / import-time) fused
     /// op. Carries no static kernel family: the concrete op is named by the
     /// runtime `FusedOpId` on the graph node, and its kernel resolves from the
@@ -711,6 +714,7 @@ impl OpKind {
             OpKind::RowScaledMatMul => "row_scaled_matmul",
             OpKind::TopKLastDim => "top_k_last_dim",
             OpKind::MatMulTopK => "matmul_top_k",
+            OpKind::Conv2DEpilogue => "conv2d_epilogue",
             OpKind::RuntimeFused => "runtime_fused",
             OpKind::NonZeroIndices => "nonzero_indices",
         }

@@ -1974,19 +1974,11 @@ mod tests {
         // (OpKind::AwqMatmul, Cuda) from kernel-contracts/cuda/awq_matmul.fkc.md,
         // which this CPU-coverage lint does not look at; a CPU binding-table
         // wrapper is the remaining follow-up for this entry.
-        // Conv2DEpilogue (GAP-423): the node exists before its CPU kernel; the
-        // optimizer lowers it to the conv plus the recipe's ops on every backend.
-        const KNOWN_GAPS: &[(FusedOpId, &str)] = &[
-            (
-                FusedOps::AWQ_MATMUL,
-                "no CPU binding-table registration (GAP-367): realizes on CPU \
+        const KNOWN_GAPS: &[(FusedOpId, &str)] = &[(
+            FusedOps::AWQ_MATMUL,
+            "no CPU binding-table registration (GAP-367): realizes on CPU \
                  only after an explicit lowering to its decompose",
-            ),
-            (
-                FusedOps::CONV2D_EPILOGUE,
-                "no CPU kernel yet (GAP-423): the optimizer lowers it to its recipe",
-            ),
-        ];
+        )];
 
         let meta = default_registry();
         let kernels = default_kernel_registry();
@@ -2054,8 +2046,8 @@ mod tests {
         // Stronger commitment: exactly the one documented gap above,
         // no silent additions.
         assert_eq!(
-            allowlisted, 2,
-            "KNOWN_GAPS allowlist has exactly 2 documented entries (AwqMatmul, Conv2DEpilogue); \
+            allowlisted, 1,
+            "KNOWN_GAPS allowlist has exactly 1 documented entry (AwqMatmul); \
              saw {allowlisted} allowlisted",
         );
         // Sanity: we should see all 24 registered fused ops covered.
@@ -2075,8 +2067,8 @@ mod tests {
         // (delta +1, predicted). MATMUL_TOP_K (row 172 item 2 step B) is the
         // 28th entry, the 27th covered (delta +1, predicted).
         assert_eq!(
-            covered, 27,
-            "expected 27 fused ops covered by bit-stable CPU impls, got {covered}",
+            covered, 28,
+            "expected 28 fused ops covered by bit-stable CPU impls, got {covered}",
         );
     }
 

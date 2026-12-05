@@ -103,6 +103,8 @@
 
 pub mod cast_fusion;
 pub mod compiled;
+mod conv_epilogue;
+mod conv_epilogue_pathfinder;
 pub mod cost;
 #[cfg(all(test, feature = "cuda"))]
 pub(crate) mod cuda_test_kernels;

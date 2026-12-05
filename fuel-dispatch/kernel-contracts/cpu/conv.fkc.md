@@ -728,3 +728,315 @@ precision:
 
 determinism: same_hardware_bitwise
 ```
+
+---
+
+## conv2d_epilogue_f32  (2D convolution + elementwise epilogue, f32)
+
+Conv2DEpilogue (ROADMAP row 172 item 3): the `conv2d_f32` kernel, then the elementwise recipe rewrites the output in place (`fuel_cpu_backend::epilogue::epilogue_f32`).
+
+```fkc
+kernel: conv2d_epilogue_f32
+op_kind: Conv2DEpilogue
+blurb: "Conv2D followed by an elementwise recipe over its output, f32."
+backend: Cpu
+kernel_source: "portable-cpu"
+entry_point: "fuel_dispatch::dispatch::conv2d_epilogue_f32_cpu_wrapper"
+kernel_revision_hash: auto
+
+accept:
+  inputs:
+    - name: x
+      dtypes: [F32]
+      layout: { contiguous: required, strided: rejected, broadcast_stride0: rejected, start_offset: rejected, reverse_strides: rejected }
+      rank: 4
+    - name: weight
+      dtypes: [F32]
+      layout: { contiguous: required, strided: rejected, broadcast_stride0: rejected, start_offset: rejected, reverse_strides: rejected }
+      rank: 4
+      shape_constraint: "divisible(x.dim[1], groups)"
+    - name: bias
+      dtypes: [F32]
+      layout: { contiguous: required, strided: rejected, broadcast_stride0: rejected, start_offset: rejected, reverse_strides: rejected }
+      rank: 1
+      shape_constraint: "dim[0]=weight"
+      optional: true
+  op_params:
+    variant: Conv2DEpilogue
+    fields:
+      x_shape:   { kind: "[usize; 4]" }
+      w_shape:   { kind: "[usize; 4]" }
+      out_shape: { kind: "[usize; 4]" }
+      stride:  { kind: "(usize, usize)" }
+      padding: { kind: "(usize, usize)" }
+      groups:  { kind: usize, constraint: "x.dim[1] % groups == 0; weight.dim[0] % groups == 0" }
+      has_bias: { kind: bool }
+      recipe:   { kind: PatternNode, note: "elementwise region; bind 0 = the conv output" }
+      scalars:  { kind: "Vec<f64>", note: "the recipe's open slots in pre-order" }
+
+return:
+  outputs:
+    - name: out
+      dtype_rule: passthrough(x)
+      shape_rule: conv2d(params)
+      layout_guarantee: contiguous
+      aliasing: none
+
+caps:
+  awkward_layout_strategy: requires_contiguous
+  fast_paths: []
+  in_place: false
+  alignment_bytes: 64
+  access_granularity_bits: 32
+
+cost:
+  provenance: judge_measured
+  class: conv
+  flops: "2 * out_elems * (x.dim[1] / groups) * weight.dim[2] * weight.dim[3]"
+  bytes_moved: "(x_elems + weight_elems + out_elems) * dtype_bytes"
+  memory: { device_bytes: 0, host_bytes: 0, disk_bytes: 0 }
+
+precision:
+  bit_stable_on_same_hardware: true
+  max_ulp: ~
+  max_relative: ~
+  max_absolute: ~
+  audited: true
+  notes: "The conv loop followed by the per-element functions of the standalone elementwise kernels in recipe order, each step rounded to the element dtype. Deterministic on same hardware."
+
+determinism: same_hardware_bitwise
+```
+
+---
+
+## conv2d_epilogue_f64  (2D convolution + elementwise epilogue, f64)
+
+Conv2DEpilogue (ROADMAP row 172 item 3): the `conv2d_f64` kernel, then the elementwise recipe rewrites the output in place (`fuel_cpu_backend::epilogue::epilogue_f64`).
+
+```fkc
+kernel: conv2d_epilogue_f64
+op_kind: Conv2DEpilogue
+blurb: "Conv2D followed by an elementwise recipe over its output, f64."
+backend: Cpu
+kernel_source: "portable-cpu"
+entry_point: "fuel_dispatch::dispatch::conv2d_epilogue_f64_cpu_wrapper"
+kernel_revision_hash: auto
+
+accept:
+  inputs:
+    - name: x
+      dtypes: [F64]
+      layout: { contiguous: required, strided: rejected, broadcast_stride0: rejected, start_offset: rejected, reverse_strides: rejected }
+      rank: 4
+    - name: weight
+      dtypes: [F64]
+      layout: { contiguous: required, strided: rejected, broadcast_stride0: rejected, start_offset: rejected, reverse_strides: rejected }
+      rank: 4
+      shape_constraint: "divisible(x.dim[1], groups)"
+    - name: bias
+      dtypes: [F64]
+      layout: { contiguous: required, strided: rejected, broadcast_stride0: rejected, start_offset: rejected, reverse_strides: rejected }
+      rank: 1
+      shape_constraint: "dim[0]=weight"
+      optional: true
+  op_params:
+    variant: Conv2DEpilogue
+    fields:
+      x_shape:   { kind: "[usize; 4]" }
+      w_shape:   { kind: "[usize; 4]" }
+      out_shape: { kind: "[usize; 4]" }
+      stride:  { kind: "(usize, usize)" }
+      padding: { kind: "(usize, usize)" }
+      groups:  { kind: usize, constraint: "x.dim[1] % groups == 0; weight.dim[0] % groups == 0" }
+      has_bias: { kind: bool }
+      recipe:   { kind: PatternNode, note: "elementwise region; bind 0 = the conv output" }
+      scalars:  { kind: "Vec<f64>", note: "the recipe's open slots in pre-order" }
+
+return:
+  outputs:
+    - name: out
+      dtype_rule: passthrough(x)
+      shape_rule: conv2d(params)
+      layout_guarantee: contiguous
+      aliasing: none
+
+caps:
+  awkward_layout_strategy: requires_contiguous
+  fast_paths: []
+  in_place: false
+  alignment_bytes: 64
+  access_granularity_bits: 32
+
+cost:
+  provenance: judge_measured
+  class: conv
+  flops: "2 * out_elems * (x.dim[1] / groups) * weight.dim[2] * weight.dim[3]"
+  bytes_moved: "(x_elems + weight_elems + out_elems) * dtype_bytes"
+  memory: { device_bytes: 0, host_bytes: 0, disk_bytes: 0 }
+
+precision:
+  bit_stable_on_same_hardware: true
+  max_ulp: ~
+  max_relative: ~
+  max_absolute: ~
+  audited: true
+  notes: "The conv loop followed by the per-element functions of the standalone elementwise kernels in recipe order, each step rounded to the element dtype. Deterministic on same hardware."
+
+determinism: same_hardware_bitwise
+```
+
+---
+
+## conv2d_epilogue_bf16  (2D convolution + elementwise epilogue, bf16)
+
+Conv2DEpilogue (ROADMAP row 172 item 3): the `conv2d_bf16` kernel, then the elementwise recipe rewrites the output in place (`fuel_cpu_backend::epilogue::epilogue_bf16`).
+
+```fkc
+kernel: conv2d_epilogue_bf16
+op_kind: Conv2DEpilogue
+blurb: "Conv2D followed by an elementwise recipe over its output, bf16."
+backend: Cpu
+kernel_source: "portable-cpu"
+entry_point: "fuel_dispatch::dispatch::conv2d_epilogue_bf16_cpu_wrapper"
+kernel_revision_hash: auto
+
+accept:
+  inputs:
+    - name: x
+      dtypes: [BF16]
+      layout: { contiguous: required, strided: rejected, broadcast_stride0: rejected, start_offset: rejected, reverse_strides: rejected }
+      rank: 4
+    - name: weight
+      dtypes: [BF16]
+      layout: { contiguous: required, strided: rejected, broadcast_stride0: rejected, start_offset: rejected, reverse_strides: rejected }
+      rank: 4
+      shape_constraint: "divisible(x.dim[1], groups)"
+    - name: bias
+      dtypes: [BF16]
+      layout: { contiguous: required, strided: rejected, broadcast_stride0: rejected, start_offset: rejected, reverse_strides: rejected }
+      rank: 1
+      shape_constraint: "dim[0]=weight"
+      optional: true
+  op_params:
+    variant: Conv2DEpilogue
+    fields:
+      x_shape:   { kind: "[usize; 4]" }
+      w_shape:   { kind: "[usize; 4]" }
+      out_shape: { kind: "[usize; 4]" }
+      stride:  { kind: "(usize, usize)" }
+      padding: { kind: "(usize, usize)" }
+      groups:  { kind: usize, constraint: "x.dim[1] % groups == 0; weight.dim[0] % groups == 0" }
+      has_bias: { kind: bool }
+      recipe:   { kind: PatternNode, note: "elementwise region; bind 0 = the conv output" }
+      scalars:  { kind: "Vec<f64>", note: "the recipe's open slots in pre-order" }
+
+return:
+  outputs:
+    - name: out
+      dtype_rule: passthrough(x)
+      shape_rule: conv2d(params)
+      layout_guarantee: contiguous
+      aliasing: none
+
+caps:
+  awkward_layout_strategy: requires_contiguous
+  fast_paths: []
+  in_place: false
+  alignment_bytes: 64
+  access_granularity_bits: 32
+
+cost:
+  provenance: judge_measured
+  class: conv
+  flops: "2 * out_elems * (x.dim[1] / groups) * weight.dim[2] * weight.dim[3]"
+  bytes_moved: "(x_elems + weight_elems + out_elems) * dtype_bytes"
+  memory: { device_bytes: 0, host_bytes: 0, disk_bytes: 0 }
+
+precision:
+  bit_stable_on_same_hardware: true
+  max_ulp: ~
+  max_relative: ~
+  max_absolute: ~
+  audited: true
+  notes: "The conv loop followed by the per-element functions of the standalone elementwise kernels in recipe order, each step rounded to the element dtype. Deterministic on same hardware."
+
+determinism: same_hardware_bitwise
+```
+
+---
+
+## conv2d_epilogue_f16  (2D convolution + elementwise epilogue, f16)
+
+Conv2DEpilogue (ROADMAP row 172 item 3): the `conv2d_f16` kernel, then the elementwise recipe rewrites the output in place (`fuel_cpu_backend::epilogue::epilogue_f16`).
+
+```fkc
+kernel: conv2d_epilogue_f16
+op_kind: Conv2DEpilogue
+blurb: "Conv2D followed by an elementwise recipe over its output, f16."
+backend: Cpu
+kernel_source: "portable-cpu"
+entry_point: "fuel_dispatch::dispatch::conv2d_epilogue_f16_cpu_wrapper"
+kernel_revision_hash: auto
+
+accept:
+  inputs:
+    - name: x
+      dtypes: [F16]
+      layout: { contiguous: required, strided: rejected, broadcast_stride0: rejected, start_offset: rejected, reverse_strides: rejected }
+      rank: 4
+    - name: weight
+      dtypes: [F16]
+      layout: { contiguous: required, strided: rejected, broadcast_stride0: rejected, start_offset: rejected, reverse_strides: rejected }
+      rank: 4
+      shape_constraint: "divisible(x.dim[1], groups)"
+    - name: bias
+      dtypes: [F16]
+      layout: { contiguous: required, strided: rejected, broadcast_stride0: rejected, start_offset: rejected, reverse_strides: rejected }
+      rank: 1
+      shape_constraint: "dim[0]=weight"
+      optional: true
+  op_params:
+    variant: Conv2DEpilogue
+    fields:
+      x_shape:   { kind: "[usize; 4]" }
+      w_shape:   { kind: "[usize; 4]" }
+      out_shape: { kind: "[usize; 4]" }
+      stride:  { kind: "(usize, usize)" }
+      padding: { kind: "(usize, usize)" }
+      groups:  { kind: usize, constraint: "x.dim[1] % groups == 0; weight.dim[0] % groups == 0" }
+      has_bias: { kind: bool }
+      recipe:   { kind: PatternNode, note: "elementwise region; bind 0 = the conv output" }
+      scalars:  { kind: "Vec<f64>", note: "the recipe's open slots in pre-order" }
+
+return:
+  outputs:
+    - name: out
+      dtype_rule: passthrough(x)
+      shape_rule: conv2d(params)
+      layout_guarantee: contiguous
+      aliasing: none
+
+caps:
+  awkward_layout_strategy: requires_contiguous
+  fast_paths: []
+  in_place: false
+  alignment_bytes: 64
+  access_granularity_bits: 32
+
+cost:
+  provenance: judge_measured
+  class: conv
+  flops: "2 * out_elems * (x.dim[1] / groups) * weight.dim[2] * weight.dim[3]"
+  bytes_moved: "(x_elems + weight_elems + out_elems) * dtype_bytes"
+  memory: { device_bytes: 0, host_bytes: 0, disk_bytes: 0 }
+
+precision:
+  bit_stable_on_same_hardware: true
+  max_ulp: ~
+  max_relative: ~
+  max_absolute: ~
+  audited: true
+  notes: "The conv loop followed by the per-element functions of the standalone elementwise kernels in recipe order, each step rounded to the element dtype. Deterministic on same hardware."
+
+determinism: same_hardware_bitwise
+```

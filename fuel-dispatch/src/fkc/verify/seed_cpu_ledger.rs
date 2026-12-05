@@ -89,6 +89,8 @@ enum Family {
     Fsce,
     Rope,
     Conv2D,
+    /// Conv2DEpilogue (row 172 item 3): the conv probe with a one-step recipe.
+    Conv2DEpilogue,
     ConvTranspose2D,
     CausalConv1d,
     SelectiveScan,
@@ -192,6 +194,11 @@ const TARGETS: &[(FusedOpId, Family, &str)] = &[
     ),
     (FusedOps::ROPE, Family::Rope, "rope"),
     (FusedOps::CONV2D, Family::Conv2D, "conv2d"),
+    (
+        FusedOps::CONV2D_EPILOGUE,
+        Family::Conv2DEpilogue,
+        "conv2d_epilogue",
+    ),
     (
         FusedOps::CONV_TRANSPOSE2D,
         Family::ConvTranspose2D,
@@ -685,6 +692,42 @@ fn build_probe(family: Family, dtypes: &[DType], seed: u64) -> Option<Probe> {
                 params,
                 out_dtype: dt,
                 out_shape: vec![out_len],
+                out_seed: None,
+            })
+        }
+        Family::Conv2DEpilogue => {
+            let with_bias = match dtypes.len() {
+                3 => false,
+                4 => true,
+                _ => return None,
+            };
+            let dt = dtypes[0];
+            let x = ht(dt, vec![9], &fill_deterministic(9, seed))?;
+            let w = ht(dt, vec![4], &fill_deterministic(4, seed ^ 0x3333))?;
+            let mut inputs = vec![x, w];
+            if with_bias {
+                inputs.push(ht(dt, vec![1], &fill_deterministic(1, seed ^ 0x4444))?);
+            }
+            Some(Probe {
+                inputs,
+                params: OpParams::Conv2DEpilogue {
+                    x_shape: [1, 1, 3, 3],
+                    w_shape: [1, 1, 2, 2],
+                    out_shape: [1, 1, 2, 2],
+                    stride: (1, 1),
+                    padding: (0, 0),
+                    groups: 1,
+                    has_bias: with_bias,
+                    // tanh(conv): one recipe step over the conv output.
+                    recipe: Box::new(fireline_grammar::PatternNode::Op {
+                        op: fireline_grammar::OpTag::Tanh,
+                        operands: vec![fireline_grammar::PatternNode::Bind { index: 0 }],
+                        attrs: fireline_grammar::OpAttrs::default(),
+                    }),
+                    scalars: Vec::new(),
+                },
+                out_dtype: dt,
+                out_shape: vec![4],
                 out_seed: None,
             })
         }
@@ -2362,7 +2405,7 @@ mod tests {
         // (625 -> 629 is row 172 item 1: the 4 RowScaledMatMul primitive CPU
         // sections, +4 PREDICTED before the run; 629 -> 633 is item 2's 4
         // TopKLastDim sections, +4 PREDICTED; 633 -> 637 is step B's 4 MatMulTopK
-        // sections, +4 PREDICTED.)
+        // sections, +4 PREDICTED; 637 -> 645 is the Conv2DEpilogue sections (4 dtypes x no-bias|bias).)
         //
         // ⚠️ THIS PIN IS NOW A RATCHET RATHER THAN A PROGRESS MARKER, and it
         // still discriminates: a new registration lands in `nothing` until a
@@ -2400,8 +2443,8 @@ mod tests {
         );
         assert_eq!(
             total - nothing,
-            637,
-            "expected all 637 contract-derived entries backed WITHOUT the fill. This table              is built by `register_into`, which does not apply              `fill_unset_cpu_precision` — so this count IS the post-fill-retirement              number for these entries, and a drop means the backing did not actually              move from the fill to contract + record."
+            645,
+            "expected all 645 contract-derived entries backed WITHOUT the fill. This table              is built by `register_into`, which does not apply              `fill_unset_cpu_precision` — so this count IS the post-fill-retirement              number for these entries, and a drop means the backing did not actually              move from the fill to contract + record."
         );
         assert_eq!(
             neither, nothing,

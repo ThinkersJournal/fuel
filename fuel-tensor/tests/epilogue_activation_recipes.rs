@@ -341,12 +341,25 @@ fn every_named_activation_over_a_conv_fuses_into_one_node() {
         let handle = out.graph_tensor();
         let graph = handle.graph();
         let mut g = graph.write().unwrap();
+        // Realize reads a root through a consumer; the arms reconverge on it.
+        let (shape, dtype) = {
+            let n = g.node(handle.id());
+            (n.shape.clone(), n.dtype)
+        };
+        let sink = g.push(fuel_graph::Node {
+            op: Op::Copy {
+                target: fuel_ir::DeviceLocation::Cpu,
+            },
+            inputs: vec![handle.id()],
+            shape,
+            dtype,
+        });
         let leaves = [x.graph_tensor().id(), w.graph_tensor().id()];
         let opts = PlanOptions::new()
             .without_cost_population()
             .with_pinned_device(fuel_ir::DeviceLocation::Cpu);
         let bindings = fuel_dispatch::dispatch::global_bindings();
-        optimize_graph_with_runtime_fusion(&mut g, &[handle.id()], &bindings, &opts)
+        optimize_graph_with_runtime_fusion(&mut g, &[sink], &bindings, &opts)
             .unwrap_or_else(|e| panic!("{}: optimize: {e}", case.name));
         let fused = (0..g.len()).any(|i| {
             let node = g.node(NodeId(i));
@@ -417,4 +430,129 @@ fn the_epilogue_node_realizes_to_the_unfused_values() {
             assert!(close(*g, *wnt as f64), "{}: got {g}, want {wnt}", case.name);
         }
     }
+}
+
+/// A conv over data that reaches both signs; `bias` shifts it when asked.
+fn conv_output(bias: bool) -> Tensor {
+    let data: Vec<f32> = (0..2 * 40 * 40)
+        .map(|i| (i as f32 - 1600.0) * 0.003)
+        .collect();
+    let x = Tensor::from_f32(
+        data,
+        Shape::from_dims(&[1, 2, 40, 40]),
+        &fuel_tensor::Device::cpu(),
+    )
+    .unwrap();
+    let weights: Vec<f32> = (0..54).map(|i| ((i % 7) as f32 - 3.0) * 0.1).collect();
+    let w = x
+        .const_f32_like(weights, Shape::from_dims(&[3, 2, 3, 3]))
+        .unwrap();
+    let b = bias.then(|| {
+        x.const_f32_like(vec![0.25, -0.5, 0.75], Shape::from_dims(&[3]))
+            .unwrap()
+    });
+    x.conv2d(&w, b.as_ref(), (1, 1), (1, 1), 1).unwrap()
+}
+
+/// Realize `build()` through the fused node (its CPU kernel, not the lowering).
+fn realize_fused(build: &dyn Fn() -> Tensor) -> Vec<f32> {
+    use fuel_graph::registry::conv2d_epilogue::{build_node, extract_epilogue};
+    let t = build();
+    let handle = t.graph_tensor();
+    let node = {
+        let graph = handle.graph();
+        let mut g = graph.write().unwrap();
+        let found = extract_epilogue(&g, handle.id()).expect("an epilogue");
+        build_node(&mut g, handle.id(), &found).expect("a node")
+    };
+    fuel_tensor::pipelined_bridge::realize_one_as::<f32>(
+        handle.graph(),
+        node,
+        &fuel_tensor::Device::cpu(),
+    )
+    .expect("realize the fused node")
+}
+
+fn bits(v: &[f32]) -> Vec<u32> {
+    v.iter().map(|x| x.to_bits()).collect()
+}
+
+/// The CPU kernel runs the recipe with the standalone ops' own per-element functions, so
+/// the fused values are BIT-equal to the unfused ones: all 17 forms, with and without a
+/// bias, on more elements (4800) than one kernel block.
+#[test]
+fn the_fused_kernel_is_bit_equal_to_the_unfused_ops() {
+    for case in cases() {
+        for bias in [false, true] {
+            let build = || (case.recipe)(&conv_output(bias));
+            let want = build().realize_f32();
+            assert_eq!(want.len(), 4800);
+            assert_eq!(
+                bits(&realize_fused(&build)),
+                bits(&want),
+                "{} bias={bias}",
+                case.name
+            );
+        }
+    }
+}
+
+/// Sabotage sibling: the bit comparison sees a different recipe (relu vs relu6 differ
+/// only above 6, so the conv is scaled up for this one).
+#[test]
+fn the_bit_comparison_sees_a_different_recipe() {
+    let a = realize_fused(&|| conv_output(false).mul_scalar(40.0).relu());
+    let b = conv_output(false)
+        .mul_scalar(40.0)
+        .clamp(0.0, 6.0)
+        .realize_f32();
+    assert_ne!(bits(&a), bits(&b));
+}
+
+/// A region the node cannot absorb (the conv's bias AND an extra operand: no registered
+/// tuple) is offered no arm and still gives its values.
+#[test]
+fn an_unabsorbed_form_is_left_as_it_is() {
+    use fuel_dispatch::PlanOptions;
+    use fuel_dispatch::optimize::optimize_graph_with_runtime_fusion;
+    use fuel_graph::registry::FusedOps;
+    use fuel_graph::{NodeId, Op};
+
+    let build = || {
+        let conv = conv_output(true);
+        let residual = conv
+            .const_f32_like(vec![0.5; 4800], Shape::from_dims(&[1, 3, 40, 40]))
+            .unwrap();
+        conv.add(&residual).unwrap().relu()
+    };
+    let t = build();
+    let handle = t.graph_tensor();
+    let graph = handle.graph();
+    let mut g = graph.write().unwrap();
+    let (shape, dtype) = {
+        let n = g.node(handle.id());
+        (n.shape.clone(), n.dtype)
+    };
+    let sink = g.push(fuel_graph::Node {
+        op: Op::Copy {
+            target: fuel_ir::DeviceLocation::Cpu,
+        },
+        inputs: vec![handle.id()],
+        shape,
+        dtype,
+    });
+    let opts = PlanOptions::new()
+        .without_cost_population()
+        .with_pinned_device(fuel_ir::DeviceLocation::Cpu);
+    let bindings = fuel_dispatch::dispatch::global_bindings();
+    optimize_graph_with_runtime_fusion(&mut g, &[sink], &bindings, &opts).expect("optimize");
+    assert!(
+        (0..g.len()).all(|i| !matches!(
+            g.node(NodeId(i)).op,
+            Op::Fused(id, _) if id == FusedOps::CONV2D_EPILOGUE
+        )),
+        "no arm for a region over the registered arity"
+    );
+    drop(g);
+    assert_eq!(build().realize_f32().len(), 4800);
 }

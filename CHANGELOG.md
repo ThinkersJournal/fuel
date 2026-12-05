@@ -6,6 +6,8 @@ This documents the main changes to the `fuel` workspace.
 ## v0.80.0 - 2026-12-06 (PM-allocated; **BREAKING**: dependency batch, dependency types appear in public items; written by pm-assist from the PR body)
 
 - **Dependencies (BREAKING):** baracuda `0.1.0-alpha.250` to `alpha.252`, `baracuda-cuda-seam` 0.68 to 0.75, `fireline-grammar` / `fireline-synth` `~0.16` to `~0.19`, `unpopped-vocab` `~0.68` to `~0.75`. Types of these crates appear in public items.
+- **Row 172 item 3 (BREAKING: new `OpKind::Conv2DEpilogue` and `OpParams::Conv2DEpilogue` variants, new `FusedOpParams` variant):** a conv followed by an elementwise region runs as one CPU node; the optimizer offers it as a branch arm. Values are bit-equal to the unfused ops in the tests; speed is not measured.
+
 
 The `fuel-vulkan-*` versions below 0.75.0 and the `fuel-metal-kernels` / `fuel-metal-backend` versions below 0.77.0 are yanked (except the 0.0.0 placeholder of `fuel-vulkan-dispatch`, which contains no code). In them, an out-of-range index was clamped (Vulkan and Metal `index_select`), read past the buffer (Vulkan `gather`) or written past it (Vulkan `scatter_add` / `index_add`); in 0.74.0 the Vulkan dispatch wrappers for `gather` and `index_select` already declined it, but direct backend calls did not. Read from the source of the oldest and newest versions; the Vulkan `gather` and `index_select` reads were also run on two GPUs for 0.19.1 and 0.70.0; the writes and all Metal behaviour were not run; the versions in between were not read. Use 0.75.0 or newer (Vulkan) and 0.77.0 or newer (Metal). Other index paths are not yet covered; see GAP-415 in `docs/gaps.md`.
 
