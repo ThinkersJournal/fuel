@@ -3,6 +3,11 @@ This documents the main changes to the `fuel` workspace.
 
 > **0.42.0 is not a `main` version.** It is reserved for a seam-only crates.io release (`fuel-kernel-seam-types` and `fuel-kernel-seam` on `unpopped-vocab` ^0.43.2) cut from the branch `seam-vocab-043`. Versions on `main` go 0.41.x, then 0.43.0 (the vocabulary bump); do not stamp 0.42.0 on `main`.
 
+## v0.78.1 - 2026-12-05 (PM-allocated; transfer-cost probe measures small copies and takes the fastest sample; written by pm-assist from the PR body)
+
+- **Row 176:** the transfer-cost calibration probe's smallest size is now 64 B (was 64 KiB), sizes below 64 MiB take 15 samples (was 3), and each point is the fastest sample, not the median.
+- `CALIBRATION_SIZES[0]` and the meaning of `CALIBRATION_ITERS` change; `CALIBRATION_ITERS_SMALL` is a new public constant.
+
 ## v0.78.0 - 2026-12-05 (PM-allocated; **BREAKING**: `WeightStorage::F16` variant and GGUF encoder settings; written by pm-assist from the PR body)
 
 - **F16 weights (row 173):** `WeightStorage::F16`; `BertGguf` and `NomicBertGguf` can hold F16 weights as F16. F16 speed against F32 is not measured.
