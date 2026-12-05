@@ -64,7 +64,7 @@ CireSnave asked whether Fuel should remove the candle code it still carries so t
 | `fuel-dispatch` | 211 |  |  | 1 |  | 207 |  | 3 |
 | `fuel-examples` | 247 | 56 | 159 | 21 |  | 11 |  |  |
 | `fuel-formats` | 12 |  | 2 | 3 |  | 4 |  | 3 |
-| `fuel-graph` | 42 |  |  | 3 |  | 36 |  | 3 |
+| `fuel-graph` | 43 |  |  | 3 |  | 37 |  | 3 |
 | `fuel-hardware` | 11 |  | 1 |  |  | 7 |  | 3 |
 | `fuel-hub` | 5 |  | 1 |  |  | 1 |  | 3 |
 | `fuel-inference` | 26 |  |  | 2 |  | 21 |  | 3 |
@@ -88,7 +88,7 @@ CireSnave asked whether Fuel should remove the candle code it still carries so t
 | `fuel-parallel` | 14 |  |  |  |  | 11 |  | 3 |
 | `fuel-posttrain` | 7 |  |  | 2 |  | 2 |  | 3 |
 | `fuel-quantized` | 16 |  | 2 | 1 | 4 | 6 |  | 3 |
-| `fuel-tensor` | 76 | 1 | 2 | 3 |  | 65 | 2 | 3 |
+| `fuel-tensor` | 77 | 1 | 2 | 3 |  | 66 | 2 | 3 |
 | `fuel-tensor-tools` | 6 |  | 1 | 1 |  | 1 |  | 3 |
 | `fuel-test-support` | 12 |  |  |  |  | 9 |  | 3 |
 | `fuel-training` | 9 |  |  |  |  | 6 |  | 3 |
@@ -97,5 +97,5 @@ CireSnave asked whether Fuel should remove the candle code it still carries so t
 | `fuel-vulkan-dispatch` | 48 |  |  |  |  | 45 |  | 3 |
 | `fuel-vulkan-kernels` | 192 |  |  |  |  | 4 | 185 | 3 |
 | `scripts` | 81 |  |  | 1 |  | 80 |  |  |
-| **all** | **2065** | **109** | **216** | **262** | **4** | **1161** | **190** | **123** |
+| **all** | **2067** | **109** | **216** | **262** | **4** | **1163** | **190** | **123** |
 <!-- provenance-summary:end -->
