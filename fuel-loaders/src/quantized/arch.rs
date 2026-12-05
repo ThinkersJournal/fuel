@@ -40,6 +40,9 @@ pub enum Architecture {
     GptNeoX,
     /// Encoder-only BERT family (embeddings); loaded by `fuel-transformers` `BertGguf`.
     Bert,
+    /// Encoder-only nomic-bert (nomic-embed-text v1 / v1.5, NOT the MoE v2);
+    /// loaded by `fuel-transformers` `NomicBertGguf`.
+    NomicBert,
     Unknown,
 }
 
@@ -63,6 +66,7 @@ impl Architecture {
             Architecture::Gpt2 => "gpt2",
             Architecture::GptNeoX => "gptneox",
             Architecture::Bert => "bert",
+            Architecture::NomicBert => "nomic-bert",
             Architecture::Unknown => "unknown",
         }
     }
@@ -92,6 +96,7 @@ impl Architecture {
             "gpt2" => Architecture::Gpt2,
             "gptneox" => Architecture::GptNeoX,
             "bert" => Architecture::Bert,
+            "nomicbert" => Architecture::NomicBert,
             _ => Architecture::Unknown,
         }
     }
@@ -322,6 +327,23 @@ mod tests {
             &["blk.0.attn_q.weight", "blk.0.attn_k.weight"],
         );
         assert_eq!(detect_from_gguf(&content), Architecture::Bert);
+    }
+
+    /// `nomic-bert` is its own architecture; the MoE variant is a different
+    /// layout and stays `Unknown`.
+    #[test]
+    fn nomic_bert_is_detected_and_the_moe_variant_is_not() {
+        for (declared, want) in [
+            ("nomic-bert", Architecture::NomicBert),
+            ("nomic-bert-moe", Architecture::Unknown),
+        ] {
+            let content = fake_content(
+                Some(Value::String(declared.to_string())),
+                &["blk.0.attn_qkv.weight"],
+            );
+            assert_eq!(detect_from_gguf(&content), want, "{declared}");
+        }
+        assert_eq!(Architecture::NomicBert.as_str(), "nomic-bert");
     }
 
     /// A recognized declared string wins even when the tensor names would

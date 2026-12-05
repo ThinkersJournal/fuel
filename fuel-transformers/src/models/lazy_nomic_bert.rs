@@ -42,6 +42,8 @@
 //! the pooling/normalization out of the model itself — they're
 //! a one-liner on the caller side and trivially composable.
 
+use crate::models::embedding_model::{EmbeddingModel, Pooling};
+use crate::models::lazy_bert::pool;
 use crate::models::lazy_glm4::apply_interleaved_partial_rope;
 use fuel_ir::Shape;
 use fuel_ir::error::Result;
@@ -151,6 +153,21 @@ pub struct NomicBertWeights {
     pub layers: Vec<NomicBertLayerWeights>,
 }
 
+/// How attention is masked: the public additive band, or the padded-key select
+/// that [`NomicBertModel::forward_batch`] builds.
+#[derive(Clone, Copy)]
+enum AttnMask<'a> {
+    None,
+    Additive(&'a Tensor),
+    PaddedKeys(&'a Tensor),
+}
+
+impl<'a> From<Option<&'a Tensor>> for AttnMask<'a> {
+    fn from(mask: Option<&'a Tensor>) -> Self {
+        mask.map_or(Self::None, Self::Additive)
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct NomicBertModel {
     pub config: NomicBertConfig,
@@ -243,7 +260,87 @@ impl NomicBertModel {
 
         // ---- Encoder blocks -------------------------------------------------
         for layer in &weights.layers {
-            h = self.apply_layer(&h, layer, &rope_cos, &rope_sin, attention_mask)?;
+            h = self.apply_layer(&h, layer, &rope_cos, &rope_sin, attention_mask.into())?;
+        }
+        Ok(h)
+    }
+
+    /// Forward pass over a batch of sequences, right-padded to the longest.
+    /// Returns `[batch, longest, n_embd]`. Padded positions are never attended
+    /// to; the hidden states AT padded positions are meaningless and the caller
+    /// must not pool them. Token types are all zero. An empty batch, an empty
+    /// row or a row longer than `n_positions` is a typed error.
+    pub fn forward_batch(&self, batch: &[&[u32]]) -> Result<Tensor> {
+        let cfg = &self.config;
+        let weights = &self.weights;
+        let b = batch.len();
+        if b == 0 || batch.iter().any(|row| row.is_empty()) {
+            fuel_ir::bail!("NomicBertModel: empty batch or empty sequence");
+        }
+        let seq = batch.iter().map(|row| row.len()).max().unwrap_or(0);
+        if seq > cfg.n_positions {
+            fuel_ir::bail!(
+                "NomicBertModel: seq {seq} > n_positions {}",
+                cfg.n_positions
+            );
+        }
+        if cfg.n_head * cfg.head_dim() != cfg.n_embd {
+            fuel_ir::bail!("n_head * head_dim must equal n_embd");
+        }
+        let mut ids = Vec::with_capacity(b * seq);
+        for row in batch {
+            ids.extend_from_slice(row);
+            ids.resize(ids.len() + seq - row.len(), 0);
+        }
+        let n = b * seq;
+
+        let word_emb = Tensor::from_f32(
+            weights.word_embedding.clone(),
+            Shape::from_dims(&[cfg.vocab_size, cfg.n_embd]),
+            &Device::cpu(),
+        )?;
+        let ids = word_emb.const_u32_like(ids, Shape::from_dims(&[n]))?;
+        let mut embeds = word_emb.index_select(0_usize, &ids)?;
+        if let Some(tte) = &weights.token_type_embedding {
+            let tte = word_emb.const_f32_like(
+                Arc::clone(tte),
+                Shape::from_dims(&[cfg.type_vocab_size, cfg.n_embd]),
+            )?;
+            let types = word_emb.const_u32_like(vec![0; n], Shape::from_dims(&[n]))?;
+            embeds = embeds.add(&tte.index_select(0_usize, &types)?)?;
+        }
+        let mut h = embeds
+            .reshape(Shape::from_dims(&[b, seq, cfg.n_embd]))?
+            .layer_norm_affine(
+                Arc::clone(&weights.embed_ln_gain),
+                Arc::clone(&weights.embed_ln_bias),
+                cfg.layer_norm_epsilon,
+            )?;
+
+        // A Bool `[batch, heads, seq, seq]` mask, true at padded KEYS.
+        let pad = if batch.iter().all(|row| row.len() == seq) {
+            None
+        } else {
+            // f32 flags: the CPU backend compares floats, not U32.
+            let flags: Vec<f32> = batch
+                .iter()
+                .flat_map(|row| (0..seq).map(|i| if i >= row.len() { 1.0 } else { 0.0 }))
+                .collect();
+            let shape = Shape::from_dims(&[b, 1, 1, seq]);
+            let flags = word_emb.const_f32_like(flags, shape.clone())?;
+            let one = word_emb.const_f32_like(vec![1.0_f32; n], shape)?;
+            Some(
+                flags
+                    .eq(&one)?
+                    .broadcast_to(Shape::from_dims(&[b, cfg.n_head, seq, seq]))?,
+            )
+        };
+        let mask = pad.as_ref().map_or(AttnMask::None, AttnMask::PaddedKeys);
+
+        let (rope_cos, rope_sin) =
+            h.rope_tables_const(cfg.rotary_emb_base, 0, seq, cfg.rotary_emb_dim());
+        for layer in &weights.layers {
+            h = self.apply_layer(&h, layer, &rope_cos, &rope_sin, mask)?;
         }
         Ok(h)
     }
@@ -353,7 +450,7 @@ impl NomicBertModel {
         let mut out = Vec::with_capacity(layer_ids.len());
         let mut next_capture = 0;
         for (idx, layer) in weights.layers.iter().enumerate() {
-            h = self.apply_layer(&h, layer, &rope_cos, &rope_sin, attention_mask)?;
+            h = self.apply_layer(&h, layer, &rope_cos, &rope_sin, attention_mask.into())?;
             if next_capture < layer_ids.len() && layer_ids[next_capture] == idx {
                 out.push(h.clone());
                 next_capture += 1;
@@ -368,7 +465,7 @@ impl NomicBertModel {
         layer: &NomicBertLayerWeights,
         rope_cos: &Tensor,
         rope_sin: &Tensor,
-        attention_mask: Option<&Tensor>,
+        attention_mask: AttnMask<'_>,
     ) -> Result<Tensor> {
         let cfg = &self.config;
         if cfg.prenorm {
@@ -410,7 +507,7 @@ impl NomicBertModel {
         layer: &NomicBertLayerWeights,
         rope_cos: &Tensor,
         rope_sin: &Tensor,
-        attention_mask: Option<&Tensor>,
+        attention_mask: AttnMask<'_>,
     ) -> Result<Tensor> {
         let cfg = &self.config;
         let dims = x.shape();
@@ -455,8 +552,11 @@ impl NomicBertModel {
         let scale = 1.0 / (head_dim as f64).sqrt();
         let scores = q_r.matmul(&k_r.transpose()?)?.mul_scalar(scale);
         let scores = match attention_mask {
-            None => scores,
-            Some(mask) => scores.broadcast_add(mask)?,
+            AttnMask::None => scores,
+            AttnMask::Additive(mask) => scores.broadcast_add(mask)?,
+            AttnMask::PaddedKeys(mask) => {
+                scores.masked_fill(mask, fuel_ir::Scalar::F32(f32::NEG_INFINITY))?
+            }
         };
         let probs = scores.softmax_last_dim()?;
         let ctx = probs.matmul(&v)?;
@@ -618,6 +718,215 @@ impl NomicBertWeights {
             embed_ln_bias,
             layers,
         })
+    }
+}
+
+// ---- GGUF encoder embeddings (ROADMAP row 173, slice 3) --------------------
+
+/// A Nomic-BERT encoder loaded from a GGUF file plus the pooling its metadata
+/// names.
+#[derive(Debug, Clone)]
+pub struct NomicBertGguf {
+    pub model: NomicBertModel,
+    pub pooling: Pooling,
+}
+
+impl NomicBertGguf {
+    /// Load a `nomic-bert`-architecture GGUF (nomic-embed-text v1 / v1.5).
+    /// Weights are dequantised to f32 at load; tensor names are llama.cpp's.
+    /// The file has no position table (RoPE), a fused `attn_qkv` and a gated
+    /// FFN (`ffn_up` times `silu(ffn_gate)`).
+    pub fn from_gguf<P: AsRef<std::path::Path>>(path: P) -> Result<Self> {
+        use fuel_loaders::quantized::gguf_mmap::MmapedContent;
+        let mc = MmapedContent::from_path(path)?;
+        let content = mc.content();
+        let md = &content.metadata;
+        let get = |k: &str| {
+            md.get(k).ok_or_else(|| {
+                fuel_ir::error::Error::Msg(format!("gguf metadata: missing key {k:?}"))
+            })
+        };
+        let arch = get("general.architecture")?.to_string()?;
+        if arch != "nomic-bert" {
+            fuel_ir::bail!(
+                "gguf nomic-bert: architecture {arch:?} is not supported (only \"nomic-bert\")"
+            );
+        }
+        if get("nomic-bert.attention.causal")?.to_bool()? {
+            fuel_ir::bail!("gguf nomic-bert: causal attention is not supported");
+        }
+        let u = |k: &str| -> Result<usize> { Ok(get(k)?.to_u32()? as usize) };
+        let h = u("nomic-bert.embedding_length")?;
+        let n_layer = u("nomic-bert.block_count")?;
+        let n_inner = u("nomic-bert.feed_forward_length")?;
+        let n_head = u("nomic-bert.attention.head_count")?;
+        let n_positions = u("nomic-bert.context_length")?;
+        let eps = get("nomic-bert.attention.layer_norm_epsilon")?.to_f32()? as f64;
+        let rope_base = get("nomic-bert.rope.freq_base")?.to_f32()? as f64;
+        let pooling = Pooling::from_gguf_code(get("nomic-bert.pooling_type")?.to_u32()?)?;
+
+        let data_off = content.tensor_data_offset as usize;
+        let load = |name: &str| -> Result<(Vec<f32>, Vec<usize>)> {
+            let info = content
+                .tensor_infos
+                .get(name)
+                .ok_or_else(|| content.missing_tensor_error(name))?;
+            let elems = info.shape.elem_count();
+            let len = elems / info.ggml_dtype.block_size() * info.ggml_dtype.type_size();
+            let bytes = mc.bytes_at(data_off + info.offset as usize, len)?;
+            let v = fuel_quantized::dequant_ggml_bytes(bytes, info.ggml_dtype, name)?;
+            Ok((v, info.shape.dims().to_vec()))
+        };
+        let vec_of = |name: &str, n: usize| -> Result<Arc<[f32]>> {
+            let (v, _) = load(name)?;
+            if v.len() != n {
+                fuel_ir::bail!(
+                    "gguf nomic-bert: {name:?} has {} elements, expected {n}",
+                    v.len()
+                );
+            }
+            Ok(Arc::from(v))
+        };
+        // [out, in] in the file; `x @ w` wants [in, out].
+        let linear = |name: &str, out_f: usize, in_f: usize| -> Result<WeightStorage> {
+            let (flat, dims) = load(name)?;
+            if dims != [out_f, in_f] {
+                fuel_ir::bail!(
+                    "gguf nomic-bert: {name:?} has dims {dims:?}, expected [{out_f}, {in_f}]"
+                );
+            }
+            let mut out = vec![0.0_f32; flat.len()];
+            for i in 0..out_f {
+                for j in 0..in_f {
+                    out[j * out_f + i] = flat[i * in_f + j];
+                }
+            }
+            Ok(WeightStorage::F32(Arc::from(out)))
+        };
+
+        let (word, wdims) = load("token_embd.weight")?;
+        let vocab = *wdims.first().ok_or_else(|| {
+            fuel_ir::error::Error::Msg("gguf nomic-bert: token_embd has no dims".into())
+        })?;
+        if word.len() != vocab * h {
+            fuel_ir::bail!(
+                "gguf nomic-bert: token_embd has {} elements, expected {}",
+                word.len(),
+                vocab * h
+            );
+        }
+        let (types, tdims) = load("token_types.weight")?;
+        let type_vocab_size = *tdims.first().unwrap_or(&0);
+        if type_vocab_size == 0 || types.len() != type_vocab_size * h {
+            fuel_ir::bail!("gguf nomic-bert: token_types has dims {tdims:?}");
+        }
+        let mut layers = Vec::with_capacity(n_layer);
+        for i in 0..n_layer {
+            let p = format!("blk.{i}");
+            layers.push(NomicBertLayerWeights {
+                wqkv: linear(&format!("{p}.attn_qkv.weight"), 3 * h, h)?,
+                wqkv_bias: None,
+                out_proj: linear(&format!("{p}.attn_output.weight"), h, h)?,
+                out_proj_bias: None,
+                norm1_gain: vec_of(&format!("{p}.attn_output_norm.weight"), h)?,
+                norm1_bias: vec_of(&format!("{p}.attn_output_norm.bias"), h)?,
+                fc11: linear(&format!("{p}.ffn_up.weight"), n_inner, h)?,
+                fc11_bias: None,
+                fc12: linear(&format!("{p}.ffn_gate.weight"), n_inner, h)?,
+                fc12_bias: None,
+                fc2: linear(&format!("{p}.ffn_down.weight"), h, n_inner)?,
+                fc2_bias: None,
+                norm2_gain: vec_of(&format!("{p}.layer_output_norm.weight"), h)?,
+                norm2_bias: vec_of(&format!("{p}.layer_output_norm.bias"), h)?,
+            });
+        }
+        Ok(Self {
+            model: NomicBertModel {
+                config: NomicBertConfig {
+                    vocab_size: vocab,
+                    n_embd: h,
+                    n_head,
+                    n_layer,
+                    n_inner,
+                    n_positions,
+                    type_vocab_size,
+                    layer_norm_epsilon: eps,
+                    rotary_emb_fraction: 1.0,
+                    rotary_emb_base: rope_base,
+                    rotary_emb_interleaved: false,
+                    qkv_proj_bias: false,
+                    mlp_fc1_bias: false,
+                    mlp_fc2_bias: false,
+                    activation: NomicBertActivation::SwiGlu,
+                    prenorm: false,
+                },
+                weights: NomicBertWeights {
+                    word_embedding: Arc::from(word),
+                    token_type_embedding: Some(Arc::from(types)),
+                    embed_ln_gain: vec_of("token_embd_norm.weight", h)?,
+                    embed_ln_bias: vec_of("token_embd_norm.bias", h)?,
+                    layers,
+                },
+            },
+            pooling,
+        })
+    }
+
+    /// Embed ONE sequence of token ids (special tokens included by the caller):
+    /// forward, pool per [`Self::pooling`], then L2-normalise.
+    pub fn embed(&self, token_ids: &[u32]) -> Result<Vec<f32>> {
+        let mut out = self.embed_batch(&[token_ids])?;
+        out.pop()
+            .ok_or_else(|| fuel_ir::error::Error::Msg("NomicBertGguf::embed: no output".into()))
+    }
+
+    /// [`Self::embed`] over several sequences in one padded forward pass.
+    /// Pooling reads only each row's own positions.
+    pub fn embed_batch(&self, batch: &[&[u32]]) -> Result<Vec<Vec<f32>>> {
+        let cfg = &self.model.config;
+        if let Some(id) = batch
+            .iter()
+            .flat_map(|row| row.iter())
+            .find(|&&id| id as usize >= cfg.vocab_size)
+        {
+            fuel_ir::bail!(
+                "NomicBertGguf: token id {id} is outside the vocabulary of {}",
+                cfg.vocab_size
+            );
+        }
+        let h = cfg.n_embd;
+        let hidden = self.model.forward_batch(batch)?.realize_f32();
+        let seq = batch.iter().map(|row| row.len()).max().unwrap_or(0);
+        if hidden.len() != batch.len() * seq * h {
+            fuel_ir::bail!(
+                "NomicBertGguf: forward returned {} floats, expected {}",
+                hidden.len(),
+                batch.len() * seq * h
+            );
+        }
+        batch
+            .iter()
+            .zip(hidden.chunks_exact(seq * h))
+            .map(|(row, states)| pool(self.pooling, &states[..row.len() * h], h))
+            .collect()
+    }
+}
+
+impl EmbeddingModel for NomicBertGguf {
+    fn embed_batch(&self, batch: &[&[u32]]) -> Result<Vec<Vec<f32>>> {
+        NomicBertGguf::embed_batch(self, batch)
+    }
+
+    fn hidden_size(&self) -> usize {
+        self.model.config.n_embd
+    }
+
+    fn max_position(&self) -> usize {
+        self.model.config.n_positions
+    }
+
+    fn pooling(&self) -> Pooling {
+        self.pooling
     }
 }
 
@@ -903,6 +1212,39 @@ mod tests {
             max_diff > 1e-6,
             "zeroing fc12 (gate) must alter output (SwiGLU MLP zeroed out), max_diff = {max_diff}"
         );
+    }
+
+    /// A padded batch equals the rows run alone. The control shows that padding
+    /// IS visible to this fixture when it is not masked.
+    #[test]
+    fn padded_batch_matches_single_rows() {
+        let cfg = tiny_cfg();
+        let model = NomicBertModel {
+            weights: tiny_weights(&cfg),
+            config: cfg,
+        };
+        let long: &[u32] = &[1, 2, 3, 4, 5];
+        let short: &[u32] = &[7, 2];
+        let batch = model.forward_batch(&[long, short]).unwrap().realize_f32();
+        let one = model.forward(long, None, None).unwrap().realize_f32();
+        let two = model.forward(short, None, None).unwrap().realize_f32();
+        fuel_tensor::test_utils::assert_allclose_f32(&batch[..one.len()], &one, 1e-5, 1e-5);
+        let row1 = &batch[one.len()..one.len() + two.len()];
+        fuel_tensor::test_utils::assert_allclose_f32(row1, &two, 1e-5, 1e-5);
+
+        let unmasked = model
+            .forward(&[7, 2, 0, 0, 0], None, None)
+            .unwrap()
+            .realize_f32();
+        let gap = unmasked
+            .iter()
+            .zip(&two)
+            .map(|(a, b)| (a - b).abs())
+            .fold(0.0_f32, f32::max);
+        assert!(gap > 1e-3, "padding is invisible to this fixture: {gap}");
+
+        assert!(model.forward_batch(&[]).is_err());
+        assert!(model.forward_batch(&[long, &[]]).is_err());
     }
 
     /// Interleaved-RoPE variant runs end-to-end with finite output.
