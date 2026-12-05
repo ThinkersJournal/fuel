@@ -8650,6 +8650,8 @@ impl VulkanBackend {
             fuel_ir::bail!("gather_bytes b1: n_out ({n_out}) must be a multiple of 4",);
         }
 
+        self.decline_oob_index_read("gather", indices, n_out, source_shape[dim])?;
+
         // Pack shape_buf: source_shape + output_shape.
         let mut sd: Vec<u32> = Vec::with_capacity(2 * rank);
         for &d in source_shape {
@@ -9647,7 +9649,35 @@ impl VulkanBackend {
             .take(count)
             .map(|c| u32::from_le_bytes(*c))
             .collect();
+        if words.len() < count {
+            fuel_ir::bail!(
+                "index buffer holds {} values, {count} are needed",
+                words.len()
+            );
+        }
         Ok(words.iter().any(|&i| i as usize >= bound).then_some(words))
+    }
+
+    /// GAP-415: an out-of-range index READ is declined before it is dispatched
+    /// (KISS-OPS-6.11-0004/-0015). Reads the first `count` U32 values of `indices` back (one flush and
+    /// wait per call).
+    fn decline_oob_index_read(
+        &self,
+        op: &'static str,
+        indices: &VulkanStorageBytes,
+        count: usize,
+        bound: usize,
+    ) -> fuel_ir::Result<()> {
+        let Some(ids) = self.indices_if_any_oob(indices, count, bound)? else {
+            return Ok(());
+        };
+        let index = ids.iter().map(|&i| i as usize).find(|&i| i >= bound);
+        Err(fuel_ir::Error::InvalidIndex {
+            op,
+            index: index.unwrap_or(bound),
+            size: bound,
+        }
+        .bt())
     }
 
     /// Storage buffers holding only the entries an in-range scatter keeps: `ids`, and `src` as bytes.
@@ -12222,6 +12252,8 @@ impl VulkanBackend {
             );
         }
 
+        self.decline_oob_index_read("index_select", ids, n_indices, source_dim_size)?;
+
         #[repr(C)]
         #[derive(Clone, Copy, bytemuck::NoUninit)]
         struct IParams {
@@ -12431,6 +12463,8 @@ impl VulkanBackend {
                 need_bytes,
             );
         }
+
+        self.decline_oob_index_read("index_select", ids, n_indices, source_dim_size)?;
 
         #[repr(C)]
         #[derive(Clone, Copy, bytemuck::NoUninit)]

@@ -447,3 +447,67 @@ fn vulkan_index_add_and_scatter_add_skip_an_oob_write() {
         "no non-CPU Vulkan adapter found (GAP-157: absence is a failure, not a pass)"
     );
 }
+
+/// The backend methods themselves decline an out-of-range READ, so calling them without the dispatch
+/// table behaves the same. `gather` uses a source declared as 3 elements inside an allocation of 4.
+#[test]
+fn vulkan_backend_read_methods_decline_oob() {
+    fuel_test_support::require_gpu_run_lock();
+    let mut ran = 0;
+    for (idx, name, kind) in &VulkanBackend::list_devices().expect("list_devices") {
+        if kind == "cpu" {
+            continue;
+        }
+        let be = Arc::new(
+            VulkanBackend::with_selection(DeviceSelection::Index(*idx))
+                .unwrap_or_else(|e| panic!("open adapter {name:?}: {e:?}")),
+        );
+        let up = |b: &[u8]| be.upload_bytes_handle(b).expect("upload");
+        let src = up(bytemuck::cast_slice(&[1.0f32, 2.0, 3.0, 4.0]));
+        let ids = up(bytemuck::cast_slice(&[0u32, 1, 3, 2]));
+        let out = || be.alloc_bytes_handle(32).expect("alloc");
+        expect_declined(
+            be.gather_bytes(&src, &ids, &mut out(), &[3], &[4], 0, 4),
+            "gather",
+            3,
+            3,
+            name,
+        );
+        expect_declined(
+            be.index_select_f32_bytes(&src, &ids, &mut out(), 1, 3, 4, 1),
+            "index_select",
+            3,
+            3,
+            name,
+        );
+        let half = up(&[0u8; 12]);
+        expect_declined(
+            be.index_select_f16_bytes(&half, &ids, &mut out(), 1, 3, 4, 1),
+            "index_select",
+            3,
+            3,
+            name,
+        );
+        expect_declined(
+            be.index_select_bf16_bytes(&half, &ids, &mut out(), 1, 3, 4, 2),
+            "index_select",
+            3,
+            3,
+            name,
+        );
+        let double = up(&[0u8; 32]);
+        expect_declined(
+            be.index_select_f64_bytes(&double, &ids, &mut out(), 1, 3, 4, 1),
+            "index_select",
+            3,
+            3,
+            name,
+        );
+        println!("OOB adapter {name:?} backend reads: declined");
+        ran += 1;
+    }
+    assert!(
+        ran > 0,
+        "no non-CPU Vulkan adapter found (GAP-157: absence is a failure, not a pass)"
+    );
+}
