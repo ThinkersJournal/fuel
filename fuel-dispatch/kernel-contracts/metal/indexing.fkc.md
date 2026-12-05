@@ -34,8 +34,9 @@ the importer reads only the ` ```fkc ` blocks.
 ## index_select  (slice gather along dim with a rank-1 index tensor)
 
 Pick slices from a source tensor along `dim` using an index tensor, one output slice per index:
-`output[tid] = input[left*dimsz*right + id*right + right_off]` with `id` clamped to `[0, dim-1]`
-and the sentinel max-value id writing 0 (a negative id clamps to the last element). The index tensor must be contiguous (the backend
+`output[tid] = input[left*dimsz*right + id*right + right_off]`, with the sentinel max-value id
+writing 0. The backend declines any other id outside `[0, dim-1]` with `InvalidIndex`, reading the
+ids on the host before dispatch. The index tensor must be contiguous (the backend
 enforces this, `storage.rs:1589-1654`). The source supports a `contiguous` flag: when false, the
 source element is addressed through `get_strided_index(src_i, src_dims, src_strides)`, so the
 source may carry arbitrary / non-contiguous strides; when true the source is walked as dense.
@@ -72,7 +73,7 @@ accept:
     variant: IndexSelect          # OpParams::IndexSelect (kernel.rs:413)
     fields:
       outer_count:     { kind: usize, note: "left_size; dims before `dim`" }
-      source_dim_size: { kind: usize, note: "src_dim_size; index clamp bound" }
+      source_dim_size: { kind: usize, note: "src_dim_size; ids at or above it are declined" }
       n_indices:       { kind: usize, note: "ids_size; == output `dim` length" }
       inner_count:     { kind: usize, note: "right_size; dims after `dim`" }
 

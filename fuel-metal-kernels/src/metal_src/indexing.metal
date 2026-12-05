@@ -64,7 +64,7 @@ METAL_FUNC void index(
     if (input_ids[id_i] == max_value<INDEX_TYPENAME>() || src_dim_size == 0) {
       output[tid] = static_cast<TYPENAME>(0);
     } else {
-      // Clamp as size_t, so that a negative id clamps to the last element too.
+      // The backend declines such ids; the clamp keeps the read inside the source.
       const size_t input_i = min(static_cast<size_t>(input_ids[id_i]), src_dim_size - 1);
       const size_t right_rank_i = tid % right_size;
       const size_t left_rank_i = tid / right_size / ids_size;
