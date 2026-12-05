@@ -1,6 +1,6 @@
 # GAP-415: a typed decline for out-of-range CUDA `index_select` / `gather` reads
 
-Status: BUILT for graph realize (option C, see the last section); captured replay not covered. Date: 2026-12-04. Owner: Fuel 1.
+Status: BUILT for graph realize (option C, see the last section); other index paths are not yet covered (see GAP-415 in `docs/gaps.md`). Date: 2026-12-04. Owner: Fuel 1.
 
 ## Facts (read at branch head, baracuda alpha.249)
 - The published `baracuda-kernels` has `IndexBoundsPlan`: `run` enqueues a count of indices outside `[0, bound)` into a device `u32`; `check` synchronises the stream, reads it and returns `Error::IndexOutOfRange`. It reads only the index buffer.
@@ -21,7 +21,7 @@ C. B is rejected (a silent result is the defect being fixed). A is the fallback 
 
 ## Seam, first read
 - `execute_compiled_with_wait_hint` (`fuel-dispatch/src/compiled.rs`) calls the `KernelRef` with `(inputs, outputs, layouts, params)`; nothing per-run reaches it.
-- The pipelined executor already has one realize-end drain over active CUDA devices (`pipelined::sync_active_cuda_devices`): the natural place for C's check. Not yet read: mid-walk host readbacks (cross-device `Copy`/`Move`), which also consume results and need the same check.
+- The pipelined executor already has one realize-end drain over active CUDA devices (`pipelined::sync_active_cuda_devices`): the natural place for C's check. Mid-walk cross-device `Copy`/`Move` also consume results and need the same check.
 - Two threads realizing on one device share its stream, so the word must belong to the run, not the device.
 
 ## Built (2026-12-04)
