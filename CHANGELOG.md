@@ -3,6 +3,10 @@ This documents the main changes to the `fuel` workspace.
 
 > **0.42.0 is not a `main` version.** It is reserved for a seam-only crates.io release (`fuel-kernel-seam-types` and `fuel-kernel-seam` on `unpopped-vocab` ^0.43.2) cut from the branch `seam-vocab-043`. Versions on `main` go 0.41.x, then 0.43.0 (the vocabulary bump); do not stamp 0.42.0 on `main`.
 
+## v0.79.0 - 2026-12-05 (PM-allocated; **BREAKING**: dependency batch, dependency types appear in public items; written by pm-assist from the PR body)
+
+- **Dependencies (BREAKING):** baracuda `0.1.0-alpha.249` to `alpha.250`, `baracuda-cuda-seam` 0.67 to 0.68, `fireline-grammar` / `fireline-synth` `~0.15` to `~0.16`, `unpopped-vocab` `~0.67` to `~0.68`, `vulkane` 0.36 to 0.40. Manifests and `Cargo.lock` only.
+
 ## v0.78.1 - 2026-12-05 (PM-allocated; transfer-cost probe measures small copies and takes the fastest sample; written by pm-assist from the PR body)
 
 - **Row 176:** the transfer-cost calibration probe's smallest size is now 64 B (was 64 KiB), sizes below 64 MiB take 15 samples (was 3), and each point is the fastest sample, not the median.
