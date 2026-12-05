@@ -219,7 +219,7 @@ Contiguize, except `strided_copy*` which take an explicit `src_offset`).
 - **dtypes:** f32, f16 (data move), bf16 (packed-u32 pair-thread, requires
   `inner % 2 == 0`), f64.
 - **input layout:** input **contiguous** (flattened outer/axis/inner); `ids` U32.
-  Out-of-range index clamped to `axis_in-1`.
+  Out-of-range index declined with `InvalidIndex`.
 - **op_params:** `out_size`, `outer`, `axis_out`(=len ids), `inner`, `axis_in`, pad×3.
 - **output:** dtype=input; `dim` resized to len(ids); contiguous.
 - **source:** `index_select.slang:30`; `index_select_bf16.slang:28`; wrappers

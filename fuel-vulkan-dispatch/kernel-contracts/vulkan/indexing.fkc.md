@@ -67,7 +67,7 @@ accept:
       dtypes: [U32]
       layout: { contiguous: required, strided: rejected, broadcast_stride0: rejected, start_offset: rejected, reverse_strides: rejected }
       rank: 1
-      shape_constraint: "notes: length axis_out; an index >= axis_in is CLAMPED to axis_in-1 (no error)"
+      shape_constraint: "notes: length axis_out; an index >= axis_in is declined with InvalidIndex"
   op_params:
     variant: IndexSelect          # OpParams::IndexSelect (primitive namespace; §3.7)
     fields:
@@ -142,7 +142,7 @@ accept:
       dtypes: [U32]
       layout: { contiguous: required, strided: rejected, broadcast_stride0: rejected, start_offset: rejected, reverse_strides: rejected }
       rank: 1
-      shape_constraint: "notes: length axis_out; an index >= axis_in is CLAMPED to axis_in-1 (no error)"
+      shape_constraint: "notes: length axis_out; an index >= axis_in is declined with InvalidIndex"
   op_params:
     variant: IndexSelect          # OpParams::IndexSelect (primitive namespace; §3.7)
     fields:
@@ -217,7 +217,7 @@ accept:
       dtypes: [U32]
       layout: { contiguous: required, strided: rejected, broadcast_stride0: rejected, start_offset: rejected, reverse_strides: rejected }
       rank: 1
-      shape_constraint: "notes: length axis_out; an index >= axis_in is CLAMPED to axis_in-1 (no error)"
+      shape_constraint: "notes: length axis_out; an index >= axis_in is declined with InvalidIndex"
   op_params:
     variant: IndexSelect          # OpParams::IndexSelect (primitive namespace; §3.7)
     fields:
@@ -290,7 +290,7 @@ accept:
       dtypes: [U32]
       layout: { contiguous: required, strided: rejected, broadcast_stride0: rejected, start_offset: rejected, reverse_strides: rejected }
       rank: 1
-      shape_constraint: "notes: length axis_out; an index >= axis_in is CLAMPED to axis_in-1 (no error)"
+      shape_constraint: "notes: length axis_out; an index >= axis_in is declined with InvalidIndex"
   op_params:
     variant: IndexSelect          # OpParams::IndexSelect (primitive namespace; §3.7)
     fields:
@@ -640,8 +640,7 @@ into the output at that multi-index. `base` and `src` share rank-N and agree on 
 is implemented as a **bounded compare-and-swap on `uint`** (the f32 bits) — under extreme contention
 the 1000-iteration CAS loop may **drop a value**, and concurrent FP accumulation order is
 scheduler-dependent, so this kernel is **nondeterministic** (run-to-run variation possible). `dim <
-rank`, per-axis agreement, and byte lengths are validated by the wrapper; the kernel applies no
-bounds clamp on index values (caller pre-validates). Duplicate index values accumulate into the same
+rank`, per-axis agreement, and byte lengths are validated by the wrapper; an out-of-range write is skipped and returns Ok. Duplicate index values accumulate into the same
 destination. Output is **F32**, contiguous, shape == base, base-seeded then atomically accumulated.
 Contiguous, offset-0 only. Source `scatter_add_f32.slang:46`; wrapper
 `fuel-vulkan-backend/src/lib.rs:5965`.
@@ -666,7 +665,7 @@ accept:
       dtypes: [U32]
       layout: { contiguous: required, strided: rejected, broadcast_stride0: rejected, start_offset: rejected, reverse_strides: rejected }
       rank: 1..=8
-      shape_constraint: "same_as=src"   # indices.shape == src_shape; index value is the dim coordinate; no bounds clamp
+      shape_constraint: "same_as=src"   # indices.shape == src_shape; index value is the dim coordinate; an out-of-range write is skipped and returns Ok
     - name: src
       dtypes: [F32]
       layout: { contiguous: required, strided: rejected, broadcast_stride0: rejected, start_offset: rejected, reverse_strides: rejected }
@@ -723,8 +722,8 @@ atomically `out[dest(p)] += src[p]` with the `dim` coordinate of `dest` taken fr
 **F64** computed with a **`u64` compare-and-swap**. Requires the Vulkan device to advertise
 `shaderInt64` plus 64-bit atomics and f64 support. The bounded 1000-iteration CAS loop may **drop a
 value** under extreme contention and the atomic order is scheduler-dependent, so the kernel is
-**nondeterministic**. `dim < rank`, per-axis agreement, and byte lengths are validated; no index
-bounds clamp. Output is **F64**, contiguous, shape == base, base-seeded then atomically accumulated.
+**nondeterministic**. `dim < rank`, per-axis agreement, and byte lengths are validated; an out-of-range
+write is skipped and returns Ok. Output is **F64**, contiguous, shape == base, base-seeded then atomically accumulated.
 Contiguous, offset-0 only. Source `scatter_add_f32.slang:46` (f64 variant); wrapper
 `scatter_add_f64_bytes` `fuel-vulkan-backend/src/lib.rs:5676`.
 
@@ -748,7 +747,7 @@ accept:
       dtypes: [U32]
       layout: { contiguous: required, strided: rejected, broadcast_stride0: rejected, start_offset: rejected, reverse_strides: rejected }
       rank: 1..=8
-      shape_constraint: "same_as=src"   # indices.shape == src_shape; index value is the dim coordinate; no bounds clamp
+      shape_constraint: "same_as=src"   # indices.shape == src_shape; index value is the dim coordinate; an out-of-range write is skipped and returns Ok
     - name: src
       dtypes: [F64]
       layout: { contiguous: required, strided: rejected, broadcast_stride0: rejected, start_offset: rejected, reverse_strides: rejected }
@@ -804,8 +803,8 @@ accumulator**: the destination half-word and `src[p]` are widened to f32, added,
 bf16 on the atomic store via a **sub-word compare-and-swap** (the kernel atomically RMWs the 16-bit
 lane inside its enclosing u32 word). Wrapper pre-inits out from `base`. The bounded 1000-iteration CAS
 loop may **drop a value** under extreme contention and the atomic order is scheduler-dependent, so the
-kernel is **nondeterministic**. `dim < rank`, per-axis agreement, and byte lengths are validated; no
-index bounds clamp. Output is **BF16**, contiguous, shape == base, base-seeded then atomically
+kernel is **nondeterministic**. `dim < rank`, per-axis agreement, and byte lengths are validated; an
+out-of-range write is skipped and returns Ok. Output is **BF16**, contiguous, shape == base, base-seeded then atomically
 accumulated. Contiguous, offset-0 only. Source `scatter_add_f32.slang:46` (sub-word variant); wrapper
 `scatter_add_subword_bytes` `fuel-vulkan-backend/src/lib.rs:5843`.
 
@@ -829,7 +828,7 @@ accept:
       dtypes: [U32]
       layout: { contiguous: required, strided: rejected, broadcast_stride0: rejected, start_offset: rejected, reverse_strides: rejected }
       rank: 1..=8
-      shape_constraint: "same_as=src"   # indices.shape == src_shape; index value is the dim coordinate; no bounds clamp
+      shape_constraint: "same_as=src"   # indices.shape == src_shape; index value is the dim coordinate; an out-of-range write is skipped and returns Ok
     - name: src
       dtypes: [BF16]
       layout: { contiguous: required, strided: rejected, broadcast_stride0: rejected, start_offset: rejected, reverse_strides: rejected }
@@ -885,7 +884,7 @@ accumulator** (widen the destination half-word + `src[p]` to f32, add, narrow on
 **sub-word compare-and-swap** RMW of the 16-bit lane. Wrapper pre-inits out from `base`. The bounded
 1000-iteration CAS loop may **drop a value** under extreme contention and the atomic order is
 scheduler-dependent, so the kernel is **nondeterministic**. `dim < rank`, per-axis agreement, and byte
-lengths are validated; no index bounds clamp. Output is **F16**, contiguous, shape == base, base-seeded
+lengths are validated; an out-of-range write is skipped and returns Ok. Output is **F16**, contiguous, shape == base, base-seeded
 then atomically accumulated. Contiguous, offset-0 only. Source `scatter_add_f32.slang:46` (sub-word
 variant); wrapper `scatter_add_subword_bytes` `fuel-vulkan-backend/src/lib.rs:5843`.
 
@@ -909,7 +908,7 @@ accept:
       dtypes: [U32]
       layout: { contiguous: required, strided: rejected, broadcast_stride0: rejected, start_offset: rejected, reverse_strides: rejected }
       rank: 1..=8
-      shape_constraint: "same_as=src"   # indices.shape == src_shape; index value is the dim coordinate; no bounds clamp
+      shape_constraint: "same_as=src"   # indices.shape == src_shape; index value is the dim coordinate; an out-of-range write is skipped and returns Ok
     - name: src
       dtypes: [F16]
       layout: { contiguous: required, strided: rejected, broadcast_stride0: rejected, start_offset: rejected, reverse_strides: rejected }
@@ -993,7 +992,7 @@ accept:
       dtypes: [U32]
       layout: { contiguous: required, strided: rejected, broadcast_stride0: rejected, start_offset: rejected, reverse_strides: rejected }
       rank: 1
-      shape_constraint: "notes: length n_indices; index value is the base axis coordinate; no bounds clamp"
+      shape_constraint: "notes: length n_indices; index value is the base axis coordinate; an out-of-range write is skipped and returns Ok"
     - name: src
       dtypes: [F32]
       layout: { contiguous: required, strided: rejected, broadcast_stride0: rejected, start_offset: rejected, reverse_strides: rejected }
@@ -1051,7 +1050,7 @@ copies `base` → `out`, then atomically `out[..., indices[i], ...] += src[..., 
 computed with a **`u64` compare-and-swap** (needs `shaderInt64` + 64-bit atomics + f64). The bounded
 1000-iteration CAS loop may **drop a value** under extreme contention and the order is
 scheduler-dependent, so the kernel is **nondeterministic**. Index tensor is rank-1 `U32`, length
-`n_indices`; no index bounds clamp. Output is **F64**, contiguous, shape == base, base-seeded then
+`n_indices`; an out-of-range write is skipped and returns Ok. Output is **F64**, contiguous, shape == base, base-seeded then
 atomically accumulated. Contiguous, offset-0 only. Source `index_add_f32.slang:33` (f64 variant);
 wrapper `index_add_bytes_impl` `fuel-vulkan-backend/src/lib.rs:6263`.
 
@@ -1075,7 +1074,7 @@ accept:
       dtypes: [U32]
       layout: { contiguous: required, strided: rejected, broadcast_stride0: rejected, start_offset: rejected, reverse_strides: rejected }
       rank: 1
-      shape_constraint: "notes: length n_indices; index value is the base axis coordinate; no bounds clamp"
+      shape_constraint: "notes: length n_indices; index value is the base axis coordinate; an out-of-range write is skipped and returns Ok"
     - name: src
       dtypes: [F64]
       layout: { contiguous: required, strided: rejected, broadcast_stride0: rejected, start_offset: rejected, reverse_strides: rejected }
@@ -1133,7 +1132,7 @@ I/O computed with an **f32 accumulator**: each destination half-word and the `sr
 to f32, added, and narrowed back to bf16 on the atomic store via a **sub-word compare-and-swap** RMW
 of the 16-bit lane. The bounded 1000-iteration CAS loop may **drop a value** under extreme contention
 and the order is scheduler-dependent, so the kernel is **nondeterministic**. Index tensor is rank-1
-`U32`, length `n_indices`; no index bounds clamp. Output is **BF16**, contiguous, shape == base,
+`U32`, length `n_indices`; an out-of-range write is skipped and returns Ok. Output is **BF16**, contiguous, shape == base,
 base-seeded then atomically accumulated. Contiguous, offset-0 only. Source `index_add_f32.slang:33`
 (sub-word variant); wrapper `index_add_bytes_impl` `fuel-vulkan-backend/src/lib.rs:6263`.
 
@@ -1157,7 +1156,7 @@ accept:
       dtypes: [U32]
       layout: { contiguous: required, strided: rejected, broadcast_stride0: rejected, start_offset: rejected, reverse_strides: rejected }
       rank: 1
-      shape_constraint: "notes: length n_indices; index value is the base axis coordinate; no bounds clamp"
+      shape_constraint: "notes: length n_indices; index value is the base axis coordinate; an out-of-range write is skipped and returns Ok"
     - name: src
       dtypes: [BF16]
       layout: { contiguous: required, strided: rejected, broadcast_stride0: rejected, start_offset: rejected, reverse_strides: rejected }
@@ -1214,7 +1213,7 @@ copies `base` → `out`, then atomically accumulates `src` rows at the indexed p
 I/O computed with an **f32 accumulator** (widen the destination half-word + `src` to f32, add, narrow
 on store) via a **sub-word compare-and-swap** RMW of the 16-bit lane. The bounded 1000-iteration CAS
 loop may **drop a value** under extreme contention and the order is scheduler-dependent, so the kernel
-is **nondeterministic**. Index tensor is rank-1 `U32`, length `n_indices`; no index bounds clamp.
+is **nondeterministic**. Index tensor is rank-1 `U32`, length `n_indices`; an out-of-range write is skipped and returns Ok.
 Output is **F16**, contiguous, shape == base, base-seeded then atomically accumulated. Contiguous,
 offset-0 only. Source `index_add_f32.slang:33` (sub-word variant); wrapper `index_add_bytes_impl`
 `fuel-vulkan-backend/src/lib.rs:6263`.
@@ -1239,7 +1238,7 @@ accept:
       dtypes: [U32]
       layout: { contiguous: required, strided: rejected, broadcast_stride0: rejected, start_offset: rejected, reverse_strides: rejected }
       rank: 1
-      shape_constraint: "notes: length n_indices; index value is the base axis coordinate; no bounds clamp"
+      shape_constraint: "notes: length n_indices; index value is the base axis coordinate; an out-of-range write is skipped and returns Ok"
     - name: src
       dtypes: [F16]
       layout: { contiguous: required, strided: rejected, broadcast_stride0: rejected, start_offset: rejected, reverse_strides: rejected }

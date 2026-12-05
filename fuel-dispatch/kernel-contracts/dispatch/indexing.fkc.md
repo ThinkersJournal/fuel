@@ -127,8 +127,7 @@ key is `[data, U32, data]`. **Per-backend coverage:** CPU dtypes
 `f32, f64, bf16, f16, u32, u8, i16, i32, i64`, **contiguous-only** (`dispatch.rs:4550`); CU
 `f32, f64, i32`, **contiguous-only** (default caps, `baracuda_dispatch.rs:2488`); VK `f32`
 (+ `f16/bf16/f64` gated), **contiguous-only** (byte-level, `vulkan_dispatch.rs:4435`). All three
-backends are contiguous-only for this op. Out-of-bounds index behavior is backend-specific (CPU errors;
-the Vulkan shader clamps to `axis_in-1` — see the per-backend bundle); the dispatch-layer CPU contract
+backends are contiguous-only for this op. An out-of-range index is declined (see the per-backend bundles); the dispatch-layer CPU contract
 errors on OOB (never panic, never silent clamp). Output is the **same dtype as the source**, contiguous
 row-major, fully overwritten. Offset-0 only.
 
@@ -193,7 +192,7 @@ precision:
   max_relative: ~
   max_absolute: ~
   audited: true
-  notes: "exact byte-for-byte copy of selected slices; no arithmetic, bit-identical across any hardware. CPU errors on OOB index (VK sibling clamps to axis_in-1)."
+  notes: "exact byte-for-byte copy of selected slices; no arithmetic, bit-identical across any hardware. CPU errors on OOB index; the VK sibling declines with InvalidIndex."
 
 determinism: bitwise
 ```
@@ -208,9 +207,8 @@ unraveled against `output_shape`); rank equality and the per-axis agreement
 (`source_shape[d] == output_shape[d]` for `d != dim`) are validated. The key is `[data, U32, data]`.
 **Per-backend coverage:** CPU dtypes `f32, f64, bf16, f16, u32, u8, i16, i32, i64`, **contiguous-only**
 (`dispatch.rs:4551`); CU `f32, f64, i32`, **contiguous-only** (`baracuda_dispatch.rs:2492`); VK `f32`
-(+ `f16/bf16/f64/u8/u32` gated), **contiguous-only** (byte-level, `vulkan_dispatch.rs:4584`). OOB index
-behavior is backend-specific (CPU errors; the Vulkan byte-width gather applies **no bounds clamp** and
-relies on the caller to pre-validate — see the per-backend bundle); the dispatch-layer CPU contract
+(+ `f16/bf16/f64/u8/u32` gated), **contiguous-only** (byte-level, `vulkan_dispatch.rs:4584`). An out-of-range index is
+declined (see the per-backend bundles); the dispatch-layer CPU contract
 errors on an index `≥ source_shape[dim]`. Output is the **same dtype as the source**, contiguous
 row-major (shape == `output_shape`), fully overwritten. Offset-0 only.
 
@@ -274,7 +272,7 @@ precision:
   max_relative: ~
   max_absolute: ~
   audited: true
-  notes: "exact byte-for-byte gather copy; no arithmetic, bit-identical across any hardware. CPU errors on OOB index (VK sibling applies no bounds clamp)."
+  notes: "exact byte-for-byte gather copy; no arithmetic, bit-identical across any hardware. CPU errors on OOB index; the VK sibling declines with InvalidIndex."
 
 determinism: bitwise
 ```

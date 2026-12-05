@@ -1494,10 +1494,10 @@ impl MetalStorage {
         Ok(Self::new(buffer, self.device.clone(), dst_el, self.dtype))
     }
 
-    /// Declines a `gather` id outside the source's `size` along `dim`, as the
+    /// Declines a `gather` or `index_select` id outside the source's `size` along `dim`, as the
     /// CPU backend does. The id type's maximum is the "write zero" marker. The
     /// ids are read on the host, which waits for queued work.
-    fn check_gather_ids(&self, ids_l: &Layout, size: usize) -> Result<()> {
+    fn check_index_ids(&self, op: &'static str, ids_l: &Layout, size: usize) -> Result<()> {
         let start = ids_l.start_offset();
         let range = start..start + ids_l.shape().elem_count();
         let bad = match self.dtype {
@@ -1513,15 +1513,10 @@ impl MetalStorage {
                 .iter()
                 .find(|&&i| i != i64::MAX && i as usize >= size)
                 .map(|&i| i as usize),
-            other => fuel_ir::bail!("Metal gather ids should be u8/u32/i64, got {other:?}"),
+            other => fuel_ir::bail!("Metal {op} ids should be u8/u32/i64, got {other:?}"),
         };
         match bad {
-            Some(index) => Err(Error::InvalidIndex {
-                index,
-                size,
-                op: "gather",
-            }
-            .bt()),
+            Some(index) => Err(Error::InvalidIndex { index, size, op }.bt()),
             None => Ok(()),
         }
     }
@@ -1532,7 +1527,7 @@ impl MetalStorage {
             return Err(fuel_ir::Error::RequiresContiguous { op: "gather" }.bt());
         };
         same_dims_except("gather", ids_l.dims(), src_l.dims(), dim)?;
-        ids.check_gather_ids(ids_l, src_l.dims()[dim])?;
+        ids.check_index_ids("gather", ids_l, src_l.dims()[dim])?;
         let ids_el = ids_l.dims()[dim];
         let dst_el = ids_l.shape().elem_count();
         let dtype = self.dtype;
@@ -1700,6 +1695,7 @@ impl MetalStorage {
                 src_l.dims()
             );
         }
+        ids.check_index_ids("index-select", ids_l, src_l.dims()[dim])?;
         let left_size: usize = src_l.dims()[..dim].iter().product();
         let right_size: usize = src_l.dims()[dim + 1..].iter().product();
         let ids_el = ids_l.shape().elem_count();
@@ -2386,6 +2382,24 @@ mod index_arg_tests {
         }
         let (ids, ids_l) = st(&d, &[2u32, u32::MAX], &[2]);
         let out = src.gather(&src_l, &ids, &ids_l, 0).unwrap();
+        assert_eq!(out.to_cpu::<f32>().unwrap(), [3.0, 0.0]);
+    }
+
+    // The ids are values the shader bounds itself, so this test reads nothing
+    // outside its own buffers with or without the host check.
+    #[test]
+    fn index_select_declines_ids_outside_the_source() {
+        let d = dev();
+        let (src, src_l) = st(&d, &[1.0f32, 2.0, 3.0], &[3]);
+        for bad in [3i64, -1] {
+            let (ids, ids_l) = st(&d, &[0i64, bad], &[2]);
+            assert!(
+                src.index_select(&ids, &src_l, &ids_l, 0).is_err(),
+                "id {bad}"
+            );
+        }
+        let (ids, ids_l) = st(&d, &[2u32, u32::MAX], &[2]);
+        let out = src.index_select(&ids, &src_l, &ids_l, 0).unwrap();
         assert_eq!(out.to_cpu::<f32>().unwrap(), [3.0, 0.0]);
     }
 

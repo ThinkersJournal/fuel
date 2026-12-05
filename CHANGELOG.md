@@ -3,6 +3,12 @@ This documents the main changes to the `fuel` workspace.
 
 > **0.42.0 is not a `main` version.** It is reserved for a seam-only crates.io release (`fuel-kernel-seam-types` and `fuel-kernel-seam` on `unpopped-vocab` ^0.43.2) cut from the branch `seam-vocab-043`. Versions on `main` go 0.41.x, then 0.43.0 (the vocabulary bump); do not stamp 0.42.0 on `main`.
 
+## v0.77.0 - 2026-12-05 (PM-allocated; **BREAKING**: Metal index_select declines ids outside the source with InvalidIndex; written by pm-assist from the PR body)
+
+- **GAP-415 (Metal, BREAKING):** `index_select` declines ids outside the source with `InvalidIndex`; the id type's maximum still writes zero. This matches the CPU `Storage` path and Metal `gather`.
+- The ids are read on the host before dispatch, which waits for queued work. The cost is not measured.
+- Contract text for the Vulkan and Metal index ops is brought up to the current behaviour.
+
 ## v0.76.0 - 2026-12-05 (PM-allocated; **BREAKING**: new `Architecture::NomicBert` variant; written by pm-assist from the PR body)
 
 - **nomic-bert GGUF embeddings (row 173):** `NomicBertGguf` loads a nomic-bert GGUF and embeds one input or a padded batch, with a Matryoshka step (layer-norm, then truncate).
