@@ -69,9 +69,8 @@ fn vulkan_input(s: &Storage) -> Result<&fuel_vulkan_backend::VulkanStorageBytes>
 
 /// GAP-415: decline an out-of-range index READ before it is dispatched (KISS-OPS-6.11-0004/-0015).
 ///
-/// The `index_select` shaders clamp and the `gather` shaders have no bounds check, so the first `numel`
-/// U32 values of `ids` are read back and compared with `bound`. The read flushes and waits for the
-/// device, once per call.
+/// The first `numel` U32 values of `ids` are read back and compared with `bound` before dispatch. The
+/// read flushes and waits for the device, once per call.
 fn decline_oob_index_read(
     op: &'static str,
     backend: &fuel_vulkan_backend::VulkanBackend,

@@ -212,8 +212,7 @@ fn vulkan_index_select_half_double_oob_is_declined() {
 }
 
 /// `gather` along dim 0 of a source DECLARED as 3 elements inside a buffer of 4, so that index 3 is out
-/// of range for the op but inside the allocation: running it against a kernel with no check reads
-/// nothing it should not.
+/// of range for the op but inside the allocation.
 fn gather4(
     be: &Arc<VulkanBackend>,
     dtype: DType,

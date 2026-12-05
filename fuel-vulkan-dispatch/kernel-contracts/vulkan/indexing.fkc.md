@@ -22,9 +22,7 @@ always `U32`, contiguous**. Two families split by behavior:
   element with **no arithmetic** — bit-exact, deterministic. `index_select` is **dtype-monomorphized**
   (one kernel per element type); `gather_b*` is **byte-width-keyed** (one kernel per element size).
   For both, **the wrapper declines an out-of-range index with `InvalidIndex` before dispatch** (GAP-415): the dispatch wrapper
-  reads the index buffer back, which flushes and waits for the device once per call. The shaders
-  themselves still clamp (`index_select*`) or check nothing (`gather_b*`), so a direct
-  `VulkanBackend` method call that bypasses the wrapper must pre-validate its indices.
+  reads the index buffer back, which flushes and waits for the device once per call. Other index paths are not yet covered; see GAP-415 in `docs/gaps.md`.
 - **Atomic accumulators** (`scatter_add_*`, `index_add_*`) seed the output from `base` (the wrapper
   pre-initializes / copies base → out), then accumulate `src` via a **bounded compare-and-swap (CAS)
   atomic add** — f32 via `uint` CAS, f64 via `u64` CAS (needs `shaderInt64` + f64 atomics), bf16/f16
