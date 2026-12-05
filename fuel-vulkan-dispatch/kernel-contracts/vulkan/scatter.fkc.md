@@ -82,7 +82,7 @@ accept:
       dtypes: [U32]
       layout: { contiguous: required, strided: rejected, broadcast_stride0: rejected, start_offset: rejected, reverse_strides: rejected }
       rank: 1
-      shape_constraint: "length n_indices; index value is the base axis coordinate; no bounds clamp"
+      shape_constraint: "length n_indices; index value is the base axis coordinate; an out-of-range write is skipped and returns Ok"
     - name: src
       dtypes: [F32, F64, BF16, F16]     # shares base's list ⇒ fans together (one fan, not a mismatch)
       layout: { contiguous: required, strided: rejected, broadcast_stride0: rejected, start_offset: rejected, reverse_strides: rejected }
@@ -162,7 +162,7 @@ accept:
       dtypes: [U32]
       layout: { contiguous: required, strided: rejected, broadcast_stride0: rejected, start_offset: rejected, reverse_strides: rejected }
       rank: any
-      shape_constraint: "indices.shape == src.shape; index value is the dim coordinate; no bounds clamp"
+      shape_constraint: "indices.shape == src.shape; index value is the dim coordinate; an out-of-range write is skipped and returns Ok"
     - name: src
       dtypes: [F32, F64, BF16, F16]     # shares base's list ⇒ fans together (one fan, not a mismatch)
       layout: { contiguous: required, strided: rejected, broadcast_stride0: rejected, start_offset: rejected, reverse_strides: rejected }

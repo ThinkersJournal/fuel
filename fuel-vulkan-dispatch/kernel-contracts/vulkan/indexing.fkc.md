@@ -23,7 +23,7 @@ always `U32`, contiguous**. Two families split by behavior:
   (one kernel per element type); `gather_b*` is **byte-width-keyed** (one kernel per element size).
   For both, **the wrapper declines an out-of-range index with `InvalidIndex` before dispatch** (GAP-415): the dispatch wrapper
   reads the index buffer back, which flushes and waits for the device once per call. Other index paths are not yet covered; see GAP-415 in `docs/gaps.md`.
-- **Atomic accumulators** (`scatter_add_*`, `index_add_*`) seed the output from `base` (the wrapper
+- **Atomic accumulators** (`scatter_add_*`, `index_add_*`): an out-of-range write is skipped and returns Ok (GAP-415); the backend reads the index buffer back once per call. They seed the output from `base` (the wrapper
   pre-initializes / copies base → out), then accumulate `src` via a **bounded compare-and-swap (CAS)
   atomic add** — f32 via `uint` CAS, f64 via `u64` CAS (needs `shaderInt64` + f64 atomics), bf16/f16
   via sub-word CAS (math in f32, narrow on store). The CAS loop is bounded to 1000 iterations: under

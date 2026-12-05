@@ -293,3 +293,157 @@ fn vulkan_gather_oob_is_declined() {
         "no non-CPU Vulkan adapter found (GAP-157: absence is a failure, not a pass)"
     );
 }
+
+/// Out-of-range WRITES are skipped (KISS-OPS-6.11-0005): the destination keeps `base` and nothing else
+/// is written.
+///
+/// CONTAINMENT: `out` is a disposable allocation of 4 elements and the op is told the destination holds
+/// 3, so index 3, the only out-of-range value used, can reach at most the 4th element of this test's own
+/// buffer. That element is a sentinel and must come back unchanged. No larger index is ever dispatched.
+#[test]
+fn vulkan_index_add_and_scatter_add_skip_an_oob_write() {
+    fuel_test_support::require_gpu_run_lock();
+    let enc = |dtype: DType, v: &[f64]| -> Vec<u8> {
+        match dtype {
+            DType::F32 => v.iter().flat_map(|&x| (x as f32).to_le_bytes()).collect(),
+            DType::F64 => v.iter().flat_map(|&x| x.to_le_bytes()).collect(),
+            DType::F16 => v
+                .iter()
+                .flat_map(|&x| half::f16::from_f64(x).to_le_bytes())
+                .collect(),
+            _ => v
+                .iter()
+                .flat_map(|&x| half::bf16::from_f64(x).to_le_bytes())
+                .collect(),
+        }
+    };
+    let mut ran = 0;
+    for (idx, name, kind) in &VulkanBackend::list_devices().expect("list_devices") {
+        if kind == "cpu" {
+            continue;
+        }
+        let be = Arc::new(
+            VulkanBackend::with_selection(DeviceSelection::Index(*idx))
+                .unwrap_or_else(|e| panic!("open adapter {name:?}: {e:?}")),
+        );
+        for dtype in [DType::F32, DType::F64, DType::F16, DType::BF16] {
+            let up = |b: &[u8]| be.upload_bytes_handle(b).expect("upload");
+            let base = up(&enc(dtype, &[1.0, 2.0, 3.0]));
+            let src = up(&enc(dtype, &[10.0, 20.0, 30.0, 40.0]));
+            let ids = up(bytemuck::cast_slice(&[0u32, 3, 2, 3]));
+            let sentinel = enc(dtype, &[0.0, 0.0, 0.0, 7.0]);
+            let want = enc(dtype, &[11.0, 2.0, 33.0, 7.0]);
+            for op in ["index_add", "scatter_add"] {
+                let mut out = up(&sentinel);
+                let r = match (op, dtype) {
+                    ("index_add", DType::F32) => {
+                        be.index_add_f32_bytes(&base, &ids, &src, &mut out, 1, 3, 4, 1)
+                    }
+                    ("index_add", DType::F64) => {
+                        be.index_add_f64_bytes(&base, &ids, &src, &mut out, 1, 3, 4, 1)
+                    }
+                    ("index_add", DType::F16) => {
+                        be.index_add_f16_bytes(&base, &ids, &src, &mut out, 1, 3, 4, 1)
+                    }
+                    ("index_add", _) => {
+                        be.index_add_bf16_bytes(&base, &ids, &src, &mut out, 1, 3, 4, 1)
+                    }
+                    (_, DType::F32) => {
+                        be.scatter_add_f32_bytes(&base, &ids, &src, &mut out, &[3], &[4], 0)
+                    }
+                    (_, DType::F64) => {
+                        be.scatter_add_f64_bytes(&base, &ids, &src, &mut out, &[3], &[4], 0)
+                    }
+                    (_, DType::F16) => {
+                        be.scatter_add_f16_bytes(&base, &ids, &src, &mut out, &[3], &[4], 0)
+                    }
+                    _ => be.scatter_add_bf16_bytes(&base, &ids, &src, &mut out, &[3], &[4], 0),
+                };
+                r.unwrap_or_else(|e| panic!("{name} {op} {dtype:?}: {e:?}"));
+                assert_eq!(
+                    be.download_bytes(&out).expect("d2h"),
+                    want,
+                    "{name} {op} {dtype:?}"
+                );
+                println!("OOB adapter {name:?} {op} {dtype:?}: skipped");
+                ran += 1;
+            }
+            // Rank > 1, where the surviving entries are remapped. Each destination is again declared
+            // shorter than its allocation, and the sentinels after it must come back unchanged.
+            let base = up(&enc(dtype, &[1.0, 2.0, 3.0, 4.0, 5.0, 6.0]));
+            let ids = up(bytemuck::cast_slice(&[0u32, 3, 2, 3]));
+            let mut out = up(&enc(dtype, &[0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 7.0, 7.0]));
+            match dtype {
+                DType::F32 => {
+                    be.scatter_add_f32_bytes(&base, &ids, &src, &mut out, &[2, 3], &[2, 2], 1)
+                }
+                DType::F64 => {
+                    be.scatter_add_f64_bytes(&base, &ids, &src, &mut out, &[2, 3], &[2, 2], 1)
+                }
+                DType::F16 => {
+                    be.scatter_add_f16_bytes(&base, &ids, &src, &mut out, &[2, 3], &[2, 2], 1)
+                }
+                _ => be.scatter_add_bf16_bytes(&base, &ids, &src, &mut out, &[2, 3], &[2, 2], 1),
+            }
+            .unwrap_or_else(|e| panic!("{name} scatter_add rank 2 {dtype:?}: {e:?}"));
+            assert_eq!(
+                be.download_bytes(&out).expect("d2h"),
+                enc(dtype, &[11.0, 2.0, 3.0, 4.0, 5.0, 36.0, 7.0, 7.0]),
+                "{name} scatter_add rank 2 {dtype:?}"
+            );
+            // index_add with outer 2, inner 2: index 3 of 3 would land at elements 12 and 13 of 14.
+            let twelve: Vec<f64> = (1..=12).map(f64::from).collect();
+            let base = up(&enc(dtype, &twelve));
+            let src8 = up(&enc(
+                dtype,
+                &[10.0, 20.0, 30.0, 40.0, 50.0, 60.0, 70.0, 80.0],
+            ));
+            for (ids, want) in [
+                (
+                    [3u32, 1],
+                    [
+                        1.0, 2.0, 33.0, 44.0, 5.0, 6.0, 7.0, 8.0, 79.0, 90.0, 11.0, 12.0,
+                    ],
+                ),
+                (
+                    [3u32, 3],
+                    [
+                        1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0, 10.0, 11.0, 12.0,
+                    ],
+                ),
+            ] {
+                let ids_buf = up(bytemuck::cast_slice(&ids));
+                let mut out = up(&enc(
+                    dtype,
+                    &[0.0; 12]
+                        .iter()
+                        .copied()
+                        .chain([7.0, 7.0])
+                        .collect::<Vec<_>>(),
+                ));
+                match dtype {
+                    DType::F32 => {
+                        be.index_add_f32_bytes(&base, &ids_buf, &src8, &mut out, 2, 3, 2, 2)
+                    }
+                    DType::F64 => {
+                        be.index_add_f64_bytes(&base, &ids_buf, &src8, &mut out, 2, 3, 2, 2)
+                    }
+                    DType::F16 => {
+                        be.index_add_f16_bytes(&base, &ids_buf, &src8, &mut out, 2, 3, 2, 2)
+                    }
+                    _ => be.index_add_bf16_bytes(&base, &ids_buf, &src8, &mut out, 2, 3, 2, 2),
+                }
+                .unwrap_or_else(|e| panic!("{name} index_add {ids:?} {dtype:?}: {e:?}"));
+                assert_eq!(
+                    be.download_bytes(&out).expect("d2h"),
+                    enc(dtype, &[want.as_slice(), &[7.0, 7.0]].concat()),
+                    "{name} index_add {ids:?} {dtype:?}"
+                );
+            }
+        }
+    }
+    assert!(
+        ran > 0,
+        "no non-CPU Vulkan adapter found (GAP-157: absence is a failure, not a pass)"
+    );
+}
