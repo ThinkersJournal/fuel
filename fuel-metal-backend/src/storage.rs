@@ -1695,6 +1695,7 @@ impl MetalStorage {
                 src_l.dims()
             );
         }
+        ids.check_index_ids("index-select", ids_l, src_l.dims()[dim])?;
         let left_size: usize = src_l.dims()[..dim].iter().product();
         let right_size: usize = src_l.dims()[dim + 1..].iter().product();
         let ids_el = ids_l.shape().elem_count();
