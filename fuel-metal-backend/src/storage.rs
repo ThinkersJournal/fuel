@@ -2389,6 +2389,24 @@ mod index_arg_tests {
         assert_eq!(out.to_cpu::<f32>().unwrap(), [3.0, 0.0]);
     }
 
+    // The ids are values the shader bounds itself, so this test reads nothing
+    // outside its own buffers with or without the host check.
+    #[test]
+    fn index_select_declines_ids_outside_the_source() {
+        let d = dev();
+        let (src, src_l) = st(&d, &[1.0f32, 2.0, 3.0], &[3]);
+        for bad in [3i64, -1] {
+            let (ids, ids_l) = st(&d, &[0i64, bad], &[2]);
+            assert!(
+                src.index_select(&ids, &src_l, &ids_l, 0).is_err(),
+                "id {bad}"
+            );
+        }
+        let (ids, ids_l) = st(&d, &[2u32, u32::MAX], &[2]);
+        let out = src.index_select(&ids, &src_l, &ids_l, 0).unwrap();
+        assert_eq!(out.to_cpu::<f32>().unwrap(), [3.0, 0.0]);
+    }
+
     #[test]
     fn index_ops_decline_mismatched_shapes() {
         let d = dev();
