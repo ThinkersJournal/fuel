@@ -175,9 +175,9 @@ checksum = "2cb931c189b85683d69a5cfad41d4d418671e1ac413dd209f3f2fc31e3cfd902"
 
 [[package]]
 name = "aocl-blas"
-version = "0.6.1"
+version = "0.6.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "da9acd9000dc10403be27b72771b7c04afa5769010df1db0ca62394113169fdd"
+checksum = "daba83c094a93d62a68e6b581fc22deebfb2abc6a9658467b62bbb37c848bb07"
 dependencies = [
  "aocl-blas-sys",
  "aocl-error",
@@ -753,7 +753,7 @@ dependencies = [
  "regex",
  "rustc-hash",
  "shlex",
- "syn 3.0.10",
+ "syn 2.0.119",
 ]
 
 [[package]]
