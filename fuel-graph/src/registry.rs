@@ -358,6 +358,18 @@ pub enum FusedOpParams {
     TopKLastDim { k: usize },
     /// MatMulTopK: `TopKLastDim(a @ b)` fused (`k` static).
     MatMulTopK { k: usize },
+    /// Conv2DEpilogue: a 2-D convolution followed by an ELEMENTWISE RECIPE over
+    /// its output (row 172 item 3). `recipe` binds `0` = the conv output and
+    /// `1..` = the extra operands; `scalars` fill its open slots in pre-order.
+    /// Inputs are `(x, weight)`, then `bias` iff `has_bias`, then the extras.
+    Conv2DEpilogue {
+        stride: (usize, usize),
+        padding: (usize, usize),
+        groups: usize,
+        has_bias: bool,
+        recipe: Box<fireline_grammar::PatternNode>,
+        scalars: Vec<f64>,
+    },
     /// FlashAttnBackward — shared params for the Q/K/V backward
     /// variants. Carries the same shape parameters as the forward
     /// `FlashAttn` so the recompute pass produces identical scores.
@@ -691,6 +703,26 @@ impl FusedOpParams {
                 tag: 26,
                 bits: Vec::new(),
                 ints: vec![*k as i64],
+            },
+            // The recipe is keyed by its derived `Debug` text, byte for byte: it
+            // names every tag, attribute and bind, so two different recipes
+            // cannot share a key the way a hash of them could.
+            FusedOpParams::Conv2DEpilogue {
+                stride,
+                padding,
+                groups,
+                has_bias,
+                recipe,
+                scalars,
+            } => FusedOpParamsKey {
+                tag: 27,
+                bits: scalars.iter().map(|s| s.to_bits()).collect(),
+                ints: [stride.0, stride.1, padding.0, padding.1, *groups]
+                    .iter()
+                    .map(|&v| v as i64)
+                    .chain([i64::from(*has_bias)])
+                    .chain(format!("{recipe:?}").bytes().map(i64::from))
+                    .collect(),
             },
             FusedOpParams::FlashAttnBackward {
                 softmax_scale,
@@ -1268,6 +1300,10 @@ impl FusedOps {
     /// MatMulTopK: `TopKLastDim(a @ b)` as one fused node (the TopK epilogue on
     /// the matmul; ROADMAP row 172 item 2 step B).
     pub const MATMUL_TOP_K: FusedOpId = FusedOpId(28);
+
+    /// Conv2DEpilogue: a 2-D convolution with an elementwise epilogue recipe
+    /// as one node (ROADMAP row 172 item 3).
+    pub const CONV2D_EPILOGUE: FusedOpId = FusedOpId(29);
 }
 
 /// Process-wide default registry: the union of every fused op's
@@ -1310,6 +1346,7 @@ pub fn default_registry() -> &'static FusedOpRegistry {
             .with_entry(row_scaled_matmul::entry())
             .with_entry(top_k_last_dim::entry())
             .with_entry(matmul_top_k::entry())
+            .with_entry(conv2d_epilogue::entry())
     })
 }
 

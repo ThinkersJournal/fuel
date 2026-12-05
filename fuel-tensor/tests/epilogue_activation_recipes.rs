@@ -364,3 +364,57 @@ fn every_named_activation_over_a_conv_fuses_into_one_node() {
         all.len()
     );
 }
+
+/// The fused node itself, before any kernel for it exists: built from the extracted
+/// region and realized (the optimizer lowers a fused op with no kernel to its recipe),
+/// it gives the same values as the unfused graph, for all 17 forms.
+#[test]
+fn the_epilogue_node_realizes_to_the_unfused_values() {
+    use fuel_graph::registry::conv2d_epilogue::{build_node, extract_epilogue};
+
+    let all = cases();
+    assert_eq!(
+        all.len(),
+        17,
+        "the activation set changed: update the census"
+    );
+    for case in &all {
+        // Two independent graphs: sharing one conv would give it a second consumer,
+        // which the extractor rightly declines.
+        let build = || {
+            let data: Vec<f32> = (0..2 * 6 * 6).map(|i| (i as f32 - 36.0) * 0.05).collect();
+            let x = Tensor::from_f32(
+                data,
+                Shape::from_dims(&[1, 2, 6, 6]),
+                &fuel_tensor::Device::cpu(),
+            )
+            .unwrap();
+            let weights: Vec<f32> = (0..54).map(|i| ((i % 7) as f32 - 3.0) * 0.1).collect();
+            let w = x
+                .const_f32_like(weights, Shape::from_dims(&[3, 2, 3, 3]))
+                .unwrap();
+            (case.recipe)(&x.conv2d(&w, None, (1, 1), (1, 1), 1).unwrap())
+        };
+        let want = build().realize_f32();
+        let again = build();
+        let handle = again.graph_tensor();
+        let node = {
+            let graph = handle.graph();
+            let mut g = graph.write().unwrap();
+            let found = extract_epilogue(&g, handle.id())
+                .unwrap_or_else(|| panic!("{}: no epilogue", case.name));
+            build_node(&mut g, handle.id(), &found)
+                .unwrap_or_else(|| panic!("{}: no node", case.name))
+        };
+        let got = fuel_tensor::pipelined_bridge::realize_one_as::<f32>(
+            handle.graph(),
+            node,
+            &fuel_tensor::Device::cpu(),
+        )
+        .unwrap_or_else(|e| panic!("{}: realize: {e}", case.name));
+        assert_eq!(got.len(), want.len(), "{}: length", case.name);
+        for (g, wnt) in got.iter().zip(&want) {
+            assert!(close(*g, *wnt as f64), "{}: got {g}, want {wnt}", case.name);
+        }
+    }
+}

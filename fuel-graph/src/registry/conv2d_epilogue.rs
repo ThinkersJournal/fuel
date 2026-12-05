@@ -10,10 +10,144 @@
 //! convention every other recipe uses. Anything not elementwise is an operand, not part of
 //! the region.
 
-use crate::registry::{FusedOpParams, FusedOps};
-use crate::{Graph, NodeId, Op};
+use crate::registry::{
+    BackwardKind, FusedOpEntry, FusedOpFamily, FusedOpParams, FusedOps, PatternMatch,
+    SubgraphPattern,
+};
+use crate::{Graph, Node, NodeId, Op};
 use fireline_grammar::{OpAttrs, OpTag, PatternNode};
+use fuel_ir::{DType, Shape};
 use std::collections::HashMap;
+
+/// Metadata-side registry entry for Conv2DEpilogue.
+pub fn entry() -> FusedOpEntry {
+    FusedOpEntry {
+        destructive_input: None,
+        id: FusedOps::CONV2D_EPILOGUE,
+        name: "Conv2DEpilogue",
+        family: FusedOpFamily::Forward,
+        pattern: SubgraphPattern::Callable(canonical_pattern),
+        decompose,
+        backward: BackwardKind::NotDifferentiable,
+        shape_rule,
+        dtype_rule: dtype_passthrough,
+        output_views: None,
+    }
+}
+
+/// No static rewrite: the region is found by [`extract_epilogue`], which reads a
+/// whole elementwise region, not one fixed shape.
+fn canonical_pattern(_graph: &Graph, _root: NodeId) -> Option<PatternMatch> {
+    None
+}
+
+fn conv_params(params: &FusedOpParams) -> Option<FusedOpParams> {
+    match params {
+        FusedOpParams::Conv2DEpilogue {
+            stride,
+            padding,
+            groups,
+            ..
+        } => Some(FusedOpParams::Conv2D {
+            stride: *stride,
+            padding: *padding,
+            groups: *groups,
+        }),
+        _ => None,
+    }
+}
+
+/// The conv's output shape: an elementwise epilogue keeps it ([`build_node`]
+/// declines a region that would not).
+fn shape_rule(input_shapes: &[Shape], params: &FusedOpParams) -> Shape {
+    match conv_params(params) {
+        Some(p) => (crate::registry::conv2d::entry().shape_rule)(input_shapes, &p),
+        None => input_shapes[0].clone(),
+    }
+}
+
+fn dtype_passthrough(input_dtypes: &[DType], _params: &FusedOpParams) -> DType {
+    input_dtypes[0]
+}
+
+/// Push the fused node for an extracted region rooted at `root`. `None` when the
+/// region does not keep the conv output's shape and dtype (it then stays as it is).
+pub fn build_node(graph: &mut Graph, root: NodeId, found: &Extracted) -> Option<NodeId> {
+    let conv = graph.node(found.conv);
+    let Op::Fused(
+        _,
+        FusedOpParams::Conv2D {
+            stride,
+            padding,
+            groups,
+        },
+    ) = conv.op
+    else {
+        return None;
+    };
+    let top = graph.node(root);
+    if top.shape != conv.shape || top.dtype != conv.dtype {
+        return None;
+    }
+    let (shape, dtype) = (top.shape.clone(), top.dtype);
+    let mut inputs = conv.inputs.clone();
+    let has_bias = inputs.len() == 3;
+    inputs.extend_from_slice(&found.extras);
+    let params = FusedOpParams::Conv2DEpilogue {
+        stride,
+        padding,
+        groups,
+        has_bias,
+        recipe: Box::new(found.recipe.clone()),
+        scalars: found.scalars.clone(),
+    };
+    Some(graph.push(Node {
+        op: Op::Fused(FusedOps::CONV2D_EPILOGUE, params),
+        inputs,
+        shape,
+        dtype,
+    }))
+}
+
+/// Lower to the `CONV2D` node followed by the recipe's own ops. Any failure
+/// returns `id` unchanged (G2; never a panic).
+pub fn decompose(graph: &mut Graph, id: NodeId, params: &FusedOpParams) -> NodeId {
+    let FusedOpParams::Conv2DEpilogue {
+        has_bias,
+        recipe,
+        scalars,
+        ..
+    } = params
+    else {
+        return id;
+    };
+    let Some(conv_params) = conv_params(params) else {
+        return id;
+    };
+    let node = graph.node(id);
+    let conv_arity = 2 + usize::from(*has_bias);
+    let (inputs, dtype) = (node.inputs.clone(), node.dtype);
+    if inputs.len() < conv_arity
+        || crate::runtime_fused::validate_recipe(recipe).is_err()
+        || recipe.bind_indices().len() != 1 + inputs.len() - conv_arity
+        || scalars.len() != crate::runtime_fused::count_scalar_slots(recipe)
+    {
+        return id;
+    }
+    let shapes: Vec<Shape> = inputs[..conv_arity]
+        .iter()
+        .map(|&i| graph.node(i).shape.clone())
+        .collect();
+    let conv = graph.push(Node {
+        shape: (crate::registry::conv2d::entry().shape_rule)(&shapes, &conv_params),
+        op: Op::Fused(FusedOps::CONV2D, conv_params),
+        inputs: inputs[..conv_arity].to_vec(),
+        dtype,
+    });
+    let mut binds = vec![conv];
+    binds.extend_from_slice(&inputs[conv_arity..]);
+    crate::runtime_fused::try_emit_region(graph, recipe, &binds, scalars).unwrap_or(id)
+}
 
 /// What [`extract_epilogue`] found above a conv.
 #[derive(Debug, Clone, PartialEq)]

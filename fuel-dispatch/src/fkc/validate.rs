@@ -1233,6 +1233,7 @@ variant_table!(
     RowScaledMatMul => None,
     TopKLastDim => None,
     MatMulTopK => None,
+    Conv2DEpilogue => None,
     FlashAttnBackward => None,
     SelectiveScan => None,
     CausalConv1d => None,

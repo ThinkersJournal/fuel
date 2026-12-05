@@ -1974,11 +1974,19 @@ mod tests {
         // (OpKind::AwqMatmul, Cuda) from kernel-contracts/cuda/awq_matmul.fkc.md,
         // which this CPU-coverage lint does not look at; a CPU binding-table
         // wrapper is the remaining follow-up for this entry.
-        const KNOWN_GAPS: &[(FusedOpId, &str)] = &[(
-            FusedOps::AWQ_MATMUL,
-            "no CPU binding-table registration (GAP-367): realizes on CPU \
-             only after an explicit lowering to its decompose",
-        )];
+        // Conv2DEpilogue (GAP-423): the node exists before its CPU kernel; the
+        // optimizer lowers it to the conv plus the recipe's ops on every backend.
+        const KNOWN_GAPS: &[(FusedOpId, &str)] = &[
+            (
+                FusedOps::AWQ_MATMUL,
+                "no CPU binding-table registration (GAP-367): realizes on CPU \
+                 only after an explicit lowering to its decompose",
+            ),
+            (
+                FusedOps::CONV2D_EPILOGUE,
+                "no CPU kernel yet (GAP-423): the optimizer lowers it to its recipe",
+            ),
+        ];
 
         let meta = default_registry();
         let kernels = default_kernel_registry();
@@ -2046,8 +2054,8 @@ mod tests {
         // Stronger commitment: exactly the one documented gap above,
         // no silent additions.
         assert_eq!(
-            allowlisted, 1,
-            "KNOWN_GAPS allowlist has exactly 1 documented entry (AwqMatmul); \
+            allowlisted, 2,
+            "KNOWN_GAPS allowlist has exactly 2 documented entries (AwqMatmul, Conv2DEpilogue); \
              saw {allowlisted} allowlisted",
         );
         // Sanity: we should see all 24 registered fused ops covered.

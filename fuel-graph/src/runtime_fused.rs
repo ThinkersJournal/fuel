@@ -278,8 +278,8 @@ pub fn clear_runtime_fused_for_tests() {
 /// present else a provisional F32 that `emit` re-resolves to operand[0]'s dtype)
 /// and `PowI` (A3 — the i32 exponent on `scalars[0]`). Structural params are
 /// decoded from the (extended) [`OpAttrs`]. Returns `None` (an honest miss,
-/// rejected at registration) for ops with no first-order re-emission: `Clamp`
-/// (no two-scalar carrier yet), fused/basis-gap tags, and any tag whose required
+/// rejected at registration) for ops with no first-order re-emission:
+/// fused/basis-gap tags, and any tag whose required
 /// attrs are unset (e.g. `Iota` with no `target_shape`, `Scan` with no
 /// `scan_bound`, `View` with no `view_slot`, `PowI` with no exponent, or
 /// `MaskedFill` with no fill value / a dtype `Scalar` cannot represent).
@@ -526,9 +526,14 @@ fn tag_to_op(tag: OpTag, attrs: &OpAttrs) -> Option<Op> {
             }
         }
 
-        // Honest misses (rejected at registration): Clamp (no two-scalar
-        // carrier yet), and any tag whose required attrs are unset or that is
-        // added to OpTag later.
+        // Clamp: `scalars` = `[min, max]`, the order `op_to_attrs` projects.
+        T::Clamp => match attrs.scalars[..] {
+            [min, max] => Op::Clamp { min, max },
+            _ => return None,
+        },
+
+        // Honest misses (rejected at registration): any tag whose required attrs
+        // are unset or that is added to OpTag later.
         _ => return None,
     })
 }
@@ -586,7 +591,11 @@ fn shape_from_attr(attrs: &OpAttrs) -> Option<fuel_ir::Shape> {
 /// keyed on this; extend alongside `tag_to_op` when a new scalar-param op joins
 /// the v1 vocabulary.
 fn scalar_slot_arity(tag: OpTag) -> usize {
-    matches!(tag, OpTag::AddScalar | OpTag::MulScalar) as usize
+    match tag {
+        OpTag::AddScalar | OpTag::MulScalar => 1,
+        OpTag::Clamp => 2,
+        _ => 0,
+    }
 }
 
 // ---- shape-relative attr resolution (Increment C slice 1, T2/D2) -----------
@@ -1535,17 +1544,17 @@ mod tests {
     #[test]
     fn register_rejects_unrepresentable_region() {
         // Convergence A made MatMul/shape/reduction ops representable, and
-        // Increment C carriers made MaskedFill (A2) + PowI (A3) representable;
-        // `Clamp` stays an honest miss (no two-scalar carrier yet), so it is the
-        // current canonical still-unrepresentable tag.
+        // Increment C carriers made MaskedFill (A2) + PowI (A3) representable,
+        // and row 172 item 3 Clamp. A `PowI` with no exponent attr stays an
+        // honest miss, so it is the canonical still-unrepresentable case.
         let region = PatternNode::Op {
-            op: OpTag::Clamp,
+            op: OpTag::PowI,
             attrs: OpAttrs::default(),
             operands: vec![PatternNode::Bind { index: 0 }],
         };
         assert_eq!(
             register_runtime_fused("bad", region),
-            Err(RuntimeFusedError::UnRepresentable(OpTag::Clamp))
+            Err(RuntimeFusedError::UnRepresentable(OpTag::PowI))
         );
     }
 
@@ -4576,24 +4585,14 @@ mod tests {
         /// the in-memory analog of the withdrawn reverse-scan "flip" spelling —
         /// must surface as a typed honest-miss decline: the node stays fused
         /// (fixpoint), NEVER accepted, NEVER a crash. The fabricated recipe
-        /// stands in for a foreign token by carrying `OpTag::Clamp` — a tag
-        /// with NO primitive re-emission today (`tag_to_op` → `None`), exactly
-        /// the semantics-absent posture an unregistered op name resolves to.
-        /// (This stand-in was `OpTag::PowI` until Increment C carriers A3 gave
-        /// PowI its i32-exponent carrier; `Clamp` — still awaiting a two-scalar
-        /// carrier — is the current canonical carrier-less token.) If/when the
-        /// token registers, it becomes a NAMED-op resolution case — semantics
-        /// arrive via registration, never via silent acceptance here.
+        /// stands in for a foreign token by carrying a `PowI` with NO exponent —
+        /// a token with no primitive re-emission (`tag_to_op` → `None`), exactly
+        /// the semantics-absent posture an unregistered op name resolves to. If/when
+        /// a real foreign token registers, it becomes a NAMED-op resolution case —
+        /// semantics arrive via registration, never via silent acceptance here.
         #[test]
         fn decompose_via_recipe_declines_an_unknown_token_recipe() {
-            let fabricated = op_node(
-                OpTag::Clamp,
-                OpAttrs {
-                    scalars: vec![0.0, 1.0],
-                    ..OpAttrs::default()
-                },
-                vec![bind(0)],
-            );
+            let fabricated = op_node(OpTag::PowI, OpAttrs::default(), vec![bind(0)]);
             let mut g = Graph::new();
             let (_x, fused) = softmax_fused_node(&mut g, &[2, 4]);
             let before = g.len();

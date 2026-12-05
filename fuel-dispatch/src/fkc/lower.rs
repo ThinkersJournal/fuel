@@ -368,6 +368,7 @@ pub(crate) fn fused_op_id_for_const_name(s: &str) -> Option<FusedOpId> {
         "ROW_SCALED_MATMUL" => FusedOps::ROW_SCALED_MATMUL,
         "TOP_K_LAST_DIM" => FusedOps::TOP_K_LAST_DIM,
         "MATMUL_TOP_K" => FusedOps::MATMUL_TOP_K,
+        "CONV2D_EPILOGUE" => FusedOps::CONV2D_EPILOGUE,
         _ => return None,
     };
     Some(id)
@@ -2092,6 +2093,7 @@ return:
             "ROW_SCALED_MATMUL",
             "TOP_K_LAST_DIM",
             "MATMUL_TOP_K",
+            "CONV2D_EPILOGUE",
         ]
         .iter()
         .map(|n| super::fused_op_id_for_const_name(n).expect("table arm exists"))
