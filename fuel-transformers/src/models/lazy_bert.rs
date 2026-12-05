@@ -64,6 +64,23 @@ pub struct BertConfig {
     pub type_vocab_size: usize,
     #[serde(default = "default_layer_norm_eps")]
     pub layer_norm_eps: f64,
+    /// FFN activation. A `config.json` without the key means Hugging Face's
+    /// default, exact `gelu`.
+    #[serde(default)]
+    pub hidden_act: BertActivation,
+}
+
+/// The FFN activations a BERT config can name. Any other `hidden_act` string
+/// is a parse error, not a silent substitution.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+pub enum BertActivation {
+    /// Exact erf GELU (`"gelu"`).
+    #[default]
+    #[serde(rename = "gelu")]
+    Gelu,
+    /// The tanh approximation (`"gelu_new"`, `"gelu_pytorch_tanh"`).
+    #[serde(rename = "gelu_new", alias = "gelu_pytorch_tanh")]
+    GeluTanh,
 }
 
 fn default_type_vocab_size() -> usize {
@@ -161,46 +178,68 @@ impl BertModel {
         Self { config, weights }
     }
 
-    /// Run a forward pass on a single sequence of token IDs. Batch size is
-    /// fixed to 1. Returns a `Tensor` of shape `[1, seq, hidden_size]`
-    /// — the encoder's final hidden state, i.e. the thing task heads
-    /// consume.
+    /// Run a forward pass on a single sequence of token IDs. Returns a
+    /// `Tensor` of shape `[1, seq, hidden_size]` — the encoder's final
+    /// hidden state, i.e. the thing task heads consume.
     ///
-    /// Assumes all tokens are valid (no padding / mask). The first token
-    /// is conventionally `[CLS]` and the final positional encoding is
-    /// applied left-to-right from position 0; callers wanting `[CLS] …
-    /// [SEP]` structure produce those IDs via the tokenizer.
+    /// Positions run left-to-right from 0; callers wanting `[CLS] …
+    /// [SEP]` structure produce those IDs via the tokenizer. An empty or
+    /// over-long input is a typed error.
     pub fn forward(&self, token_ids: &[u32]) -> fuel_ir::error::Result<Tensor> {
-        assert!(!token_ids.is_empty(), "BertModel::forward: empty input");
-        let seq = token_ids.len();
+        self.forward_batch(&[token_ids])
+    }
+
+    /// Forward pass over a batch of sequences, right-padded to the longest.
+    /// Returns `[batch, longest, hidden_size]`. Padded positions are never
+    /// attended to; the hidden states AT padded positions are meaningless and
+    /// the caller must not pool them.
+    pub fn forward_batch(&self, batch: &[&[u32]]) -> fuel_ir::error::Result<Tensor> {
+        let cfg = &self.config;
+        let (mut x, pad) = self.embed_inputs(batch)?;
+        for lw in &self.weights.layers {
+            x = encoder_layer(&x, lw, cfg, pad.as_ref())?;
+        }
+        Ok(x)
+    }
+
+    /// The embedding stage: `[batch, seq, hidden]` plus, when any row is padded,
+    /// a Bool `[batch, heads, seq, seq]` mask that is true at padded KEYS.
+    fn embed_inputs(&self, batch: &[&[u32]]) -> fuel_ir::error::Result<(Tensor, Option<Tensor>)> {
         let cfg = &self.config;
         let h = cfg.hidden_size;
+        let b = batch.len();
+        if b == 0 || batch.iter().any(|row| row.is_empty()) {
+            fuel_ir::bail!("BertModel: empty batch or empty sequence");
+        }
+        let seq = batch.iter().map(|row| row.len()).max().unwrap_or(0);
         // GAP-308 (CONFIG_FIELD): an input length exceeding a config limit is
         // caller-supplied input to reject, not an invariant to assert.
         if seq > cfg.max_position_embeddings {
             return Err(fuel_ir::error::Error::Msg(format!(
-                "BertModel::forward: seq {seq} > max_position_embeddings {}",
+                "BertModel: seq {seq} > max_position_embeddings {}",
                 cfg.max_position_embeddings,
             )));
         }
+        let mut ids = Vec::with_capacity(b * seq);
+        for row in batch {
+            ids.extend_from_slice(row);
+            ids.resize(ids.len() + seq - row.len(), 0);
+        }
 
         // Bootstrap the graph with the word-embedding table. Every
-        // subsequent tensor (inputs, positions, segment ids, per-layer
-        // weights, reshapes/broadcasts) is built via `const_*_like` on
-        // this anchor so the whole forward lives in one graph —
-        // `index_select` and `matmul` reject cross-graph ops.
+        // subsequent tensor is built via `const_*_like` on this anchor so
+        // the whole forward lives in one graph.
         let word_emb = Tensor::from_f32(
             self.weights.word_embeddings.clone(),
             Shape::from_dims(&[cfg.vocab_size, h]),
             &fuel_tensor::Device::cpu(),
         )?;
-        let input_ids = word_emb.const_u32_like(token_ids.to_vec(), Shape::from_dims(&[seq]))?;
-        let position_ids_vec: Vec<u32> = (0..seq as u32).collect();
-        let position_ids = word_emb.const_u32_like(position_ids_vec, Shape::from_dims(&[seq]))?;
-        // Segment IDs all zero — single-sequence input.
-        let token_type_ids = word_emb.const_u32_like(vec![0u32; seq], Shape::from_dims(&[seq]))?;
-
-        // -- embeddings ------------------------------------------------------
+        let n = b * seq;
+        let input_ids = word_emb.const_u32_like(ids, Shape::from_dims(&[n]))?;
+        let positions: Vec<u32> = (0..b).flat_map(|_| 0..seq as u32).collect();
+        let position_ids = word_emb.const_u32_like(positions, Shape::from_dims(&[n]))?;
+        // Segment IDs all zero: single-sequence inputs.
+        let token_type_ids = word_emb.const_u32_like(vec![0u32; n], Shape::from_dims(&[n]))?;
         let pos_emb = word_emb.const_f32_like(
             self.weights.position_embeddings.clone(),
             Shape::from_dims(&[cfg.max_position_embeddings, h]),
@@ -209,30 +248,37 @@ impl BertModel {
             self.weights.token_type_embeddings.clone(),
             Shape::from_dims(&[cfg.type_vocab_size, h]),
         )?;
-        // Each lookup produces `[seq, h]`.
-        let w = word_emb.index_select(0, &input_ids)?;
-        let p = pos_emb.index_select(0, &position_ids)?;
-        let t = type_emb.index_select(0, &token_type_ids)?;
-        // Add the three embeddings, then prepend a batch dim: `[1, seq, h]`.
-        let embeds = w
-            .add(&p)?
-            .add(&t)?
-            .reshape(Shape::from_dims(&[1, seq, h]))?;
+        let embeds = word_emb
+            .index_select(0, &input_ids)?
+            .add(&pos_emb.index_select(0, &position_ids)?)?
+            .add(&type_emb.index_select(0, &token_type_ids)?)?
+            .reshape(Shape::from_dims(&[b, seq, h]))?;
         let embeds = layer_norm_affine(
             &embeds,
             &self.weights.emb_ln_gamma,
             &self.weights.emb_ln_beta,
             cfg.layer_norm_eps,
-            h,
-            seq,
         )?;
 
-        // -- encoder layers --------------------------------------------------
-        let mut x = embeds;
-        for lw in &self.weights.layers {
-            x = encoder_layer(&x, lw, cfg, seq)?;
-        }
-        Ok(x)
+        let pad = if batch.iter().all(|row| row.len() == seq) {
+            None
+        } else {
+            // f32 flags: the CPU backend compares floats, not U32.
+            let flags: Vec<f32> = batch
+                .iter()
+                .flat_map(|row| (0..seq).map(|i| if i >= row.len() { 1.0 } else { 0.0 }))
+                .collect();
+            let shape = Shape::from_dims(&[b, 1, 1, seq]);
+            let flags = word_emb.const_f32_like(flags, shape.clone())?;
+            let one = word_emb.const_f32_like(vec![1.0_f32; n], shape)?;
+            Some(flags.eq(&one)?.broadcast_to(Shape::from_dims(&[
+                b,
+                cfg.num_attention_heads,
+                seq,
+                seq,
+            ]))?)
+        };
+        Ok((embeds, pad))
     }
 
     /// Extract per-token features at the requested layer
@@ -274,57 +320,14 @@ impl BertModel {
             layer_ids.iter().all(|&i| i < depth),
             "layer_ids must all be in [0, num_hidden_layers = {depth})",
         );
-        let seq = token_ids.len();
         let cfg = &self.config;
-        let h = cfg.hidden_size;
-        // GAP-308 (CONFIG_FIELD): input length vs config limit — reject, do not assert.
-        if seq > cfg.max_position_embeddings {
-            return Err(fuel_ir::error::Error::Msg(format!(
-                "BertModel::forward_intermediate_layers: seq {seq} > max_position_embeddings {}",
-                cfg.max_position_embeddings,
-            )));
-        }
-
-        // Same embedding setup as `forward`.
-        let word_emb = Tensor::from_f32(
-            self.weights.word_embeddings.clone(),
-            Shape::from_dims(&[cfg.vocab_size, h]),
-            &fuel_tensor::Device::cpu(),
-        )?;
-        let input_ids = word_emb.const_u32_like(token_ids.to_vec(), Shape::from_dims(&[seq]))?;
-        let position_ids_vec: Vec<u32> = (0..seq as u32).collect();
-        let position_ids = word_emb.const_u32_like(position_ids_vec, Shape::from_dims(&[seq]))?;
-        let token_type_ids = word_emb.const_u32_like(vec![0u32; seq], Shape::from_dims(&[seq]))?;
-        let pos_emb = word_emb.const_f32_like(
-            self.weights.position_embeddings.clone(),
-            Shape::from_dims(&[cfg.max_position_embeddings, h]),
-        )?;
-        let type_emb = word_emb.const_f32_like(
-            self.weights.token_type_embeddings.clone(),
-            Shape::from_dims(&[cfg.type_vocab_size, h]),
-        )?;
-        let w = word_emb.index_select(0, &input_ids)?;
-        let p = pos_emb.index_select(0, &position_ids)?;
-        let t = type_emb.index_select(0, &token_type_ids)?;
-        let embeds = w
-            .add(&p)?
-            .add(&t)?
-            .reshape(Shape::from_dims(&[1, seq, h]))?;
-        let embeds = layer_norm_affine(
-            &embeds,
-            &self.weights.emb_ln_gamma,
-            &self.weights.emb_ln_beta,
-            cfg.layer_norm_eps,
-            h,
-            seq,
-        )?;
+        let (mut x, pad) = self.embed_inputs(&[token_ids])?;
 
         // Walk layers and capture at the requested indices.
-        let mut x = embeds;
         let mut out = Vec::with_capacity(layer_ids.len());
         let mut next_capture = 0;
         for (idx, lw) in self.weights.layers.iter().enumerate() {
-            x = encoder_layer(&x, lw, cfg, seq)?;
+            x = encoder_layer(&x, lw, cfg, pad.as_ref())?;
             if next_capture < layer_ids.len() && layer_ids[next_capture] == idx {
                 out.push(x.clone());
                 next_capture += 1;
@@ -350,18 +353,18 @@ fn layer_norm_affine(
     gamma: &Arc<[f32]>,
     beta: &Arc<[f32]>,
     eps: f64,
-    hidden: usize,
-    seq: usize,
 ) -> fuel_ir::error::Result<Tensor> {
+    let dims = x.shape().dims().to_vec();
+    let (batch, seq, hidden) = (dims[0], dims[1], dims[2]);
     let normed = x.layer_norm_last_dim(eps)?;
     let g = x
         .const_f32_like(gamma.clone(), Shape::from_dims(&[hidden]))?
         .reshape(Shape::from_dims(&[1, 1, hidden]))?
-        .broadcast_to(Shape::from_dims(&[1, seq, hidden]))?;
+        .broadcast_to(Shape::from_dims(&[batch, seq, hidden]))?;
     let b = x
         .const_f32_like(beta.clone(), Shape::from_dims(&[hidden]))?
         .reshape(Shape::from_dims(&[1, 1, hidden]))?
-        .broadcast_to(Shape::from_dims(&[1, seq, hidden]))?;
+        .broadcast_to(Shape::from_dims(&[batch, seq, hidden]))?;
     normed.mul(&g)?.add(&b)
 }
 
@@ -374,13 +377,14 @@ fn linear(
     b: &Arc<[f32]>,
     in_f: usize,
     out_f: usize,
-    seq: usize,
 ) -> fuel_ir::error::Result<Tensor> {
+    let dims = x.shape().dims().to_vec();
+    let (batch, seq) = (dims[0], dims[1]);
     let w_t = x.const_f32_like(w.clone(), Shape::from_dims(&[in_f, out_f]))?;
     let bias = x
         .const_f32_like(b.clone(), Shape::from_dims(&[out_f]))?
         .reshape(Shape::from_dims(&[1, 1, out_f]))?
-        .broadcast_to(Shape::from_dims(&[1, seq, out_f]))?;
+        .broadcast_to(Shape::from_dims(&[batch, seq, out_f]))?;
     x.matmul(&w_t)?.add(&bias)
 }
 
@@ -390,7 +394,7 @@ fn encoder_layer(
     x: &Tensor,
     lw: &BertLayerWeights,
     cfg: &BertConfig,
-    seq: usize,
+    pad: Option<&Tensor>,
 ) -> fuel_ir::error::Result<Tensor> {
     let h = cfg.hidden_size;
     let n_heads = cfg.num_attention_heads;
@@ -398,9 +402,9 @@ fn encoder_layer(
 
     // --- self-attention ----------------------------------------------------
     // Q, K, V projections + bias: `[1, seq, h]` → `[1, seq, h]`.
-    let q = linear(x, &lw.attn_q_w, &lw.attn_q_b, h, h, seq)?;
-    let k = linear(x, &lw.attn_k_w, &lw.attn_k_b, h, h, seq)?;
-    let v = linear(x, &lw.attn_v_w, &lw.attn_v_b, h, h, seq)?;
+    let q = linear(x, &lw.attn_q_w, &lw.attn_q_b, h, h)?;
+    let k = linear(x, &lw.attn_k_w, &lw.attn_k_b, h, h)?;
+    let v = linear(x, &lw.attn_v_w, &lw.attn_v_b, h, h)?;
 
     // Reshape each to `[1, n_heads, seq, d_head]` for per-head attention.
     let q = q.split_heads(n_heads, d_head)?;
@@ -413,40 +417,35 @@ fn encoder_layer(
     let scale = 1.0_f64 / (d_head as f64).sqrt();
     let scores = q.matmul(&k_t)?.mul_scalar(scale);
 
-    // Bidirectional softmax — no causal mask.
+    // Bidirectional softmax — no causal mask. Padded keys are selected to
+    // -inf (a select, not an additive band), so they get zero weight.
+    let scores = match pad {
+        Some(mask) => scores.masked_fill(mask, fuel_ir::Scalar::F32(f32::NEG_INFINITY))?,
+        None => scores,
+    };
     let probs = scores.softmax_last_dim()?;
 
     // Attention output: `[1, n_heads, seq, d_head]`, permute + reshape back
     // to `[1, seq, h]`.
     let ctx = probs.matmul(&v)?.merge_heads()?;
-    let attn_out = linear(&ctx, &lw.attn_out_w, &lw.attn_out_b, h, h, seq)?;
+    let attn_out = linear(&ctx, &lw.attn_out_w, &lw.attn_out_b, h, h)?;
 
     // Residual + LayerNorm (post-norm, BERT style).
     let x = x.add(&attn_out)?;
-    let x = layer_norm_affine(
-        &x,
-        &lw.attn_ln_gamma,
-        &lw.attn_ln_beta,
-        cfg.layer_norm_eps,
-        h,
-        seq,
-    )?;
+    let x = layer_norm_affine(&x, &lw.attn_ln_gamma, &lw.attn_ln_beta, cfg.layer_norm_eps)?;
 
     // --- FFN ---------------------------------------------------------------
     let h_ff = cfg.intermediate_size;
-    let mid = linear(&x, &lw.ffn_in_w, &lw.ffn_in_b, h, h_ff, seq)?.gelu_tanh();
-    let ffn_out = linear(&mid, &lw.ffn_out_w, &lw.ffn_out_b, h_ff, h, seq)?;
+    let mid = linear(&x, &lw.ffn_in_w, &lw.ffn_in_b, h, h_ff)?;
+    let mid = match cfg.hidden_act {
+        BertActivation::Gelu => mid.gelu(),
+        BertActivation::GeluTanh => mid.gelu_tanh(),
+    };
+    let ffn_out = linear(&mid, &lw.ffn_out_w, &lw.ffn_out_b, h_ff, h)?;
 
     // Residual + LayerNorm.
     let x = x.add(&ffn_out)?;
-    layer_norm_affine(
-        &x,
-        &lw.ffn_ln_gamma,
-        &lw.ffn_ln_beta,
-        cfg.layer_norm_eps,
-        h,
-        seq,
-    )
+    layer_norm_affine(&x, &lw.ffn_ln_gamma, &lw.ffn_ln_beta, cfg.layer_norm_eps)
 }
 
 // ---- Safetensors weight loading --------------------------------------------
@@ -674,6 +673,244 @@ fn load_transposed(
     Ok(out)
 }
 
+// ---- GGUF encoder embeddings (ROADMAP row 173, slice 1) --------------------
+
+pub use super::embedding_model::{EmbeddingModel, Pooling};
+
+impl Pooling {
+    fn from_gguf_code(code: u32) -> fuel_ir::error::Result<Self> {
+        match code {
+            0 => Ok(Self::None),
+            1 => Ok(Self::Mean),
+            2 => Ok(Self::Cls),
+            3 => Ok(Self::LastToken),
+            other => fuel_ir::bail!("gguf bert: unsupported pooling_type {other}"),
+        }
+    }
+}
+
+/// A BERT encoder loaded from a GGUF file plus the pooling its metadata names.
+#[derive(Debug, Clone)]
+pub struct BertGguf {
+    pub model: BertModel,
+    pub pooling: Pooling,
+}
+
+impl BertGguf {
+    /// Load a `bert`-architecture GGUF (bge, MiniLM, mxbai, arctic-embed style).
+    /// Weights are dequantised to f32 at load; tensor names are llama.cpp's
+    /// (`token_embd`, `position_embd`, `token_types`, `token_embd_norm`, and per
+    /// block `attn_{q,k,v}`, `attn_output`, `attn_output_norm`, `ffn_up`,
+    /// `ffn_down`, `layer_output_norm`). Other arch strings (`nomic-bert`) are a
+    /// typed error: they need a fused qkv, a gated FFN and RoPE.
+    pub fn from_gguf<P: AsRef<std::path::Path>>(path: P) -> fuel_ir::error::Result<Self> {
+        use fuel_loaders::quantized::gguf_mmap::MmapedContent;
+        let mc = MmapedContent::from_path(path)?;
+        let content = mc.content();
+        let md = &content.metadata;
+        let get = |k: &str| -> fuel_ir::error::Result<&fuel_loaders::quantized::gguf_file::Value> {
+            md.get(k).ok_or_else(|| {
+                fuel_ir::error::Error::Msg(format!("gguf metadata: missing key {k:?}"))
+            })
+        };
+        let arch = get("general.architecture")?.to_string()?;
+        if arch != "bert" {
+            fuel_ir::bail!("gguf bert: architecture {arch:?} is not supported (only \"bert\")");
+        }
+        if get("bert.attention.causal")
+            .and_then(|v| v.to_bool())
+            .unwrap_or(false)
+        {
+            fuel_ir::bail!("gguf bert: causal attention is not supported by the encoder path");
+        }
+        let h = get("bert.embedding_length")?.to_u32()? as usize;
+        let n_layers = get("bert.block_count")?.to_u32()? as usize;
+        let h_ff = get("bert.feed_forward_length")?.to_u32()? as usize;
+        let heads = get("bert.attention.head_count")?.to_u32()? as usize;
+        let max_pos = get("bert.context_length")?.to_u32()? as usize;
+        let eps = get("bert.attention.layer_norm_epsilon")?.to_f32()? as f64;
+        let pooling = match md.get("bert.pooling_type") {
+            Some(v) => Pooling::from_gguf_code(v.to_u32()?)?,
+            None => {
+                fuel_ir::bail!("gguf bert: no bert.pooling_type key (pooling is never guessed)")
+            }
+        };
+
+        let data_off = content.tensor_data_offset as usize;
+        let load = |name: &str| -> fuel_ir::error::Result<(Vec<f32>, Vec<usize>)> {
+            let info = content
+                .tensor_infos
+                .get(name)
+                .ok_or_else(|| content.missing_tensor_error(name))?;
+            let elems = info.shape.elem_count();
+            let len = elems / info.ggml_dtype.block_size() * info.ggml_dtype.type_size();
+            let bytes = mc.bytes_at(data_off + info.offset as usize, len)?;
+            let v = fuel_quantized::dequant_ggml_bytes(bytes, info.ggml_dtype, name)?;
+            Ok((v, info.shape.dims().to_vec()))
+        };
+        let vec_of = |name: &str, n: usize| -> fuel_ir::error::Result<Arc<[f32]>> {
+            let (v, _) = load(name)?;
+            if v.len() != n {
+                fuel_ir::bail!("gguf bert: {name:?} has {} elements, expected {n}", v.len());
+            }
+            Ok(Arc::from(v))
+        };
+        // GGUF stores a linear weight as [out, in] row-major (dims reversed on
+        // read); transpose to the [in, out] layout `x @ w` wants.
+        let linear = |name: &str,
+                      out_f: usize,
+                      in_f: usize|
+         -> fuel_ir::error::Result<Arc<[f32]>> {
+            let (flat, dims) = load(name)?;
+            if dims != [out_f, in_f] {
+                fuel_ir::bail!("gguf bert: {name:?} has dims {dims:?}, expected [{out_f}, {in_f}]");
+            }
+            let mut out = vec![0.0_f32; flat.len()];
+            for i in 0..out_f {
+                for j in 0..in_f {
+                    out[j * out_f + i] = flat[i * in_f + j];
+                }
+            }
+            Ok(Arc::from(out))
+        };
+
+        let (word, wdims) = load("token_embd.weight")?;
+        let vocab = *wdims.first().ok_or_else(|| {
+            fuel_ir::error::Error::Msg("gguf bert: token_embd has no dims".into())
+        })?;
+        if word.len() != vocab * h {
+            fuel_ir::bail!(
+                "gguf bert: token_embd has {} elements, expected {}",
+                word.len(),
+                vocab * h
+            );
+        }
+        let types = match md.get("bert.token_type_count") {
+            Some(v) => v.to_u32()? as usize,
+            None => 2,
+        };
+        let mut layers = Vec::with_capacity(n_layers);
+        for i in 0..n_layers {
+            let p = format!("blk.{i}");
+            layers.push(BertLayerWeights {
+                attn_q_w: linear(&format!("{p}.attn_q.weight"), h, h)?,
+                attn_q_b: vec_of(&format!("{p}.attn_q.bias"), h)?,
+                attn_k_w: linear(&format!("{p}.attn_k.weight"), h, h)?,
+                attn_k_b: vec_of(&format!("{p}.attn_k.bias"), h)?,
+                attn_v_w: linear(&format!("{p}.attn_v.weight"), h, h)?,
+                attn_v_b: vec_of(&format!("{p}.attn_v.bias"), h)?,
+                attn_out_w: linear(&format!("{p}.attn_output.weight"), h, h)?,
+                attn_out_b: vec_of(&format!("{p}.attn_output.bias"), h)?,
+                attn_ln_gamma: vec_of(&format!("{p}.attn_output_norm.weight"), h)?,
+                attn_ln_beta: vec_of(&format!("{p}.attn_output_norm.bias"), h)?,
+                ffn_in_w: linear(&format!("{p}.ffn_up.weight"), h_ff, h)?,
+                ffn_in_b: vec_of(&format!("{p}.ffn_up.bias"), h_ff)?,
+                ffn_out_w: linear(&format!("{p}.ffn_down.weight"), h, h_ff)?,
+                ffn_out_b: vec_of(&format!("{p}.ffn_down.bias"), h)?,
+                ffn_ln_gamma: vec_of(&format!("{p}.layer_output_norm.weight"), h)?,
+                ffn_ln_beta: vec_of(&format!("{p}.layer_output_norm.bias"), h)?,
+            });
+        }
+        let weights = BertWeights {
+            word_embeddings: Arc::from(word),
+            position_embeddings: vec_of("position_embd.weight", max_pos * h)?,
+            token_type_embeddings: vec_of("token_types.weight", types * h)?,
+            emb_ln_gamma: vec_of("token_embd_norm.weight", h)?,
+            emb_ln_beta: vec_of("token_embd_norm.bias", h)?,
+            layers,
+        };
+        let config = BertConfig {
+            vocab_size: vocab,
+            hidden_size: h,
+            num_hidden_layers: n_layers,
+            num_attention_heads: heads,
+            intermediate_size: h_ff,
+            max_position_embeddings: max_pos,
+            type_vocab_size: types,
+            layer_norm_eps: eps,
+            // The GGUF names no activation; this is the form llama.cpp's bert
+            // graph computes, and `bert_gguf_parity` holds against it.
+            hidden_act: BertActivation::GeluTanh,
+        };
+        Ok(Self {
+            model: BertModel::new(config, weights),
+            pooling,
+        })
+    }
+
+    /// Embed ONE sequence of token ids (special tokens included by the caller):
+    /// forward, pool per [`Self::pooling`], then L2-normalise. Returns `hidden_size` floats.
+    pub fn embed(&self, token_ids: &[u32]) -> fuel_ir::error::Result<Vec<f32>> {
+        let mut out = self.embed_batch(&[token_ids])?;
+        out.pop()
+            .ok_or_else(|| fuel_ir::error::Error::Msg("BertGguf::embed: no output".into()))
+    }
+
+    /// [`Self::embed`] over several sequences in one padded forward pass.
+    /// Pooling reads only each row's own positions.
+    pub fn embed_batch(&self, batch: &[&[u32]]) -> fuel_ir::error::Result<Vec<Vec<f32>>> {
+        let h = self.model.config.hidden_size;
+        let hidden = self.model.forward_batch(batch)?.realize_f32();
+        let seq = batch.iter().map(|row| row.len()).max().unwrap_or(0);
+        if hidden.len() != batch.len() * seq * h {
+            fuel_ir::bail!(
+                "BertGguf::embed_batch: forward returned {} floats, expected {}",
+                hidden.len(),
+                batch.len() * seq * h
+            );
+        }
+        batch
+            .iter()
+            .zip(hidden.chunks_exact(seq * h))
+            .map(|(row, states)| pool(self.pooling, &states[..row.len() * h], h))
+            .collect()
+    }
+}
+
+impl EmbeddingModel for BertGguf {
+    fn embed_batch(&self, batch: &[&[u32]]) -> fuel_ir::error::Result<Vec<Vec<f32>>> {
+        BertGguf::embed_batch(self, batch)
+    }
+
+    fn hidden_size(&self) -> usize {
+        self.model.config.hidden_size
+    }
+
+    fn max_position(&self) -> usize {
+        self.model.config.max_position_embeddings
+    }
+
+    fn pooling(&self) -> Pooling {
+        self.pooling
+    }
+}
+
+/// Pool the `[len, h]` states of one sequence and L2-normalise.
+fn pool(pooling: Pooling, states: &[f32], h: usize) -> fuel_ir::error::Result<Vec<f32>> {
+    let len = states.len() / h;
+    let mut v = match pooling {
+        Pooling::Cls => states[..h].to_vec(),
+        Pooling::LastToken => states[(len - 1) * h..].to_vec(),
+        Pooling::Mean => {
+            let mut acc = vec![0.0_f32; h];
+            for token in states.chunks_exact(h) {
+                for (a, x) in acc.iter_mut().zip(token) {
+                    *a += x;
+                }
+            }
+            acc.iter_mut().for_each(|x| *x /= len as f32);
+            acc
+        }
+        Pooling::None => fuel_ir::bail!("BertGguf: the file declares no pooling"),
+    };
+    let norm = v.iter().map(|x| x * x).sum::<f32>().sqrt();
+    if !(norm.is_finite() && norm > 0.0) {
+        fuel_ir::bail!("BertGguf: pooled vector has norm {norm}");
+    }
+    v.iter_mut().for_each(|x| *x /= norm);
+    Ok(v)
+}
+
 // ---- HuggingFace Hub integration -------------------------------------------
 
 impl BertModel {
@@ -864,6 +1101,7 @@ mod tests {
             max_position_embeddings: 16,
             type_vocab_size: 2,
             layer_norm_eps: 1e-12,
+            hidden_act: BertActivation::GeluTanh,
         };
         let h = cfg.hidden_size;
         let zeros = |n: usize| Arc::from(vec![0.0_f32; n]);
@@ -932,6 +1170,7 @@ mod tests {
             max_position_embeddings,
             type_vocab_size: 2,
             layer_norm_eps: 1e-12,
+            hidden_act: BertActivation::GeluTanh,
         };
         let h = cfg.hidden_size;
         let zeros = |n: usize| Arc::from(vec![0.0_f32; n]);
@@ -969,6 +1208,148 @@ mod tests {
         }
     }
 
+    /// `hidden_act` picks the FFN activation. Only the FFN bias reaches the
+    /// activation here, so the output is `LN(LN(e) + act(b))`, with `act(b)`
+    /// taken from the standard normal CDF (`gelu(x) = x * Phi(x)`). The
+    /// retained sabotage runs the tanh form against the same oracle.
+    #[test]
+    fn hidden_act_selects_exact_or_tanh_gelu() {
+        fn ln(v: &[f32]) -> Vec<f32> {
+            let n = v.len() as f32;
+            let mean = v.iter().sum::<f32>() / n;
+            let var = v.iter().map(|x| (x - mean) * (x - mean)).sum::<f32>() / n;
+            v.iter()
+                .map(|x| (x - mean) / (var + 1e-12).sqrt())
+                .collect()
+        }
+        let b = [1.0_f32, -1.0, 0.5, 2.0];
+        let phi = [0.841_344_8_f32, 0.158_655_25, 0.691_462_47, 0.977_249_9];
+        let e = [0.3_f32, -0.2, 0.9, -1.0];
+        let first = ln(&e);
+        let summed: Vec<f32> = (0..4).map(|i| first[i] + b[i] * phi[i]).collect();
+        let want = ln(&summed);
+
+        let max_gap = |act: BertActivation| {
+            let mut model = tiny_bert(4);
+            model.config.hidden_size = 4;
+            model.config.num_attention_heads = 1;
+            model.config.intermediate_size = 4;
+            model.config.hidden_act = act;
+            let z = |n: usize| -> Arc<[f32]> { Arc::from(vec![0.0_f32; n]) };
+            let one = || -> Arc<[f32]> { Arc::from(vec![1.0_f32; 4]) };
+            let identity: Vec<f32> = (0..16).map(|i| f32::from(i % 5 == 0)).collect();
+            let w = &mut model.weights;
+            let mut words = vec![0.0_f32; 100 * 4];
+            words[..4].copy_from_slice(&e);
+            w.word_embeddings = Arc::from(words);
+            w.position_embeddings = z(16);
+            w.token_type_embeddings = z(8);
+            w.emb_ln_gamma = one();
+            w.emb_ln_beta = z(4);
+            let l = &mut w.layers[0];
+            for m in [
+                &mut l.attn_q_w,
+                &mut l.attn_k_w,
+                &mut l.attn_v_w,
+                &mut l.attn_out_w,
+            ] {
+                *m = z(16);
+            }
+            for v in [
+                &mut l.attn_q_b,
+                &mut l.attn_k_b,
+                &mut l.attn_v_b,
+                &mut l.attn_out_b,
+            ] {
+                *v = z(4);
+            }
+            l.attn_ln_gamma = one();
+            l.attn_ln_beta = z(4);
+            l.ffn_in_w = z(16);
+            l.ffn_in_b = Arc::from(b.to_vec());
+            l.ffn_out_w = Arc::from(identity);
+            l.ffn_out_b = z(4);
+            l.ffn_ln_gamma = one();
+            l.ffn_ln_beta = z(4);
+            // The attention residual adds zero, then a second LN over an
+            // already normalised row leaves it unchanged.
+            let got = model.forward(&[0]).unwrap().realize_f32();
+            got.iter()
+                .zip(&want)
+                .map(|(g, w)| (g - w).abs())
+                .fold(0.0_f32, f32::max)
+        };
+        let exact = max_gap(BertActivation::Gelu);
+        let tanh = max_gap(BertActivation::GeluTanh);
+        assert!(exact < 2e-6, "exact gelu is {exact} from the oracle");
+        assert!(
+            tanh > 1e-5,
+            "the oracle cannot tell the forms apart: {tanh}"
+        );
+    }
+
+    #[test]
+    fn config_hidden_act_is_parsed_and_an_unknown_one_declines() {
+        let cfg = |extra: &str| {
+            BertConfig::from_hf_json_str(&format!(
+                r#"{{"vocab_size":10,"hidden_size":4,"num_hidden_layers":1,
+                "num_attention_heads":1,"intermediate_size":4,
+                "max_position_embeddings":4{extra}}}"#
+            ))
+        };
+        assert_eq!(cfg("").unwrap().hidden_act, BertActivation::Gelu);
+        let tanh = cfg(r#","hidden_act":"gelu_new""#).unwrap();
+        assert_eq!(tanh.hidden_act, BertActivation::GeluTanh);
+        assert!(cfg(r#","hidden_act":"relu""#).is_err());
+    }
+
+    /// A padded batch must equal the same rows run one at a time; the retained
+    /// sabotage (padding fed as real tokens) shows the comparison can fail.
+    #[test]
+    fn padded_batch_matches_single_rows() {
+        let mut model = tiny_bert(8);
+        let mut seed = 1u32;
+        let mut noise = |a: &mut Arc<[f32]>| {
+            let v: Vec<f32> = (0..a.len())
+                .map(|_| {
+                    seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                    (seed >> 16) as f32 / 65_536.0 - 0.5
+                })
+                .collect();
+            *a = Arc::from(v);
+        };
+        noise(&mut model.weights.word_embeddings);
+        noise(&mut model.weights.position_embeddings);
+        for lw in &mut model.weights.layers {
+            noise(&mut lw.attn_q_w);
+            noise(&mut lw.attn_k_w);
+            noise(&mut lw.attn_v_w);
+            noise(&mut lw.attn_out_w);
+            noise(&mut lw.ffn_in_w);
+            noise(&mut lw.ffn_out_w);
+        }
+        let h = model.config.hidden_size;
+        let (long, short): (&[u32], &[u32]) = (&[5, 9, 17, 3, 11], &[7, 2]);
+        let batch = model.forward_batch(&[long, short]).unwrap().realize_f32();
+        assert_eq!(batch.len(), 2 * long.len() * h);
+        let one = model.forward(long).unwrap().realize_f32();
+        let two = model.forward(short).unwrap().realize_f32();
+        fuel_tensor::test_utils::assert_allclose_f32(&batch[..one.len()], &one, 1e-5, 1e-5);
+        let row1 = &batch[one.len()..one.len() + two.len()];
+        fuel_tensor::test_utils::assert_allclose_f32(row1, &two, 1e-5, 1e-5);
+
+        let unmasked = model.forward(&[7, 2, 0, 0, 0]).unwrap().realize_f32();
+        let gap = unmasked
+            .iter()
+            .zip(&two)
+            .map(|(a, b)| (a - b).abs())
+            .fold(0.0_f32, f32::max);
+        assert!(gap > 1e-2, "padding is invisible to this fixture: {gap}");
+
+        assert!(model.forward_batch(&[]).is_err());
+        assert!(model.forward_batch(&[long, &[]]).is_err());
+    }
+
     /// GAP-308 born-red: a sequence longer than `max_position_embeddings` is
     /// REJECTED with a typed error, not a panic. Asserts the error MESSAGE (the
     /// `max_position_embeddings` fragment), not merely `is_err()`: in a lazy
@@ -977,6 +1358,20 @@ mod tests {
     /// a size-4 position table), so an `is_err()`-only test would pass on a
     /// downstream failure it never saw. The fixture lives in `tiny_bert` (no
     /// assertions); both assertion cases stay inline here.
+    #[test]
+    fn embedding_model_reports_the_loaded_shape_and_declines_over_length() {
+        let model: Box<dyn EmbeddingModel> = Box::new(BertGguf {
+            model: tiny_bert(4),
+            pooling: Pooling::Mean,
+        });
+        let cfg = tiny_bert(4).config;
+        assert_eq!(model.hidden_size(), cfg.hidden_size);
+        assert_eq!(model.max_position(), 4);
+        assert_eq!(model.pooling(), Pooling::Mean);
+        assert!(model.embed_batch(&[&[1, 2, 3, 1, 2]]).is_err());
+        assert!(model.embed_batch(&[]).is_err());
+    }
+
     #[test]
     fn forward_declines_seq_over_max_position_embeddings() {
         let model = tiny_bert(4);
@@ -1010,6 +1405,7 @@ mod tests {
             max_position_embeddings: 16,
             type_vocab_size: 2,
             layer_norm_eps: 1e-12,
+            hidden_act: BertActivation::GeluTanh,
         };
         let h = cfg.hidden_size;
         let zeros = |n: usize| Arc::from(vec![0.0_f32; n]);

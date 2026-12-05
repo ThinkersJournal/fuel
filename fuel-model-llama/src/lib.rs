@@ -7632,6 +7632,14 @@ mod generate_tests {
         let branches: Vec<NodeId> = (0..g.len())
             .map(NodeId)
             .filter(|&n| matches!(g.node(n).op, Op::Branch { .. }))
+            // The graph may also hold placement forks that have nothing to do with
+            // flash (the region pathfinder records one on the `lm_head` F32 cast,
+            // CPU against CUDA), so count the branches that carry a flash arm.
+            .filter(|&n| {
+                g.node(n).inputs.iter().any(
+                    |&a| matches!(g.node(a).op, Op::Fused(id, _) if id == FusedOps::FLASH_ATTN),
+                )
+            })
             .collect();
         // FLIPPED (registry seam fixed, dd-shapes 2026-07-08): the flash-arm
         // capability gate previously consulted the FusedKernelRegistry (static

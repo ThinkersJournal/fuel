@@ -44,6 +44,7 @@ impl ChineseClipConfig {
             max_position_embeddings: 512,
             type_vocab_size: 2,
             layer_norm_eps: 1e-12,
+            hidden_act: crate::models::lazy_bert::BertActivation::Gelu,
         };
         let vision = ClipVisionConfig {
             embed_dim: 768,
@@ -217,6 +218,7 @@ mod tests {
             max_position_embeddings: 16,
             type_vocab_size: 2,
             layer_norm_eps: 1e-12,
+            hidden_act: crate::models::lazy_bert::BertActivation::Gelu,
         }
     }
 

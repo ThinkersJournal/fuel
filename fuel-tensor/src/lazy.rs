@@ -2005,6 +2005,12 @@ impl Tensor {
     /// re-uploads weights. For autoregressive decoding loops where
     /// const_pool was load-bearing, use the persistent-StorageCache
     /// pattern shipped in Phase E.3 (KVCache migration).
+    ///
+    /// # Panics
+    ///
+    /// On a realize failure (`.expect()`), like [`Self::realize_f32`]. A caller
+    /// that must propagate the error uses
+    /// [`crate::pipelined_bridge::realize_one_as`] with `::<f32>`.
     #[cfg(feature = "cuda")]
     pub fn realize_f32_cuda(&self, device: &fuel_cuda_backend::CudaDevice) -> Vec<f32> {
         let graph = self.inner.graph().clone();

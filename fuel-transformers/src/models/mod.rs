@@ -10,6 +10,7 @@
 
 // GAP-326: the validated-entry helper for model inputs. Crate-private; the
 // `fuel` facade's glob re-export does not reach it.
+pub mod embedding_model;
 pub(crate) mod input_guard;
 pub mod lazy_based;
 pub mod lazy_beit;

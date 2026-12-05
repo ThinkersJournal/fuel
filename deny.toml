@@ -28,12 +28,14 @@ ignore = [
     # EXPIRES 2026-12-18. `ttf-parser` 0.25.1 is unmaintained, no fixed version. Reached through the image
     # stack used by examples and datasets, not by the runtime path. Replacement to evaluate: skrifa/fontations.
     { id = "RUSTSEC-2026-0192", reason = "ttf-parser is unmaintained; no fix; font parsing only on the examples and datasets path" },
-    # EXPIRES 2026-12-18. `chrono` 0.4.45 is flagged unmaintained, no fixed version. Reached transitively
-    # (arrow/parquet, tracing). Replacement to evaluate: `jiff` or `time` where fuel itself uses it.
-    { id = "RUSTSEC-2026-0543", reason = "chrono is flagged unmaintained; no fix; transitive through parquet/arrow" },
-    # EXPIRES 2026-12-18. `humantime` 2.4.0 is flagged unmaintained (it wraps chrono), no fixed version. Reached
+    # EXPIRES 2027-01-16. `chrono` 0.4.45 is flagged unmaintained, no fixed version. Fuel's own code does not
+    # use it. It is reached through two third-party edges, neither droppable by a feature: `parquet` / `arrow-array`
+    # (`fuel-datasets`), and `hf-hub` -> `hf-xet` -> the `xet-*` crates (`fuel-hub`). ROADMAP row 175.
+    { id = "RUSTSEC-2026-0543", reason = "renewed once (PM, CireSnave 2026-12-04, board 553 A); migration row 175 due 2027-01-09" },
+    # EXPIRES 2027-01-16. `humantime` 2.4.0 is flagged unmaintained (it wraps chrono), no fixed version. Reached
     # only through `hf-hub` 1.x -> `hf-xet` (a required dependency, no feature drops it) -> `xet-runtime`.
-    { id = "RUSTSEC-2026-0542", reason = "humantime is flagged unmaintained; no fix; transitive through hf-hub/hf-xet" },
+    # ROADMAP row 175.
+    { id = "RUSTSEC-2026-0542", reason = "renewed once (PM, CireSnave 2026-12-04, board 555 A); migration row 175 due 2027-01-09" },
 ]
 
 [licenses]
