@@ -18,7 +18,7 @@ wrappers (`call_arg_sort`, `call_mlx_arg_sort`, `call_random_uniform`, `call_ran
 random calls (`rand_uniform()` `storage.rs:2087`, `rand_normal()` `storage.rs:2124`) and the argsort
 is invoked from `fuel-core/src/sort.rs`.
 
-Before 0.68.1 (0.19.1 to 0.68.0), `fuel-metal-kernels` multi-block argsort (long rows) ordered only F32 keys correctly; F16, BF16, U8 and U32 keys came back misordered or without a valid permutation and I64 keys returned an error; 0.68.1 fixes every supported key type. This concerns the Metal backend only.
+Before 0.69.0 (0.19.1 to 0.68.0), `fuel-metal-kernels` multi-block argsort (long rows) ordered only F32 keys correctly; F16, BF16, U8 and U32 keys came back misordered or without a valid permutation and I64 keys returned an error; fixed in 0.69.0 for every supported key type. The `fuel-metal-kernels` versions up to 0.69.0 are yanked: use 0.70.0 or newer. This concerns the Metal backend only.
 
 **Family-wide facts (each section overrides where its inventory entry differs):**
 
