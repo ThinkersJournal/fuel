@@ -3,6 +3,11 @@ This documents the main changes to the `fuel` workspace.
 
 > **0.42.0 is not a `main` version.** It is reserved for a seam-only crates.io release (`fuel-kernel-seam-types` and `fuel-kernel-seam` on `unpopped-vocab` ^0.43.2) cut from the branch `seam-vocab-043`. Versions on `main` go 0.41.x, then 0.43.0 (the vocabulary bump); do not stamp 0.42.0 on `main`.
 
+## v0.78.0 - 2026-12-05 (PM-allocated; **BREAKING**: `WeightStorage::F16` variant and GGUF encoder settings; written by pm-assist from the PR body)
+
+- **F16 weights (row 173):** `WeightStorage::F16`; `BertGguf` and `NomicBertGguf` can hold F16 weights as F16. F16 speed against F32 is not measured.
+- A caller setting to skip L2 normalisation of GGUF embeddings.
+
 ## v0.77.0 - 2026-12-05 (PM-allocated; **BREAKING**: Metal index_select declines ids outside the source with InvalidIndex; written by pm-assist from the PR body)
 
 - **GAP-415 (Metal, BREAKING):** `index_select` declines ids outside the source with `InvalidIndex`; the id type's maximum still writes zero. This matches the CPU `Storage` path and Metal `gather`.

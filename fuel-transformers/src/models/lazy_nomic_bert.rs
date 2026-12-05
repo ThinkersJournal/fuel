@@ -44,6 +44,7 @@
 
 use crate::models::embedding_model::{EmbeddingModel, Pooling};
 use crate::models::lazy_bert::pool;
+use crate::models::lazy_bert::transpose;
 use crate::models::lazy_glm4::apply_interleaved_partial_rope;
 use fuel_ir::Shape;
 use fuel_ir::error::Result;
@@ -729,6 +730,10 @@ impl NomicBertWeights {
 pub struct NomicBertGguf {
     pub model: NomicBertModel,
     pub pooling: Pooling,
+    /// L2-normalise each pooled vector. The GGUF names no such setting, so
+    /// loading sets `true`; set `false` for a model whose own configuration
+    /// wants the raw pooled vector.
+    pub normalize: bool,
 }
 
 impl NomicBertGguf {
@@ -737,6 +742,20 @@ impl NomicBertGguf {
     /// The file has no position table (RoPE), a fused `attn_qkv` and a gated
     /// FFN (`ffn_up` times `silu(ffn_gate)`).
     pub fn from_gguf<P: AsRef<std::path::Path>>(path: P) -> Result<Self> {
+        Self::load(path.as_ref(), false)
+    }
+
+    /// [`Self::from_gguf`], but a linear weight stored as F16 in the file is
+    /// held as [`WeightStorage::F16`] (half the size) instead of being widened
+    /// to f32. Every other tensor, and a linear weight of any other file type,
+    /// loads as f32. Tested on the CPU. Not measured: speed against the f32
+    /// weights, and what the executor holds while running.
+    pub fn from_gguf_keep_f16<P: AsRef<std::path::Path>>(path: P) -> Result<Self> {
+        Self::load(path.as_ref(), true)
+    }
+
+    fn load(path: &std::path::Path, keep_f16: bool) -> Result<Self> {
+        use fuel_loaders::quantized::GgmlDType;
         use fuel_loaders::quantized::gguf_mmap::MmapedContent;
         let mc = MmapedContent::from_path(path)?;
         let content = mc.content();
@@ -789,19 +808,28 @@ impl NomicBertGguf {
         };
         // [out, in] in the file; `x @ w` wants [in, out].
         let linear = |name: &str, out_f: usize, in_f: usize| -> Result<WeightStorage> {
-            let (flat, dims) = load(name)?;
+            let info = content
+                .tensor_infos
+                .get(name)
+                .ok_or_else(|| content.missing_tensor_error(name))?;
+            let dims = info.shape.dims();
             if dims != [out_f, in_f] {
                 fuel_ir::bail!(
                     "gguf nomic-bert: {name:?} has dims {dims:?}, expected [{out_f}, {in_f}]"
                 );
             }
-            let mut out = vec![0.0_f32; flat.len()];
-            for i in 0..out_f {
-                for j in 0..in_f {
-                    out[j * out_f + i] = flat[i * in_f + j];
-                }
+            if keep_f16 && info.ggml_dtype == GgmlDType::F16 {
+                let bytes = mc.bytes_at(data_off + info.offset as usize, out_f * in_f * 2)?;
+                let flat: Vec<half::f16> = bytes
+                    .as_chunks::<2>()
+                    .0
+                    .iter()
+                    .map(|c| half::f16::from_le_bytes(*c))
+                    .collect();
+                return Ok(WeightStorage::F16(transpose(&flat, out_f, in_f).into()));
             }
-            Ok(WeightStorage::F32(Arc::from(out)))
+            let (flat, _) = load(name)?;
+            Ok(WeightStorage::F32(transpose(&flat, out_f, in_f).into()))
         };
 
         let (word, wdims) = load("token_embd.weight")?;
@@ -869,11 +897,12 @@ impl NomicBertGguf {
                 },
             },
             pooling,
+            normalize: true,
         })
     }
 
     /// Embed ONE sequence of token ids (special tokens included by the caller):
-    /// forward, pool per [`Self::pooling`], then L2-normalise.
+    /// forward, pool per [`Self::pooling`], then L2-normalise if [`Self::normalize`].
     pub fn embed(&self, token_ids: &[u32]) -> Result<Vec<f32>> {
         let mut out = self.embed_batch(&[token_ids])?;
         out.pop()
@@ -907,7 +936,7 @@ impl NomicBertGguf {
         batch
             .iter()
             .zip(hidden.chunks_exact(seq * h))
-            .map(|(row, states)| pool(self.pooling, &states[..row.len() * h], h))
+            .map(|(row, states)| pool(self.pooling, &states[..row.len() * h], h, self.normalize))
             .collect()
     }
 }
@@ -927,6 +956,10 @@ impl EmbeddingModel for NomicBertGguf {
 
     fn pooling(&self) -> Pooling {
         self.pooling
+    }
+
+    fn normalized(&self) -> bool {
+        self.normalize
     }
 }
 

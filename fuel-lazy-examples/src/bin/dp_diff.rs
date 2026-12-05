@@ -22,6 +22,7 @@
 
 use fuel::judge::{Criterion, DispatchTable};
 use fuel::lazy::Tensor;
+use fuel::lazy::WeightStorage;
 use fuel::scheduling::{ScheduleOptions, dp_plan, prepare_dp_inputs, recommend_placement};
 use fuel_graph::{NodeId, Op};
 use fuel_ir::{DeviceLocation, probe::BackendId};
@@ -250,19 +251,19 @@ fn build_bert_stress() -> AnchorBuild {
         emb_ln_beta: z(h),
         layers: (0..cfg.num_hidden_layers)
             .map(|_| BertLayerWeights {
-                attn_q_w: z(h * h),
+                attn_q_w: WeightStorage::F32(z(h * h)),
                 attn_q_b: z(h),
-                attn_k_w: z(h * h),
+                attn_k_w: WeightStorage::F32(z(h * h)),
                 attn_k_b: z(h),
-                attn_v_w: z(h * h),
+                attn_v_w: WeightStorage::F32(z(h * h)),
                 attn_v_b: z(h),
-                attn_out_w: z(h * h),
+                attn_out_w: WeightStorage::F32(z(h * h)),
                 attn_out_b: z(h),
                 attn_ln_gamma: o(h),
                 attn_ln_beta: z(h),
-                ffn_in_w: z(h * cfg.intermediate_size),
+                ffn_in_w: WeightStorage::F32(z(h * cfg.intermediate_size)),
                 ffn_in_b: z(cfg.intermediate_size),
-                ffn_out_w: z(cfg.intermediate_size * h),
+                ffn_out_w: WeightStorage::F32(z(cfg.intermediate_size * h)),
                 ffn_out_b: z(h),
                 ffn_ln_gamma: o(h),
                 ffn_ln_beta: z(h),
@@ -304,19 +305,19 @@ fn build_bert() -> AnchorBuild {
         emb_ln_beta: z(h),
         layers: (0..cfg.num_hidden_layers)
             .map(|_| BertLayerWeights {
-                attn_q_w: z(h * h),
+                attn_q_w: WeightStorage::F32(z(h * h)),
                 attn_q_b: z(h),
-                attn_k_w: z(h * h),
+                attn_k_w: WeightStorage::F32(z(h * h)),
                 attn_k_b: z(h),
-                attn_v_w: z(h * h),
+                attn_v_w: WeightStorage::F32(z(h * h)),
                 attn_v_b: z(h),
-                attn_out_w: z(h * h),
+                attn_out_w: WeightStorage::F32(z(h * h)),
                 attn_out_b: z(h),
                 attn_ln_gamma: o(h),
                 attn_ln_beta: z(h),
-                ffn_in_w: z(h * cfg.intermediate_size),
+                ffn_in_w: WeightStorage::F32(z(h * cfg.intermediate_size)),
                 ffn_in_b: z(cfg.intermediate_size),
-                ffn_out_w: z(cfg.intermediate_size * h),
+                ffn_out_w: WeightStorage::F32(z(cfg.intermediate_size * h)),
                 ffn_out_b: z(h),
                 ffn_ln_gamma: o(h),
                 ffn_ln_beta: z(h),

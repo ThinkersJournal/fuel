@@ -43,6 +43,7 @@
 
 use fuel_ir::Shape;
 use fuel_tensor::lazy::Tensor;
+use fuel_tensor::lazy::WeightStorage;
 use serde::Deserialize;
 use std::sync::Arc;
 
@@ -124,23 +125,23 @@ impl BertConfig {
 pub struct BertLayerWeights {
     // Self-attention (Q/K/V/output).
     /// Shape `[hidden, hidden]` — stored as [in, out] ready for `x @ w`.
-    pub attn_q_w: Arc<[f32]>,
+    pub attn_q_w: WeightStorage,
     pub attn_q_b: Arc<[f32]>,
-    pub attn_k_w: Arc<[f32]>,
+    pub attn_k_w: WeightStorage,
     pub attn_k_b: Arc<[f32]>,
-    pub attn_v_w: Arc<[f32]>,
+    pub attn_v_w: WeightStorage,
     pub attn_v_b: Arc<[f32]>,
-    pub attn_out_w: Arc<[f32]>,
+    pub attn_out_w: WeightStorage,
     pub attn_out_b: Arc<[f32]>,
     // Post-attention LayerNorm (gain + bias).
     pub attn_ln_gamma: Arc<[f32]>,
     pub attn_ln_beta: Arc<[f32]>,
     // FFN (intermediate + output).
     /// Shape `[hidden, intermediate]`.
-    pub ffn_in_w: Arc<[f32]>,
+    pub ffn_in_w: WeightStorage,
     pub ffn_in_b: Arc<[f32]>,
     /// Shape `[intermediate, hidden]`.
-    pub ffn_out_w: Arc<[f32]>,
+    pub ffn_out_w: WeightStorage,
     pub ffn_out_b: Arc<[f32]>,
     // Post-FFN LayerNorm.
     pub ffn_ln_gamma: Arc<[f32]>,
@@ -373,14 +374,15 @@ fn layer_norm_affine(
 /// the graph for the weight/bias consts.
 fn linear(
     x: &Tensor,
-    w: &Arc<[f32]>,
+    w: &WeightStorage,
     b: &Arc<[f32]>,
     in_f: usize,
     out_f: usize,
 ) -> fuel_ir::error::Result<Tensor> {
     let dims = x.shape().dims().to_vec();
     let (batch, seq) = (dims[0], dims[1]);
-    let w_t = x.const_f32_like(w.clone(), Shape::from_dims(&[in_f, out_f]))?;
+    let w_shape = Shape::from_dims(&[in_f, out_f]);
+    let w_t = w.const_like(x, w_shape)?;
     let bias = x
         .const_f32_like(b.clone(), Shape::from_dims(&[out_f]))?
         .reshape(Shape::from_dims(&[1, 1, out_f]))?
@@ -528,19 +530,19 @@ impl BertWeights {
             let ffn_ln_gamma = load_layer_norm_param(st, &ffn_ln_stem, true)?;
             let ffn_ln_beta = load_layer_norm_param(st, &ffn_ln_stem, false)?;
             layers.push(BertLayerWeights {
-                attn_q_w: Arc::from(attn_q_w),
+                attn_q_w: WeightStorage::F32(Arc::from(attn_q_w)),
                 attn_q_b: Arc::from(attn_q_b),
-                attn_k_w: Arc::from(attn_k_w),
+                attn_k_w: WeightStorage::F32(Arc::from(attn_k_w)),
                 attn_k_b: Arc::from(attn_k_b),
-                attn_v_w: Arc::from(attn_v_w),
+                attn_v_w: WeightStorage::F32(Arc::from(attn_v_w)),
                 attn_v_b: Arc::from(attn_v_b),
-                attn_out_w: Arc::from(attn_out_w),
+                attn_out_w: WeightStorage::F32(Arc::from(attn_out_w)),
                 attn_out_b: Arc::from(attn_out_b),
                 attn_ln_gamma: Arc::from(attn_ln_gamma),
                 attn_ln_beta: Arc::from(attn_ln_beta),
-                ffn_in_w: Arc::from(ffn_in_w),
+                ffn_in_w: WeightStorage::F32(Arc::from(ffn_in_w)),
                 ffn_in_b: Arc::from(ffn_in_b),
-                ffn_out_w: Arc::from(ffn_out_w),
+                ffn_out_w: WeightStorage::F32(Arc::from(ffn_out_w)),
                 ffn_out_b: Arc::from(ffn_out_b),
                 ffn_ln_gamma: Arc::from(ffn_ln_gamma),
                 ffn_ln_beta: Arc::from(ffn_ln_beta),
@@ -689,11 +691,26 @@ impl Pooling {
     }
 }
 
+/// Row-major `[rows, cols]` to row-major `[cols, rows]`.
+pub(crate) fn transpose<T: Copy + Default>(flat: &[T], rows: usize, cols: usize) -> Vec<T> {
+    let mut out = vec![T::default(); flat.len()];
+    for i in 0..rows {
+        for j in 0..cols {
+            out[j * rows + i] = flat[i * cols + j];
+        }
+    }
+    out
+}
+
 /// A BERT encoder loaded from a GGUF file plus the pooling its metadata names.
 #[derive(Debug, Clone)]
 pub struct BertGguf {
     pub model: BertModel,
     pub pooling: Pooling,
+    /// L2-normalise each pooled vector. The GGUF names no such setting, so
+    /// loading sets `true`; set `false` for a model whose own configuration
+    /// wants the raw pooled vector.
+    pub normalize: bool,
 }
 
 impl BertGguf {
@@ -704,6 +721,20 @@ impl BertGguf {
     /// `ffn_down`, `layer_output_norm`). Other arch strings (`nomic-bert`) are a
     /// typed error: they need a fused qkv, a gated FFN and RoPE.
     pub fn from_gguf<P: AsRef<std::path::Path>>(path: P) -> fuel_ir::error::Result<Self> {
+        Self::load(path.as_ref(), false)
+    }
+
+    /// [`Self::from_gguf`], but a linear weight stored as F16 in the file is
+    /// held as F16 in [`BertWeights`] (half the size) instead of being widened
+    /// to f32. Every other tensor, and a linear weight of any other file type,
+    /// loads as f32. Tested on the CPU. Not measured: speed against the f32
+    /// weights, and what the executor holds while running.
+    pub fn from_gguf_keep_f16<P: AsRef<std::path::Path>>(path: P) -> fuel_ir::error::Result<Self> {
+        Self::load(path.as_ref(), true)
+    }
+
+    fn load(path: &std::path::Path, keep_f16: bool) -> fuel_ir::error::Result<Self> {
+        use fuel_loaders::quantized::GgmlDType;
         use fuel_loaders::quantized::gguf_mmap::MmapedContent;
         let mc = MmapedContent::from_path(path)?;
         let content = mc.content();
@@ -760,18 +791,27 @@ impl BertGguf {
         let linear = |name: &str,
                       out_f: usize,
                       in_f: usize|
-         -> fuel_ir::error::Result<Arc<[f32]>> {
-            let (flat, dims) = load(name)?;
+         -> fuel_ir::error::Result<WeightStorage> {
+            let info = content
+                .tensor_infos
+                .get(name)
+                .ok_or_else(|| content.missing_tensor_error(name))?;
+            let dims = info.shape.dims();
             if dims != [out_f, in_f] {
                 fuel_ir::bail!("gguf bert: {name:?} has dims {dims:?}, expected [{out_f}, {in_f}]");
             }
-            let mut out = vec![0.0_f32; flat.len()];
-            for i in 0..out_f {
-                for j in 0..in_f {
-                    out[j * out_f + i] = flat[i * in_f + j];
-                }
+            if keep_f16 && info.ggml_dtype == GgmlDType::F16 {
+                let bytes = mc.bytes_at(data_off + info.offset as usize, out_f * in_f * 2)?;
+                let flat: Vec<half::f16> = bytes
+                    .as_chunks::<2>()
+                    .0
+                    .iter()
+                    .map(|c| half::f16::from_le_bytes(*c))
+                    .collect();
+                return Ok(WeightStorage::F16(transpose(&flat, out_f, in_f).into()));
             }
-            Ok(Arc::from(out))
+            let (flat, _) = load(name)?;
+            Ok(WeightStorage::F32(transpose(&flat, out_f, in_f).into()))
         };
 
         let (word, wdims) = load("token_embd.weight")?;
@@ -835,11 +875,12 @@ impl BertGguf {
         Ok(Self {
             model: BertModel::new(config, weights),
             pooling,
+            normalize: true,
         })
     }
 
     /// Embed ONE sequence of token ids (special tokens included by the caller):
-    /// forward, pool per [`Self::pooling`], then L2-normalise. Returns `hidden_size` floats.
+    /// forward, pool per [`Self::pooling`], then L2-normalise if [`Self::normalize`]. Returns `hidden_size` floats.
     pub fn embed(&self, token_ids: &[u32]) -> fuel_ir::error::Result<Vec<f32>> {
         let mut out = self.embed_batch(&[token_ids])?;
         out.pop()
@@ -862,7 +903,7 @@ impl BertGguf {
         batch
             .iter()
             .zip(hidden.chunks_exact(seq * h))
-            .map(|(row, states)| pool(self.pooling, &states[..row.len() * h], h))
+            .map(|(row, states)| pool(self.pooling, &states[..row.len() * h], h, self.normalize))
             .collect()
     }
 }
@@ -883,10 +924,19 @@ impl EmbeddingModel for BertGguf {
     fn pooling(&self) -> Pooling {
         self.pooling
     }
+
+    fn normalized(&self) -> bool {
+        self.normalize
+    }
 }
 
-/// Pool the `[len, h]` states of one sequence and L2-normalise.
-pub(crate) fn pool(pooling: Pooling, states: &[f32], h: usize) -> fuel_ir::error::Result<Vec<f32>> {
+/// Pool the `[len, h]` states of one sequence, then L2-normalise if asked.
+pub(crate) fn pool(
+    pooling: Pooling,
+    states: &[f32],
+    h: usize,
+    normalize: bool,
+) -> fuel_ir::error::Result<Vec<f32>> {
     let len = states.len() / h;
     let mut v = match pooling {
         Pooling::Cls => states[..h].to_vec(),
@@ -904,6 +954,12 @@ pub(crate) fn pool(pooling: Pooling, states: &[f32], h: usize) -> fuel_ir::error
         Pooling::None => fuel_ir::bail!("embedding: the file declares no pooling"),
     };
     let norm = v.iter().map(|x| x * x).sum::<f32>().sqrt();
+    if !normalize {
+        if !norm.is_finite() {
+            fuel_ir::bail!("embedding: pooled vector has norm {norm}");
+        }
+        return Ok(v);
+    }
     if !(norm.is_finite() && norm > 0.0) {
         fuel_ir::bail!("embedding: pooled vector has norm {norm}");
     }
@@ -1114,19 +1170,19 @@ mod tests {
             emb_ln_beta: zeros(h),
             layers: (0..cfg.num_hidden_layers)
                 .map(|_| BertLayerWeights {
-                    attn_q_w: zeros(h * h),
+                    attn_q_w: WeightStorage::F32(zeros(h * h)),
                     attn_q_b: zeros(h),
-                    attn_k_w: zeros(h * h),
+                    attn_k_w: WeightStorage::F32(zeros(h * h)),
                     attn_k_b: zeros(h),
-                    attn_v_w: zeros(h * h),
+                    attn_v_w: WeightStorage::F32(zeros(h * h)),
                     attn_v_b: zeros(h),
-                    attn_out_w: zeros(h * h),
+                    attn_out_w: WeightStorage::F32(zeros(h * h)),
                     attn_out_b: zeros(h),
                     attn_ln_gamma: ones(h),
                     attn_ln_beta: zeros(h),
-                    ffn_in_w: zeros(h * cfg.intermediate_size),
+                    ffn_in_w: WeightStorage::F32(zeros(h * cfg.intermediate_size)),
                     ffn_in_b: zeros(cfg.intermediate_size),
-                    ffn_out_w: zeros(cfg.intermediate_size * h),
+                    ffn_out_w: WeightStorage::F32(zeros(cfg.intermediate_size * h)),
                     ffn_out_b: zeros(h),
                     ffn_ln_gamma: ones(h),
                     ffn_ln_beta: zeros(h),
@@ -1183,19 +1239,19 @@ mod tests {
             emb_ln_beta: zeros(h),
             layers: (0..cfg.num_hidden_layers)
                 .map(|_| BertLayerWeights {
-                    attn_q_w: zeros(h * h),
+                    attn_q_w: WeightStorage::F32(zeros(h * h)),
                     attn_q_b: zeros(h),
-                    attn_k_w: zeros(h * h),
+                    attn_k_w: WeightStorage::F32(zeros(h * h)),
                     attn_k_b: zeros(h),
-                    attn_v_w: zeros(h * h),
+                    attn_v_w: WeightStorage::F32(zeros(h * h)),
                     attn_v_b: zeros(h),
-                    attn_out_w: zeros(h * h),
+                    attn_out_w: WeightStorage::F32(zeros(h * h)),
                     attn_out_b: zeros(h),
                     attn_ln_gamma: ones(h),
                     attn_ln_beta: zeros(h),
-                    ffn_in_w: zeros(h * cfg.intermediate_size),
+                    ffn_in_w: WeightStorage::F32(zeros(h * cfg.intermediate_size)),
                     ffn_in_b: zeros(cfg.intermediate_size),
-                    ffn_out_w: zeros(cfg.intermediate_size * h),
+                    ffn_out_w: WeightStorage::F32(zeros(cfg.intermediate_size * h)),
                     ffn_out_b: zeros(h),
                     ffn_ln_gamma: ones(h),
                     ffn_ln_beta: zeros(h),
@@ -1253,7 +1309,7 @@ mod tests {
                 &mut l.attn_v_w,
                 &mut l.attn_out_w,
             ] {
-                *m = z(16);
+                *m = WeightStorage::F32(z(16));
             }
             for v in [
                 &mut l.attn_q_b,
@@ -1265,9 +1321,9 @@ mod tests {
             }
             l.attn_ln_gamma = one();
             l.attn_ln_beta = z(4);
-            l.ffn_in_w = z(16);
+            l.ffn_in_w = WeightStorage::F32(z(16));
             l.ffn_in_b = Arc::from(b.to_vec());
-            l.ffn_out_w = Arc::from(identity);
+            l.ffn_out_w = WeightStorage::F32(Arc::from(identity));
             l.ffn_out_b = z(4);
             l.ffn_ln_gamma = one();
             l.ffn_ln_beta = z(4);
@@ -1303,11 +1359,9 @@ mod tests {
         assert!(cfg(r#","hidden_act":"relu""#).is_err());
     }
 
-    /// A padded batch must equal the same rows run one at a time; the retained
-    /// sabotage (padding fed as real tokens) shows the comparison can fail.
-    #[test]
-    fn padded_batch_matches_single_rows() {
-        let mut model = tiny_bert(8);
+    /// [`tiny_bert`] with seeded noise, so that its outputs depend on the tokens.
+    fn noisy_bert(max_position_embeddings: usize) -> BertModel {
+        let mut model = tiny_bert(max_position_embeddings);
         let mut seed = 1u32;
         let mut noise = |a: &mut Arc<[f32]>| {
             let v: Vec<f32> = (0..a.len())
@@ -1321,13 +1375,39 @@ mod tests {
         noise(&mut model.weights.word_embeddings);
         noise(&mut model.weights.position_embeddings);
         for lw in &mut model.weights.layers {
-            noise(&mut lw.attn_q_w);
-            noise(&mut lw.attn_k_w);
-            noise(&mut lw.attn_v_w);
-            noise(&mut lw.attn_out_w);
-            noise(&mut lw.ffn_in_w);
-            noise(&mut lw.ffn_out_w);
+            let WeightStorage::F32(w) = &mut lw.attn_q_w else {
+                panic!("f32 weights")
+            };
+            noise(w);
+            let WeightStorage::F32(w) = &mut lw.attn_k_w else {
+                panic!("f32 weights")
+            };
+            noise(w);
+            let WeightStorage::F32(w) = &mut lw.attn_v_w else {
+                panic!("f32 weights")
+            };
+            noise(w);
+            let WeightStorage::F32(w) = &mut lw.attn_out_w else {
+                panic!("f32 weights")
+            };
+            noise(w);
+            let WeightStorage::F32(w) = &mut lw.ffn_in_w else {
+                panic!("f32 weights")
+            };
+            noise(w);
+            let WeightStorage::F32(w) = &mut lw.ffn_out_w else {
+                panic!("f32 weights")
+            };
+            noise(w);
         }
+        model
+    }
+
+    /// A padded batch must equal the same rows run one at a time; the retained
+    /// sabotage (padding fed as real tokens) shows the comparison can fail.
+    #[test]
+    fn padded_batch_matches_single_rows() {
+        let model = noisy_bert(8);
         let h = model.config.hidden_size;
         let (long, short): (&[u32], &[u32]) = (&[5, 9, 17, 3, 11], &[7, 2]);
         let batch = model.forward_batch(&[long, short]).unwrap().realize_f32();
@@ -1363,6 +1443,7 @@ mod tests {
         let model: Box<dyn EmbeddingModel> = Box::new(BertGguf {
             model: tiny_bert(4),
             pooling: Pooling::Mean,
+            normalize: true,
         });
         let cfg = tiny_bert(4).config;
         assert_eq!(model.hidden_size(), cfg.hidden_size);
@@ -1370,6 +1451,25 @@ mod tests {
         assert_eq!(model.pooling(), Pooling::Mean);
         assert!(model.embed_batch(&[&[1, 2, 3, 1, 2]]).is_err());
         assert!(model.embed_batch(&[]).is_err());
+    }
+
+    /// Oracle: the raw vector divided by its own norm is the normalised one.
+    /// Control: the raw vector's norm is not 1.
+    #[test]
+    fn normalize_false_returns_the_raw_pooled_vector() {
+        let mut model = BertGguf {
+            model: noisy_bert(4),
+            pooling: Pooling::Mean,
+            normalize: true,
+        };
+        let unit = model.embed(&[1, 2, 3]).unwrap();
+        model.normalize = false;
+        assert!(!EmbeddingModel::normalized(&model));
+        let raw = model.embed(&[1, 2, 3]).unwrap();
+        let norm = raw.iter().map(|x| x * x).sum::<f32>().sqrt();
+        assert!((norm - 1.0).abs() > 1e-2, "raw norm is {norm}");
+        let scaled: Vec<f32> = raw.iter().map(|x| x / norm).collect();
+        fuel_tensor::test_utils::assert_allclose_f32(&scaled, &unit, 1e-6, 1e-6);
     }
 
     #[test]
@@ -1425,19 +1525,19 @@ mod tests {
             emb_ln_beta: zeros(h),
             layers: (0..cfg.num_hidden_layers)
                 .map(|_| BertLayerWeights {
-                    attn_q_w: vec_of(h * h),
+                    attn_q_w: WeightStorage::F32(vec_of(h * h)),
                     attn_q_b: vec_of(h),
-                    attn_k_w: vec_of(h * h),
+                    attn_k_w: WeightStorage::F32(vec_of(h * h)),
                     attn_k_b: vec_of(h),
-                    attn_v_w: vec_of(h * h),
+                    attn_v_w: WeightStorage::F32(vec_of(h * h)),
                     attn_v_b: vec_of(h),
-                    attn_out_w: vec_of(h * h),
+                    attn_out_w: WeightStorage::F32(vec_of(h * h)),
                     attn_out_b: vec_of(h),
                     attn_ln_gamma: ones(h),
                     attn_ln_beta: zeros(h),
-                    ffn_in_w: vec_of(h * cfg.intermediate_size),
+                    ffn_in_w: WeightStorage::F32(vec_of(h * cfg.intermediate_size)),
                     ffn_in_b: vec_of(cfg.intermediate_size),
-                    ffn_out_w: vec_of(cfg.intermediate_size * h),
+                    ffn_out_w: WeightStorage::F32(vec_of(cfg.intermediate_size * h)),
                     ffn_out_b: vec_of(h),
                     ffn_ln_gamma: ones(h),
                     ffn_ln_beta: zeros(h),
