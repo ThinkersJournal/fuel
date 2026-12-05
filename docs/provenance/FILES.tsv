@@ -16,7 +16,7 @@ path	class	candle_source	basis
 .github/workflows/trufflehog.yml	candle-modified	.github/workflows/trufflehog.yml	same path; 0% of 3 lines verbatim
 .gitignore	candle-modified	.gitignore	same path; 57% of 21 lines verbatim
 .pre-commit-config.yaml	candle	.pre-commit-config.yaml	identical path; 100% of 2 lines verbatim
-CHANGELOG.md	candle-modified	CHANGELOG.md	same path; 3% of 1002 lines verbatim
+CHANGELOG.md	candle-modified	CHANGELOG.md	same path; 3% of 1004 lines verbatim
 CLAUDE.md	own		no lineage; 0 of 148 lines verbatim in candle (0%)
 Cargo.lock	own		no lineage; 2 of 1423 lines verbatim in candle (0%)
 Cargo.toml	candle-modified	Cargo.toml	same path; 5% of 295 lines verbatim
@@ -79,6 +79,7 @@ docs/design-notes/2026-11-25-row172-item1-row-scaled-matmul.md	own		no lineage; 
 docs/design-notes/2026-11-25-row172-item2-matmul-topk-epilogue.md	own		no lineage; 0 of 59 lines verbatim in candle (0%)
 docs/design-notes/2026-11-25-row172-item3-conv-epilogue.md	own		no lineage; 0 of 78 lines verbatim in candle (0%)
 docs/design-notes/2026-11-26-row175-gguf-encoder-embeddings.md	own		no lineage; 0 of 39 lines verbatim in candle (0%)
+docs/design-notes/2026-12-04-gap415-cuda-read-decline.md	own		no lineage; 0 of 15 lines verbatim in candle (0%)
 docs/design/facade-inversion-recipe.md	own		no lineage; 0 of 216 lines verbatim in candle (0%)
 docs/design/gaps-status-conversion-table.md	own		no lineage; 0 of 80 lines verbatim in candle (0%)
 docs/design/gaps-status-vocabulary.md	own		no lineage; 0 of 213 lines verbatim in candle (0%)
@@ -355,13 +356,14 @@ fuel-cuda-backend/src/baracuda/status.rs	own		no lineage; 0 of 26 lines verbatim
 fuel-cuda-backend/src/baracuda/topk.rs	own		no lineage; 0 of 70 lines verbatim in candle (0%)
 fuel-cuda-backend/src/baracuda/triangular.rs	own		no lineage; 1 of 118 lines verbatim in candle (1%)
 fuel-cuda-backend/src/baracuda/write_slice.rs	own		no lineage; 0 of 224 lines verbatim in candle (0%)
-fuel-cuda-backend/src/byte_storage.rs	own		no lineage; 4 of 280 lines verbatim in candle (1%)
+fuel-cuda-backend/src/byte_storage.rs	own		no lineage; 5 of 285 lines verbatim in candle (2%)
 fuel-cuda-backend/src/capture.rs	own		no lineage; 0 of 195 lines verbatim in candle (0%)
 fuel-cuda-backend/src/cutlass.rs	own		no lineage; 0 of 95 lines verbatim in candle (0%)
 fuel-cuda-backend/src/device.rs	candle-modified	candle-core/src/cuda_backend/device.rs	rename/copy 30%; 30% of 586 lines verbatim
 fuel-cuda-backend/src/dyn_impl.rs	own		no lineage; 7 of 228 lines verbatim in candle (3%)
 fuel-cuda-backend/src/error.rs	candle-modified	candle-core/src/cuda_backend/error.rs	rename/copy 30%; 32% of 38 lines verbatim
 fuel-cuda-backend/src/flash_attn.rs	not-traced		names candle in its text; not judged
+fuel-cuda-backend/src/index_read_check.rs	own		no lineage; 0 of 47 lines verbatim in candle (0%)
 fuel-cuda-backend/src/lib.rs	own		no lineage; 2 of 61 lines verbatim in candle (3%)
 fuel-cuda-backend/src/pinned.rs	own		no lineage; 16 of 176 lines verbatim in candle (9%)
 fuel-cuda-backend/src/probe.rs	own		no lineage; 1 of 257 lines verbatim in candle (0%)
@@ -548,7 +550,7 @@ fuel-dispatch/kernel-contracts/fused/norm-softmax.fkc.md	own		no lineage; 0 of 3
 fuel-dispatch/kernel-contracts/metal/cast.fkc.md	own		no lineage; 0 of 129 lines verbatim in candle (0%)
 fuel-dispatch/kernel-contracts/metal/conv-pool.fkc.md	own		no lineage; 0 of 498 lines verbatim in candle (0%)
 fuel-dispatch/kernel-contracts/metal/elementwise.fkc.md	own		no lineage; 0 of 551 lines verbatim in candle (0%)
-fuel-dispatch/kernel-contracts/metal/indexing.fkc.md	own		no lineage; 0 of 291 lines verbatim in candle (0%)
+fuel-dispatch/kernel-contracts/metal/indexing.fkc.md	own		no lineage; 0 of 297 lines verbatim in candle (0%)
 fuel-dispatch/kernel-contracts/metal/matmul-attn.fkc.md	own		no lineage; 0 of 257 lines verbatim in candle (0%)
 fuel-dispatch/kernel-contracts/metal/quantized.fkc.md	own		no lineage; 0 of 221 lines verbatim in candle (0%)
 fuel-dispatch/kernel-contracts/metal/reduce-norm-rope.fkc.md	own		no lineage; 0 of 401 lines verbatim in candle (0%)
@@ -634,7 +636,7 @@ fuel-dispatch/src/kiss_corpus.rs	own		no lineage; 1 of 355 lines verbatim in can
 fuel-dispatch/src/lib.rs	own		no lineage; 0 of 121 lines verbatim in candle (0%)
 fuel-dispatch/src/optimize.rs	own		no lineage; 6 of 1925 lines verbatim in candle (0%)
 fuel-dispatch/src/optimizer_trace.rs	own		no lineage; 1 of 160 lines verbatim in candle (1%)
-fuel-dispatch/src/pipelined.rs	not-traced	candle-metal-kernels/src/tests.rs	24 of 8744 lines also appear in candle (mostly candle-metal-kernels/src/tests.rs); not judged
+fuel-dispatch/src/pipelined.rs	not-traced	candle-metal-kernels/src/tests.rs	26 of 8773 lines also appear in candle (mostly candle-metal-kernels/src/tests.rs); not judged
 fuel-dispatch/src/plan.rs	own		no lineage; 6 of 2751 lines verbatim in candle (0%)
 fuel-dispatch/src/probe_device.rs	own		no lineage; 2 of 79 lines verbatim in candle (3%)
 fuel-dispatch/src/ranker/alternative_set.rs	own		no lineage; 4 of 591 lines verbatim in candle (1%)
@@ -1224,7 +1226,7 @@ fuel-metal-backend/src/device.rs	candle	candle-core/src/metal_backend/device.rs	
 fuel-metal-backend/src/dyn_impl.rs	own		no lineage; 3 of 176 lines verbatim in candle (2%)
 fuel-metal-backend/src/lib.rs	own		no lineage; 2 of 43 lines verbatim in candle (5%)
 fuel-metal-backend/src/quantized.rs	candle-modified	candle-core/src/quantized/metal.rs	rename/copy 36%; 41% of 271 lines verbatim
-fuel-metal-backend/src/storage.rs	candle-modified	candle-core/src/metal_backend/mod.rs	rename/copy 75%; 79% of 1162 lines verbatim
+fuel-metal-backend/src/storage.rs	candle-modified	candle-core/src/metal_backend/mod.rs	rename/copy 71%; 74% of 1230 lines verbatim
 fuel-metal-kernels/Cargo.toml	own		no lineage; 5 of 29 lines verbatim in candle (17%)
 fuel-metal-kernels/LICENSE-APACHE	copy		byte-identical packaged copy of the root LICENSE-APACHE
 fuel-metal-kernels/LICENSE-MIT	copy		byte-identical packaged copy of the root LICENSE-MIT
@@ -1264,7 +1266,7 @@ fuel-metal-kernels/src/metal_src/binary.metal	candle-modified	candle-metal-kerne
 fuel-metal-kernels/src/metal_src/cast.metal	candle	candle-metal-kernels/src/metal_src/cast.metal	rename/copy 100%; 100% of 50 lines verbatim
 fuel-metal-kernels/src/metal_src/conv.metal	candle	candle-metal-kernels/src/metal_src/conv.metal	rename/copy 100%; 100% of 389 lines verbatim
 fuel-metal-kernels/src/metal_src/fill.metal	candle	candle-metal-kernels/src/metal_src/fill.metal	rename/copy 100%; 100% of 14 lines verbatim
-fuel-metal-kernels/src/metal_src/indexing.metal	candle	candle-metal-kernels/src/metal_src/indexing.metal	rename/copy 100%; 100% of 241 lines verbatim
+fuel-metal-kernels/src/metal_src/indexing.metal	candle	candle-metal-kernels/src/metal_src/indexing.metal	rename/copy 93%; 95% of 245 lines verbatim
 fuel-metal-kernels/src/metal_src/mlx_gemm.metal	candle	candle-metal-kernels/src/metal_src/mlx_gemm.metal	rename/copy 100%; 100% of 643 lines verbatim
 fuel-metal-kernels/src/metal_src/mlx_sort.metal	candle	candle-metal-kernels/src/metal_src/mlx_sort.metal	rename/copy 100%; 100% of 405 lines verbatim
 fuel-metal-kernels/src/metal_src/quantized.metal	candle	candle-metal-kernels/src/metal_src/quantized.metal	rename/copy 100%; 100% of 4279 lines verbatim
@@ -1276,7 +1278,7 @@ fuel-metal-kernels/src/metal_src/ternary.metal	candle	candle-metal-kernels/src/m
 fuel-metal-kernels/src/metal_src/unary.metal	candle	candle-metal-kernels/src/metal_src/unary.metal	rename/copy 91%; 93% of 159 lines verbatim
 fuel-metal-kernels/src/metal_src/utils.metal	candle	candle-metal-kernels/src/metal_src/utils.metal	rename/copy 100%; 100% of 18 lines verbatim
 fuel-metal-kernels/src/source.rs	candle	candle-metal-kernels/src/source.rs	rename/copy 96%; 94% of 17 lines verbatim
-fuel-metal-kernels/src/tests.rs	candle-modified	candle-metal-kernels/src/tests.rs	rename/copy 72%; 74% of 1259 lines verbatim
+fuel-metal-kernels/src/tests.rs	candle-modified	candle-metal-kernels/src/tests.rs	rename/copy 69%; 71% of 1311 lines verbatim
 fuel-metal-kernels/src/utils.rs	candle	candle-metal-kernels/src/utils.rs	rename/copy 99%; 99% of 87 lines verbatim
 fuel-mkl-cpu-backend/Cargo.toml	own		no lineage; 2 of 18 lines verbatim in candle (11%)
 fuel-mkl-cpu-backend/LICENSE-APACHE	copy		byte-identical packaged copy of the root LICENSE-APACHE
@@ -1435,6 +1437,7 @@ fuel-tensor/src/vulkan_backend.rs	own		no lineage; 0 of 49 lines verbatim in can
 fuel-tensor/tests/cuda_async_realize_live.rs	own		no lineage; 0 of 89 lines verbatim in candle (0%)
 fuel-tensor/tests/cuda_composed_bisect.rs	own		no lineage; 0 of 87 lines verbatim in candle (0%)
 fuel-tensor/tests/cuda_multidevice_realize_live.rs	own		no lineage; 0 of 103 lines verbatim in candle (0%)
+fuel-tensor/tests/cuda_oob_index_read_live.rs	own		no lineage; 0 of 33 lines verbatim in candle (0%)
 fuel-tensor/tests/cuda_two_device_instances_live.rs	own		no lineage; 1 of 71 lines verbatim in candle (1%)
 fuel-tensor/tests/cuda_vulkan_multidevice_realize_live.rs	own		no lineage; 0 of 156 lines verbatim in candle (0%)
 fuel-tensor/tests/cuda_vulkan_overlap_bench_live.rs	own		no lineage; 0 of 544 lines verbatim in candle (0%)
@@ -1690,7 +1693,7 @@ fuel-transformers/tests/gguf_resident_quantized.rs	own		no lineage; 0 of 154 lin
 fuel-transformers/tests/gguf_resident_quantized_qwen3.rs	own		no lineage; 3 of 138 lines verbatim in candle (2%)
 fuel-transformers/tests/nms_tests.rs	candle	candle-transformers/tests/nms_tests.rs	rename/copy 96%; 94% of 54 lines verbatim
 fuel-transformers/tests/phase6a_anchor_oracle.rs	own		no lineage; 0 of 123 lines verbatim in candle (0%)
-fuel-transformers/tests/phase6b_cuda_anchor.rs	own		no lineage; 0 of 254 lines verbatim in candle (0%)
+fuel-transformers/tests/phase6b_cuda_anchor.rs	own		no lineage; 0 of 255 lines verbatim in candle (0%)
 fuel-transformers/tests/qwen3_5_attention.rs	own		no lineage; 0 of 80 lines verbatim in candle (0%)
 fuel-transformers/tests/qwen3_5_forward.rs	own		no lineage; 0 of 129 lines verbatim in candle (0%)
 fuel-transformers/tests/qwen3_5_gdn_mixer.rs	own		no lineage; 0 of 95 lines verbatim in candle (0%)

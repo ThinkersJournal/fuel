@@ -346,3 +346,84 @@ fn cuda_half_index_add_accumulates_duplicates_and_oob_is_measured() {
     assert_eq!(ran, 4, "2 dtypes x (sum + oob) must all run");
     assert!(bad.is_empty(), "{bad:?}");
 }
+
+/// Out-of-range `IndexSelect` and `Gather` READS on CUDA (GAP-415). KNOWN DIVERGENCE pin: KISS-OPS-6.11-0015
+/// wants a typed decline for `index_select`; baracuda's kernels skip the lane (bounds check in the kernel, so
+/// nothing is read out of bounds) and the call returns Ok. What the caller then sees differs by op: `index_select`
+/// leaves the output lane as it was, `gather` shows 0 (its wrapper computes into a zeroed buffer). The output is
+/// pre-filled with a sentinel so the two, and a clamp, are distinguishable.
+#[test]
+fn cuda_index_select_and_gather_oob_read_leaves_the_lane_known_divergence() {
+    fuel_test_support::require_gpu_run_lock();
+    let dev = CudaDevice::new(0).expect("cuda device (a missing device is a failure)");
+    let t = table();
+    let mut bad = Vec::new();
+    let mut ran = 0usize;
+    for dt in [DType::F32, DType::F16, DType::BF16] {
+        let enc_any = |v: &[f32]| -> Vec<u8> {
+            match dt {
+                DType::F32 => v.iter().flat_map(|x| x.to_le_bytes()).collect(),
+                _ => enc(dt, v),
+            }
+        };
+        let sz = if dt == DType::F32 { 4 } else { 2 };
+        // source [2, 4]; index 4 is one past the end of dim 1.
+        let src = storage(
+            &dev,
+            &enc_any(&[1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0]),
+            dt,
+        );
+        let sentinel = enc_any(&[-9.0; 6]);
+        let out = || storage(&dev, &sentinel, dt);
+
+        let idx = storage(&dev, &u32_bytes(&[3, 4, 0]), DType::U32);
+        let params = OpParams::IndexSelect {
+            outer_count: 2,
+            source_dim_size: 4,
+            n_indices: 3,
+            inner_count: 1,
+        };
+        let want = enc_any(&[4.0, -9.0, 1.0, 8.0, -9.0, 5.0]);
+        for r in run_all(
+            &t,
+            OpKind::IndexSelect,
+            &[dt, DType::U32, dt],
+            &[src.clone(), idx],
+            &out,
+            &params,
+        ) {
+            ran += 1;
+            match r {
+                Ok(got) if got == want => {
+                    println!("OOBREAD index_select/{dt:?} ({sz}B): Ok, lane left")
+                }
+                other => bad.push(format!("index_select/{dt:?}: {other:?}")),
+            }
+        }
+
+        let gi = storage(&dev, &u32_bytes(&[3, 4, 0, 1, 1, 4]), DType::U32);
+        let params = OpParams::Gather {
+            source_shape: vec![2, 4],
+            output_shape: vec![2, 3],
+            dim: 1,
+        };
+        let want = enc_any(&[4.0, 0.0, 1.0, 6.0, 6.0, 0.0]);
+        for r in run_all(
+            &t,
+            OpKind::Gather,
+            &[dt, DType::U32, dt],
+            &[src.clone(), gi],
+            &out,
+            &params,
+        ) {
+            ran += 1;
+            match r {
+                Ok(got) if got == want => println!("OOBREAD gather/{dt:?}: Ok, lane zero"),
+                other => bad.push(format!("gather/{dt:?}: {other:?}")),
+            }
+        }
+    }
+    println!("OOBREAD ran {ran} cases, {} differ", bad.len());
+    assert!(ran >= 6, "3 dtypes x 2 ops must all run");
+    assert!(bad.is_empty(), "{bad:?}");
+}

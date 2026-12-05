@@ -1567,6 +1567,7 @@ impl PipelinedExecutor {
         let mut warm_layouts = seed_layouts.clone();
         let mut warm_syms = SymEnv::new();
         let mut warm_devices = cuda_registry_of_inputs(&warm_cache);
+        let mut index_reads = IndexReads::default();
         for item in &items {
             let _handle = execute_work_item(
                 item,
@@ -1576,11 +1577,13 @@ impl PipelinedExecutor {
                 &mut warm_syms,
                 false,
                 Some(&mut persistent),
+                Some(&mut index_reads),
             )
             .map_err(|e| with_node_location(&graph, item.node_id, e))?;
         }
         // Flush all warm launches before capture (device idle; result stable).
         sync_active_cuda_devices(&warm_cache)?;
+        index_reads.check()?;
 
         let output = warm_cache.get(&target).cloned().ok_or_else(|| {
             Error::Msg(format!(
@@ -1635,6 +1638,8 @@ impl PipelinedExecutor {
                     &mut cap_syms,
                     false,
                     Some(&mut reuse),
+                    // A captured replay cannot sync, so its reads are not checked (GAP-415).
+                    None,
                 ) {
                     Ok(_handle) => {}
                     Err(e) => {
@@ -1796,6 +1801,8 @@ impl PipelinedExecutor {
         // ROADMAP row 158: the backlog this realize adds to the device queues; its `Drop` takes it back out on
         // the Ok path and when an error unwinds the walk.
         let mut backlog = crate::dispatch::BacklogLedger::new();
+        // GAP-415: out-of-range CUDA index reads, checked before any result leaves this run.
+        let mut index_reads = IndexReads::default();
         // Step E A4b-4: set true the first time the dispatch order transitions
         // between two DIFFERENT non-CPU... actually any two distinct backends — a
         // genuine backend switch. On a pure-CUDA or pure-Vulkan graph there is no
@@ -1908,6 +1915,7 @@ impl PipelinedExecutor {
                     // the OTHER sub-DAG's independent in-flight CUDA work keeps
                     // running. No-op for a Vulkan/CPU producer (no CUDA handle).
                     wait_producer_handle(&mut handles, producer)?;
+                    index_reads.check()?;
                 }
             }
             let t_exec =
@@ -1922,6 +1930,7 @@ impl PipelinedExecutor {
                 // No persistent-output mode on the standard realize paths —
                 // fresh alloc per node, byte-identical to pre-CapturedRun.
                 None,
+                Some(&mut index_reads),
             )
             .map_err(|e| with_node_location(&graph, item.node_id, e))?;
             drop(t_exec);
@@ -1994,6 +2003,7 @@ impl PipelinedExecutor {
         // elided work too — safe + sufficient because of single-stream-per-
         // device ordering (see `sync_active_cuda_devices`'s doc).
         sync_active_cuda_devices(&cache)?;
+        index_reads.check()?;
         // Step E A4b-4: wait every eagerly-submitted (in-flight) Vulkan batch
         // before the cache drops, freeing the data buffers their CBs read. Empty
         // on a single-device realize (nothing was eager-submitted).
@@ -2345,6 +2355,8 @@ impl PipelinedExecutor {
         // ROADMAP row 158: the backlog this realize adds to the device queues; its `Drop` takes it back out on
         // the Ok path and when an error unwinds the walk.
         let mut backlog = crate::dispatch::BacklogLedger::new();
+        // GAP-415: out-of-range CUDA index reads, checked before any result leaves this run.
+        let mut index_reads = IndexReads::default();
         let mut multi_backend = false;
         for item in rx {
             let item = item?;
@@ -2402,6 +2414,7 @@ impl PipelinedExecutor {
                     }
                     // Step E A4b-3: finer CUDA source-drain — wait ONLY the producer.
                     wait_producer_handle(&mut handles, producer)?;
+                    index_reads.check()?;
                 }
             }
             let handle = execute_work_item(
@@ -2414,6 +2427,7 @@ impl PipelinedExecutor {
                 // No persistent-output mode on the standard realize paths —
                 // fresh alloc per node, byte-identical to pre-CapturedRun.
                 None,
+                Some(&mut index_reads),
             )
             .map_err(|e| with_node_location(&graph, item.node_id, e))?;
             store_handle(&mut handles, item.node_id, handle);
@@ -2460,6 +2474,7 @@ impl PipelinedExecutor {
         // elided nodes `drain_handles` never tracked — see `realize_inner`'s
         // identical comment / `sync_active_cuda_devices`'s doc for the argument.
         sync_active_cuda_devices(&cache)?;
+        index_reads.check()?;
         // Step E A4b-4: wait every eagerly-submitted in-flight Vulkan batch before
         // the cache drops. Empty on a single-device realize.
         drain_inflight_vulkan(&mut inflight_vulkan)?;
@@ -5840,6 +5855,61 @@ fn op_to_op_params(
     })
 }
 
+/// The unchecked out-of-range index reads of one run (GAP-415).
+#[cfg(feature = "cuda")]
+type IndexReads = fuel_cuda_backend::index_read_check::IndexReadChecks;
+
+/// Non-CUDA builds note nothing, so there is nothing to check.
+#[cfg(not(feature = "cuda"))]
+#[derive(Default)]
+struct IndexReads {}
+
+#[cfg(not(feature = "cuda"))]
+impl IndexReads {
+    fn check(&mut self) -> Result<()> {
+        Ok(())
+    }
+}
+
+/// Note the index operand of a just-launched CUDA `index_select` or `gather`.
+#[cfg(feature = "cuda")]
+fn note_index_read(
+    reads: &mut IndexReads,
+    params: &OpParams,
+    inputs: &[Arc<RwLock<Storage>>],
+) -> Result<()> {
+    let (op, numel, bound) = match params {
+        OpParams::IndexSelect {
+            source_dim_size,
+            n_indices,
+            ..
+        } => ("index_select", *n_indices, *source_dim_size),
+        OpParams::Gather {
+            source_shape,
+            output_shape,
+            dim,
+        } => {
+            let bound = source_shape.get(*dim).copied().ok_or_else(|| {
+                Error::Msg(format!("gather: dim {dim} is outside {source_shape:?}")).bt()
+            })?;
+            ("gather", output_shape.iter().product(), bound)
+        }
+        _ => return Ok(()),
+    };
+    let index = inputs
+        .get(1)
+        .ok_or_else(|| Error::Msg(format!("{op}: no index operand")).bt())?;
+    let guard = index.read().map_err(|_| poisoned("index storage"))?;
+    match &guard.inner {
+        fuel_memory::BackendStorage::Cuda(c) => reads.note(op, c, numel, bound),
+        other => Err(Error::Msg(format!(
+            "{op}: CUDA kernel with a {:?} index operand",
+            other.backend_id()
+        ))
+        .bt()),
+    }
+}
+
 /// Execute one work item. Three branches by `WorkItemKind`:
 ///
 /// - `ConstAdopt` — verify cache has an entry pre-seeded by the
@@ -6062,6 +6132,10 @@ fn execute_work_item(
     // and the write-into kernel path writes into it in place. Only the
     // `Kernel` arm consults it; every other arm ignores it.
     mut persistent: Option<&mut PersistentOutputs>,
+    // GAP-415: where an index-reading CUDA kernel notes its index operand.
+    #[cfg_attr(not(feature = "cuda"), allow(unused_variables))] index_reads: Option<
+        &mut IndexReads,
+    >,
 ) -> Result<CompletionHandle> {
     match &item.kind {
         WorkItemKind::ConstAdopt => {
@@ -7293,6 +7367,12 @@ fn execute_work_item(
                 will_be_waited,
             )?;
             drop(t_launch);
+            #[cfg(feature = "cuda")]
+            if item.target_backend == BackendId::Cuda
+                && let Some(reads) = index_reads
+            {
+                note_index_read(reads, &compiled.op_params, &input_arcs)?;
+            }
 
             let arc = output_arcs.into_iter().next().expect("one output");
 

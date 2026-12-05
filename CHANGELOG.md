@@ -3,6 +3,12 @@ This documents the main changes to the `fuel` workspace.
 
 > **0.42.0 is not a `main` version.** It is reserved for a seam-only crates.io release (`fuel-kernel-seam-types` and `fuel-kernel-seam` on `unpopped-vocab` ^0.43.2) cut from the branch `seam-vocab-043`. Versions on `main` go 0.41.x, then 0.43.0 (the vocabulary bump); do not stamp 0.42.0 on `main`.
 
+## v0.73.0 - 2026-12-05 (PM-allocated; **BREAKING**: a CUDA graph `index_select` / `gather` with an out-of-range index returns `InvalidIndex`; written by pm-assist from the PR body)
+
+- **GAP-415 (CUDA, BREAKING):** a graph `index_select` / `gather` realized on CUDA with an out-of-range index now returns `InvalidIndex`. Before, it returned Ok and the output lane was left as it was (`index_select`) or zero (`gather`).
+- A Vulkan test pins today's f16, bf16 and f64 `index_select` clamp.
+- **Not covered (the lane's words):** captured replay, fused kernels that gather inside, direct kernel or dispatch-table calls, other mid-run host reads of a result, scatter writes. The cost of the added sync on a decode loop is not measured.
+
 ## v0.72.0 - 2026-12-05 (PM-allocated; **BREAKING**: new `Architecture::Bert` variant; written by pm-assist from the PR body)
 
 - **GGUF BERT embeddings on the CPU (ROADMAP row 173):** `BertGguf::from_gguf`, `embed`, `embed_batch`, the `EmbeddingModel` trait with `Pooling`, and `Architecture::Bert` for GGUF `general.architecture = bert`.
