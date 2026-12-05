@@ -307,3 +307,60 @@ fn every_named_activation_extracts_as_a_recipe_over_a_conv() {
         assert_eq!(e.conv, conv.graph_tensor().id(), "{}: the conv", case.name);
     }
 }
+
+/// Row 172 item 3, the fused node (born red): after the PRODUCTION optimize, each of the 17
+/// forms over a conv is served by one fused node that reads the conv's own `(x, weight)`
+/// and is not the plain `CONV2D`. No node type is named, so the test does not pick the
+/// design of the carrier; the parity of its values is the next test, once it exists.
+#[test]
+fn every_named_activation_over_a_conv_fuses_into_one_node() {
+    use fuel_dispatch::PlanOptions;
+    use fuel_dispatch::optimize::optimize_graph_with_runtime_fusion;
+    use fuel_graph::registry::FusedOps;
+    use fuel_graph::{NodeId, Op};
+
+    let all = cases();
+    assert_eq!(
+        all.len(),
+        17,
+        "the activation set changed: update the census"
+    );
+    let mut unfused: Vec<&str> = Vec::new();
+    for case in &all {
+        let x = Tensor::from_f32(
+            vec![0.1; 2 * 6 * 6],
+            Shape::from_dims(&[1, 2, 6, 6]),
+            &fuel_tensor::Device::cpu(),
+        )
+        .unwrap();
+        let w = x
+            .const_f32_like(vec![0.2; 3 * 2 * 3 * 3], Shape::from_dims(&[3, 2, 3, 3]))
+            .unwrap();
+        let conv = x.conv2d(&w, None, (1, 1), (1, 1), 1).unwrap();
+        let out = (case.recipe)(&conv);
+        let handle = out.graph_tensor();
+        let graph = handle.graph();
+        let mut g = graph.write().unwrap();
+        let leaves = [x.graph_tensor().id(), w.graph_tensor().id()];
+        let opts = PlanOptions::new()
+            .without_cost_population()
+            .with_pinned_device(fuel_ir::DeviceLocation::Cpu);
+        let bindings = fuel_dispatch::dispatch::global_bindings();
+        optimize_graph_with_runtime_fusion(&mut g, &[handle.id()], &bindings, &opts)
+            .unwrap_or_else(|e| panic!("{}: optimize: {e}", case.name));
+        let fused = (0..g.len()).any(|i| {
+            let node = g.node(NodeId(i));
+            matches!(node.op, Op::Fused(id, _) if id != FusedOps::CONV2D)
+                && node.inputs.starts_with(&leaves)
+        });
+        if !fused {
+            unfused.push(case.name);
+        }
+    }
+    assert!(
+        unfused.is_empty(),
+        "{} of {} forms have no fused conv + epilogue node: {unfused:?}",
+        unfused.len(),
+        all.len()
+    );
+}
