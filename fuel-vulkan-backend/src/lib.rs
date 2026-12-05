@@ -554,6 +554,14 @@ impl Drop for VulkanBackend {
     }
 }
 
+/// The buffers of an out-of-range-filtered scatter (GAP-415); kept alive through its dispatch.
+struct KeptEntries {
+    ids: (Buffer, Allocation),
+    ids_len: u64,
+    src: (Buffer, Allocation),
+    src_len: u64,
+}
+
 impl VulkanBackend {
     /// Snapshot of per-op-kind timing accumulated since init or since
     /// the last `reset_op_stats()` call. Sorted by total time
@@ -8642,6 +8650,8 @@ impl VulkanBackend {
             fuel_ir::bail!("gather_bytes b1: n_out ({n_out}) must be a multiple of 4",);
         }
 
+        self.decline_oob_index_read("gather", indices, n_out, source_shape[dim])?;
+
         // Pack shape_buf: source_shape + output_shape.
         let mut sd: Vec<u32> = Vec::with_capacity(2 * rank);
         for &d in source_shape {
@@ -8841,6 +8851,22 @@ impl VulkanBackend {
             })
             .map_err(vk_err)?;
 
+        // GAP-415: an out-of-range entry is skipped. When there is one, only the in-range entries are
+        // dispatched, as a rank-1 scatter over the flattened destination.
+        let subset = self.scatter_in_range_subset(indices, src, base_shape, src_shape, dim, 8)?;
+        let kept = match &subset {
+            Some((ids, _)) if ids.is_empty() => return Ok(()),
+            Some((ids, bytes)) => Some(self.upload_kept_entries(ids, bytes)?),
+            None => None,
+        };
+        let flat_src = [subset.as_ref().map_or(0, |(ids, _)| ids.len())];
+        let flat_base = [n_base];
+        let (src_shape, base_shape, rank, dim, n_src) = if kept.is_some() {
+            (&flat_src[..], &flat_base[..], 1, 0, flat_src[0])
+        } else {
+            (src_shape, base_shape, rank, dim, n_src)
+        };
+
         let mut sd: Vec<u32> = Vec::with_capacity(2 * rank);
         for &d in src_shape {
             sd.push(d as u32);
@@ -8877,24 +8903,21 @@ impl VulkanBackend {
             fuel_ir::Error::Msg("scatter_add_f64_bytes: out host-evicted after copy?".into())
         })?;
 
+        let (idx_buf, idx_len, src_buf, src_len) = match &kept {
+            Some(k) => (&k.ids.0, k.ids_len, &k.src.0, k.src_len),
+            None => (
+                idx_buf,
+                indices.len_bytes() as u64,
+                src_buf,
+                src.len_bytes() as u64,
+            ),
+        };
         let desc = self
             .pipelines
             .allocate_desc(&self.pipelines.layout_4s1u)
             .map_err(vk_err)?;
-        desc.write_buffer(
-            0,
-            DescriptorType::STORAGE_BUFFER,
-            idx_buf,
-            0,
-            indices.len_bytes() as u64,
-        );
-        desc.write_buffer(
-            1,
-            DescriptorType::STORAGE_BUFFER,
-            src_buf,
-            0,
-            src.len_bytes() as u64,
-        );
+        desc.write_buffer(0, DescriptorType::STORAGE_BUFFER, idx_buf, 0, idx_len);
+        desc.write_buffer(1, DescriptorType::STORAGE_BUFFER, src_buf, 0, src_len);
         desc.write_buffer(
             2,
             DescriptorType::STORAGE_BUFFER,
@@ -8908,6 +8931,7 @@ impl VulkanBackend {
         let groups = Self::workgroups(n_src);
         let rb = [idx_buf.raw(), src_buf.raw(), out_buf.raw()];
         let wb = [out_buf.raw()];
+        let kept_buffers = kept.into_iter().flat_map(|k| [k.ids, k.src]);
         self.record_dispatch_batched(
             "scatter_add_f64_bytes",
             self.pipelines
@@ -8915,7 +8939,10 @@ impl VulkanBackend {
             &self.pipelines.scatter_add_f64_layout,
             desc,
             (groups, 1, 1),
-            vec![(sd_buf, sd_mem), (pbuf, pmem)],
+            [(sd_buf, sd_mem), (pbuf, pmem)]
+                .into_iter()
+                .chain(kept_buffers)
+                .collect(),
             &rb,
             &wb,
         )?;
@@ -9071,6 +9098,22 @@ impl VulkanBackend {
             })
             .map_err(vk_err)?;
 
+        // GAP-415: an out-of-range entry is skipped. When there is one, only the in-range entries are
+        // dispatched, as a rank-1 scatter over the flattened destination.
+        let subset = self.scatter_in_range_subset(indices, src, base_shape, src_shape, dim, 2)?;
+        let kept = match &subset {
+            Some((ids, _)) if ids.is_empty() => return Ok(()),
+            Some((ids, bytes)) => Some(self.upload_kept_entries(ids, bytes)?),
+            None => None,
+        };
+        let flat_src = [subset.as_ref().map_or(0, |(ids, _)| ids.len())];
+        let flat_base = [n_base];
+        let (src_shape, base_shape, rank, dim, n_src) = if kept.is_some() {
+            (&flat_src[..], &flat_base[..], 1, 0, flat_src[0])
+        } else {
+            (src_shape, base_shape, rank, dim, n_src)
+        };
+
         let mut sd: Vec<u32> = Vec::with_capacity(2 * rank);
         for &d in src_shape {
             sd.push(d as u32);
@@ -9112,18 +9155,16 @@ impl VulkanBackend {
         let src_bind_len = ((src.len_bytes() + 3) & !3) as u64;
         let out_bind_len = ((out.len_bytes() + 3) & !3) as u64;
 
+        let (idx_buf, idx_len, src_buf, src_len) = match &kept {
+            Some(k) => (&k.ids.0, k.ids_len, &k.src.0, k.src_len),
+            None => (idx_buf, indices.len_bytes() as u64, src_buf, src_bind_len),
+        };
         let desc = self
             .pipelines
             .allocate_desc(&self.pipelines.layout_4s1u)
             .map_err(vk_err)?;
-        desc.write_buffer(
-            0,
-            DescriptorType::STORAGE_BUFFER,
-            idx_buf,
-            0,
-            indices.len_bytes() as u64,
-        );
-        desc.write_buffer(1, DescriptorType::STORAGE_BUFFER, src_buf, 0, src_bind_len);
+        desc.write_buffer(0, DescriptorType::STORAGE_BUFFER, idx_buf, 0, idx_len);
+        desc.write_buffer(1, DescriptorType::STORAGE_BUFFER, src_buf, 0, src_len);
         desc.write_buffer(2, DescriptorType::STORAGE_BUFFER, out_buf, 0, out_bind_len);
         desc.write_buffer(3, DescriptorType::STORAGE_BUFFER, &sd_buf, 0, sd_byte_size);
         desc.write_buffer(4, DescriptorType::UNIFORM_BUFFER, &pbuf, 0, 16);
@@ -9131,13 +9172,17 @@ impl VulkanBackend {
         let groups = Self::workgroups(n_src);
         let rb = [idx_buf.raw(), src_buf.raw(), out_buf.raw()];
         let wb = [out_buf.raw()];
+        let kept_buffers = kept.into_iter().flat_map(|k| [k.ids, k.src]);
         self.record_dispatch_batched(
             debug_name,
             pipeline,
             layout,
             desc,
             (groups, 1, 1),
-            vec![(sd_buf, sd_mem), (pbuf, pmem)],
+            [(sd_buf, sd_mem), (pbuf, pmem)]
+                .into_iter()
+                .chain(kept_buffers)
+                .collect(),
             &rb,
             &wb,
         )?;
@@ -9242,6 +9287,22 @@ impl VulkanBackend {
 
         // Step 2: pack shape_buf (src_shape + base_shape) and dispatch
         // the scatter-add kernel.
+        // GAP-415: an out-of-range entry is skipped. When there is one, only the in-range entries are
+        // dispatched, as a rank-1 scatter over the flattened destination.
+        let subset = self.scatter_in_range_subset(indices, src, base_shape, src_shape, dim, 4)?;
+        let kept = match &subset {
+            Some((ids, _)) if ids.is_empty() => return Ok(()),
+            Some((ids, bytes)) => Some(self.upload_kept_entries(ids, bytes)?),
+            None => None,
+        };
+        let flat_src = [subset.as_ref().map_or(0, |(ids, _)| ids.len())];
+        let flat_base = [n_base];
+        let (src_shape, base_shape, rank, dim, n_src) = if kept.is_some() {
+            (&flat_src[..], &flat_base[..], 1, 0, flat_src[0])
+        } else {
+            (src_shape, base_shape, rank, dim, n_src)
+        };
+
         let mut sd: Vec<u32> = Vec::with_capacity(2 * rank);
         for &d in src_shape {
             sd.push(d as u32);
@@ -9280,24 +9341,21 @@ impl VulkanBackend {
             fuel_ir::Error::Msg("scatter_add_f32_bytes: out host-evicted after copy?".into())
         })?;
 
+        let (idx_buf, idx_len, src_buf, src_len) = match &kept {
+            Some(k) => (&k.ids.0, k.ids_len, &k.src.0, k.src_len),
+            None => (
+                idx_buf,
+                indices.len_bytes() as u64,
+                src_buf,
+                src.len_bytes() as u64,
+            ),
+        };
         let desc = self
             .pipelines
             .allocate_desc(&self.pipelines.layout_4s1u)
             .map_err(vk_err)?;
-        desc.write_buffer(
-            0,
-            DescriptorType::STORAGE_BUFFER,
-            idx_buf,
-            0,
-            indices.len_bytes() as u64,
-        );
-        desc.write_buffer(
-            1,
-            DescriptorType::STORAGE_BUFFER,
-            src_buf,
-            0,
-            src.len_bytes() as u64,
-        );
+        desc.write_buffer(0, DescriptorType::STORAGE_BUFFER, idx_buf, 0, idx_len);
+        desc.write_buffer(1, DescriptorType::STORAGE_BUFFER, src_buf, 0, src_len);
         desc.write_buffer(
             2,
             DescriptorType::STORAGE_BUFFER,
@@ -9313,13 +9371,17 @@ impl VulkanBackend {
         // rb (read barrier source) and wb (write barrier target).
         let rb = [idx_buf.raw(), src_buf.raw(), out_buf.raw()];
         let wb = [out_buf.raw()];
+        let kept_buffers = kept.into_iter().flat_map(|k| [k.ids, k.src]);
         self.record_dispatch_batched(
             "scatter_add_f32_bytes",
             &self.pipelines.scatter_add_f32_pipeline,
             &self.pipelines.scatter_add_f32_layout,
             desc,
             (groups, 1, 1),
-            vec![(sd_buf, sd_mem), (pbuf, pmem)],
+            [(sd_buf, sd_mem), (pbuf, pmem)]
+                .into_iter()
+                .chain(kept_buffers)
+                .collect(),
             &rb,
             &wb,
         )?;
@@ -9567,6 +9629,105 @@ impl VulkanBackend {
         )
     }
 
+    /// GAP-415: an out-of-range scatter-style WRITE is skipped (KISS-OPS-6.11-0005). Reads the first
+    /// `count` U32 values of `indices` back (one flush and wait per call). `None` when every one is
+    /// below `bound`; otherwise the values.
+    fn indices_if_any_oob(
+        &self,
+        indices: &VulkanStorageBytes,
+        count: usize,
+        bound: usize,
+    ) -> fuel_ir::Result<Option<Vec<u32>>> {
+        if count == 0 {
+            return Ok(None);
+        }
+        let bytes = self.download_bytes(indices)?;
+        let words: Vec<u32> = bytes
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .take(count)
+            .map(|c| u32::from_le_bytes(*c))
+            .collect();
+        if words.len() < count {
+            fuel_ir::bail!(
+                "index buffer holds {} values, {count} are needed",
+                words.len()
+            );
+        }
+        Ok(words.iter().any(|&i| i as usize >= bound).then_some(words))
+    }
+
+    /// GAP-415: an out-of-range index READ is declined before it is dispatched
+    /// (KISS-OPS-6.11-0004/-0015). Reads the first `count` U32 values of `indices` back (one flush and
+    /// wait per call).
+    fn decline_oob_index_read(
+        &self,
+        op: &'static str,
+        indices: &VulkanStorageBytes,
+        count: usize,
+        bound: usize,
+    ) -> fuel_ir::Result<()> {
+        let Some(ids) = self.indices_if_any_oob(indices, count, bound)? else {
+            return Ok(());
+        };
+        let index = ids.iter().map(|&i| i as usize).find(|&i| i >= bound);
+        Err(fuel_ir::Error::InvalidIndex {
+            op,
+            index: index.unwrap_or(bound),
+            size: bound,
+        }
+        .bt())
+    }
+
+    /// Storage buffers holding only the entries an in-range scatter keeps: `ids`, and `src` as bytes.
+    fn upload_kept_entries(&self, ids: &[u32], src: &[u8]) -> fuel_ir::Result<KeptEntries> {
+        let mut words = vec![0_u32; src.len().div_ceil(4)];
+        bytemuck::cast_slice_mut::<u32, u8>(&mut words)[..src.len()].copy_from_slice(src);
+        Ok(KeptEntries {
+            ids: self.upload_slice_raw(ids)?,
+            ids_len: (ids.len() * 4) as u64,
+            src: self.upload_slice_raw(&words)?,
+            src_len: (words.len() * 4) as u64,
+        })
+    }
+
+    /// The in-range subset of an N-D `scatter_add`, flattened to rank 1: `None` when nothing is out of
+    /// range; otherwise `(flat destination offsets, their source bytes)`.
+    fn scatter_in_range_subset(
+        &self,
+        indices: &VulkanStorageBytes,
+        src: &VulkanStorageBytes,
+        base_shape: &[usize],
+        src_shape: &[usize],
+        dim: usize,
+        elem_bytes: usize,
+    ) -> fuel_ir::Result<Option<(Vec<u32>, Vec<u8>)>> {
+        let n_src: usize = src_shape.iter().product();
+        let Some(ids) = self.indices_if_any_oob(indices, n_src, base_shape[dim])? else {
+            return Ok(None);
+        };
+        let src_bytes = self.download_bytes(src)?;
+        let mut kept_ids = Vec::new();
+        let mut kept_src = Vec::new();
+        for (linear, &index) in ids.iter().enumerate() {
+            if index as usize >= base_shape[dim] {
+                continue;
+            }
+            let (mut rest, mut offset, mut stride) = (linear, 0_usize, 1_usize);
+            for d in (0..src_shape.len()).rev() {
+                let coord = rest % src_shape[d];
+                rest /= src_shape[d];
+                let coord = if d == dim { index as usize } else { coord };
+                offset += coord * stride;
+                stride *= base_shape[d];
+            }
+            kept_ids.push(offset as u32);
+            kept_src.extend_from_slice(&src_bytes[linear * elem_bytes..(linear + 1) * elem_bytes]);
+        }
+        Ok(Some((kept_ids, kept_src)))
+    }
+
     fn index_add_bytes_impl(
         &self,
         dtype: DType,
@@ -9643,6 +9804,35 @@ impl VulkanBackend {
             })
             .map_err(vk_err)?;
 
+        // GAP-415: an out-of-range entry is skipped. When there is one, only the in-range index
+        // positions (and their source columns) are dispatched.
+        let kept = match self.indices_if_any_oob(indices, n_indices, base_dim_size)? {
+            None => None,
+            Some(ids) => {
+                let keep: Vec<usize> = (0..n_indices)
+                    .filter(|&k| (ids[k] as usize) < base_dim_size)
+                    .collect();
+                if keep.is_empty() {
+                    return Ok(());
+                }
+                let src_bytes = self.download_bytes(src)?;
+                let block = inner_count * elem_bytes;
+                let mut bytes = Vec::with_capacity(outer_count * keep.len() * block);
+                for outer in 0..outer_count {
+                    for &k in &keep {
+                        let at = (outer * n_indices + k) * block;
+                        bytes.extend_from_slice(&src_bytes[at..at + block]);
+                    }
+                }
+                let kept_ids: Vec<u32> = keep.iter().map(|&k| ids[k]).collect();
+                Some((self.upload_kept_entries(&kept_ids, &bytes)?, keep.len()))
+            }
+        };
+        let (kept, n_indices, n_src) = match kept {
+            Some((k, n)) => (Some(k), n, outer_count * n * inner_count),
+            None => (None, n_indices, n_src),
+        };
+
         #[repr(C)]
         #[derive(Clone, Copy, bytemuck::NoUninit)]
         struct IAParams {
@@ -9678,17 +9868,15 @@ impl VulkanBackend {
             (src.len_bytes() as u64, out.len_bytes() as u64)
         };
 
+        let (idx_buf, idx_len, src_buf, src_bind_len) = match &kept {
+            Some(k) => (&k.ids.0, k.ids_len, &k.src.0, k.src_len),
+            None => (idx_buf, indices.len_bytes() as u64, src_buf, src_bind_len),
+        };
         let desc = self
             .pipelines
             .allocate_desc(&self.pipelines.layout_3s1u)
             .map_err(vk_err)?;
-        desc.write_buffer(
-            0,
-            DescriptorType::STORAGE_BUFFER,
-            idx_buf,
-            0,
-            indices.len_bytes() as u64,
-        );
+        desc.write_buffer(0, DescriptorType::STORAGE_BUFFER, idx_buf, 0, idx_len);
         desc.write_buffer(1, DescriptorType::STORAGE_BUFFER, src_buf, 0, src_bind_len);
         desc.write_buffer(2, DescriptorType::STORAGE_BUFFER, out_buf, 0, out_bind_len);
         desc.write_buffer(3, DescriptorType::UNIFORM_BUFFER, &pbuf, 0, 16);
@@ -9697,13 +9885,14 @@ impl VulkanBackend {
         let groups = Self::workgroups(total);
         let rb = [idx_buf.raw(), src_buf.raw(), out_buf.raw()];
         let wb = [out_buf.raw()];
+        let kept_buffers = kept.into_iter().flat_map(|k| [k.ids, k.src]);
         self.record_dispatch_batched(
             debug_name,
             pipeline,
             pipe_layout,
             desc,
             (groups, 1, 1),
-            vec![(pbuf, pmem)],
+            [(pbuf, pmem)].into_iter().chain(kept_buffers).collect(),
             &rb,
             &wb,
         )?;
@@ -12063,6 +12252,8 @@ impl VulkanBackend {
             );
         }
 
+        self.decline_oob_index_read("index_select", ids, n_indices, source_dim_size)?;
+
         #[repr(C)]
         #[derive(Clone, Copy, bytemuck::NoUninit)]
         struct IParams {
@@ -12272,6 +12463,8 @@ impl VulkanBackend {
                 need_bytes,
             );
         }
+
+        self.decline_oob_index_read("index_select", ids, n_indices, source_dim_size)?;
 
         #[repr(C)]
         #[derive(Clone, Copy, bytemuck::NoUninit)]

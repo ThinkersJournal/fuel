@@ -3,6 +3,12 @@ This documents the main changes to the `fuel` workspace.
 
 > **0.42.0 is not a `main` version.** It is reserved for a seam-only crates.io release (`fuel-kernel-seam-types` and `fuel-kernel-seam` on `unpopped-vocab` ^0.43.2) cut from the branch `seam-vocab-043`. Versions on `main` go 0.41.x, then 0.43.0 (the vocabulary bump); do not stamp 0.42.0 on `main`.
 
+## v0.75.0 - 2026-12-05 (PM-allocated; **BREAKING**: an out-of-range Vulkan scatter_add / index_add write is skipped and returns Ok; written by pm-assist from the PR body)
+
+- **GAP-415 (Vulkan, BREAKING):** an out-of-range `scatter_add` / `index_add` write (f32, f64, f16, bf16) is skipped and returns Ok; in-range elements are applied.
+- The `gather` and `index_select` backend methods decline an out-of-range index with `InvalidIndex` themselves, so direct calls behave like dispatched ones.
+- Other index paths are not yet covered; see GAP-415 in `docs/gaps.md`. The cost of the added index read on a decode loop is not measured.
+
 ## v0.74.0 - 2026-12-05 (PM-allocated; **BREAKING**: Vulkan out-of-range index_select / gather reads are InvalidIndex errors; written by pm-assist from the PR body)
 
 - **GAP-415 (Vulkan, BREAKING):** the `index_select` (f32, f16, bf16, f64) and `gather` dispatch wrappers decline an out-of-range index with `InvalidIndex` before dispatch. Before, `index_select` clamped and `gather` had no bounds check.
