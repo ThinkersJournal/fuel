@@ -469,7 +469,8 @@ const LOWER_WHEN_NO_DEVICE_KERNEL: &[fuel_graph::registry::FusedOpId] =
 
 /// Lower every reachable [`LOWER_WHEN_NO_DEVICE_KERNEL`] fused node whose pinned backend has no
 /// kernel (`bound(op, backend)` is false) to its primitive recipe, in place. A no-op unless the
-/// pinned device is CUDA (the measured case; a CPU or Vulkan pin keeps the fused host kernel).
+/// pinned device is CUDA (the measured case; a CPU or Vulkan pin keeps the fused host kernel),
+/// except for `CONV2D_EPILOGUE`, which is lowered the same way on EVERY pinned backend with no kernel for it.
 /// Returns the number of nodes lowered; reported through `tracing` so a deoptimization is visible
 /// (C-6: fuel never changes a plan silently).
 ///
@@ -485,12 +486,14 @@ fn lower_fused_unbound_on_pinned_device(
         return 0;
     };
     let backend = pinned.backend();
-    if backend != fuel_ir::probe::BackendId::Cuda {
-        return 0;
-    }
+    let on_cuda = backend == fuel_ir::probe::BackendId::Cuda;
     let lowered = fuel_graph::opt::lower_selected_fused(graph, roots, &|g, id| {
         matches!(&g.node(id).op, Op::Fused(fid, _)
-            if LOWER_WHEN_NO_DEVICE_KERNEL.contains(fid) && !bound(*fid, backend))
+            if ((on_cuda && LOWER_WHEN_NO_DEVICE_KERNEL.contains(fid))
+                // Row 172 item 3: a region no kernel can absorb is never refused; on
+                // any backend it runs as the conv followed by its elementwise ops.
+                || *fid == fuel_graph::registry::FusedOps::CONV2D_EPILOGUE)
+                && !bound(*fid, backend))
     });
     if lowered > 0 {
         tracing::info!(

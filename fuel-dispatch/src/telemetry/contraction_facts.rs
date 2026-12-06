@@ -183,6 +183,48 @@ mod tests {
         );
     }
 
+    fn key(a: &FdxOperandDesc, b: &FdxOperandDesc, o: &FdxOperandDesc) -> String {
+        matmul_structure_key(a, b, o, "cuda:sm89")
+            .expect("derives")
+            .expect("a matmul")
+    }
+
+    /// Row 172 item 6a (CuTe 39): batch shapes of one size and one rank are one
+    /// cell. The operand rank is itself a key coordinate (`r3`, `r4`).
+    #[test]
+    fn batch_shapes_of_one_size_and_rank_give_one_token() {
+        let at = |batch: &[usize]| {
+            let with = |tail: [usize; 2]| d(&[batch, &tail[..]].concat(), DType::F32);
+            key(&with([8, 64]), &with([64, 16]), &with([8, 16]))
+        };
+        let two_by_three = at(&[2, 3]);
+        assert_eq!(two_by_three, at(&[3, 2]));
+        assert_eq!(two_by_three, at(&[1, 6]));
+        assert_ne!(
+            two_by_three,
+            at(&[6]),
+            "rank 3 and rank 4 are distinct cells"
+        );
+        assert_ne!(
+            two_by_three,
+            at(&[]),
+            "batched and plain are distinct cells"
+        );
+    }
+
+    /// Row 172 item 6a (CUTLASS 5): the major-ness of an operand reaches the key.
+    #[test]
+    fn a_column_major_operand_keys_apart_from_a_row_major_one() {
+        let (a, b, o) = (
+            d(&[8, 64], DType::F32),
+            d(&[64, 16], DType::F32),
+            d(&[8, 16], DType::F32),
+        );
+        let mut column_major = a.clone();
+        column_major.strides = vec![1, 8];
+        assert_ne!(key(&a, &b, &o), key(&column_major, &b, &o));
+    }
+
     #[test]
     fn the_key_is_a_ctr_cell() {
         let t = matmul_structure_key(

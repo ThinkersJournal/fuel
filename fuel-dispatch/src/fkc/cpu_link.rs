@@ -657,6 +657,10 @@ pub static CPU_CONV_ENTRY_POINTS: &[(&str, KernelRef)] = &[
     ep!("conv2d", "f64", conv2d_f64_cpu_wrapper),
     ep!("conv2d", "bf16", conv2d_bf16_cpu_wrapper),
     ep!("conv2d", "f16", conv2d_f16_cpu_wrapper),
+    ep_dispatch!(conv2d_epilogue_f32_cpu_wrapper),
+    ep_dispatch!(conv2d_epilogue_f64_cpu_wrapper),
+    ep_dispatch!(conv2d_epilogue_bf16_cpu_wrapper),
+    ep_dispatch!(conv2d_epilogue_f16_cpu_wrapper),
     ep!("conv_transpose2d", "f32", conv_transpose2d_f32_cpu_wrapper),
     ep!("conv_transpose2d", "f64", conv_transpose2d_f64_cpu_wrapper),
     ep!(
@@ -1624,6 +1628,10 @@ pub static CPU_FUSED_CONV_ROPE_ENTRY_POINTS: &[(&str, KernelRef)] = &[
     fep!("conv2d_cpu_f64", conv2d_f64_cpu_wrapper),
     fep!("conv2d_cpu_bf16", conv2d_bf16_cpu_wrapper),
     fep!("conv2d_cpu_f16", conv2d_f16_cpu_wrapper),
+    fep!("conv2d_epilogue_cpu_f32", conv2d_epilogue_f32_cpu_wrapper),
+    fep!("conv2d_epilogue_cpu_f64", conv2d_epilogue_f64_cpu_wrapper),
+    fep!("conv2d_epilogue_cpu_bf16", conv2d_epilogue_bf16_cpu_wrapper),
+    fep!("conv2d_epilogue_cpu_f16", conv2d_epilogue_f16_cpu_wrapper),
     // CONV_TRANSPOSE2D — optional bias fans no-bias + with-bias; 4 rows → 8 impls.
     fep!("conv_transpose2d_cpu_f32", conv_transpose2d_f32_cpu_wrapper),
     fep!("conv_transpose2d_cpu_f64", conv_transpose2d_f64_cpu_wrapper),

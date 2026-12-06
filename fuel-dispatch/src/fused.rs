@@ -1977,7 +1977,7 @@ mod tests {
         const KNOWN_GAPS: &[(FusedOpId, &str)] = &[(
             FusedOps::AWQ_MATMUL,
             "no CPU binding-table registration (GAP-367): realizes on CPU \
-             only after an explicit lowering to its decompose",
+                 only after an explicit lowering to its decompose",
         )];
 
         let meta = default_registry();
@@ -2067,8 +2067,8 @@ mod tests {
         // (delta +1, predicted). MATMUL_TOP_K (row 172 item 2 step B) is the
         // 28th entry, the 27th covered (delta +1, predicted).
         assert_eq!(
-            covered, 27,
-            "expected 27 fused ops covered by bit-stable CPU impls, got {covered}",
+            covered, 28,
+            "expected 28 fused ops covered by bit-stable CPU impls, got {covered}",
         );
     }
 

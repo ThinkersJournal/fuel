@@ -1064,6 +1064,42 @@ pub(crate) fn build_primitive_probe(op: OpKind, dtypes: &[DType], seed: u64) -> 
             })
         }
 
+        OpKind::Conv2DEpilogue => {
+            let with_bias = match dtypes.len() {
+                3 => false,
+                4 => true,
+                _ => return None,
+            };
+            let x = ht(dt, vec![9], &fill_deterministic(9, seed))?;
+            let w = ht(dt, vec![4], &fill_deterministic(4, seed ^ 0x3333))?;
+            let mut inputs = vec![x, w];
+            if with_bias {
+                inputs.push(ht(dt, vec![1], &fill_deterministic(1, seed ^ 0x4444))?);
+            }
+            Some(Probe {
+                inputs,
+                params: OpParams::Conv2DEpilogue {
+                    x_shape: [1, 1, 3, 3],
+                    w_shape: [1, 1, 2, 2],
+                    out_shape: [1, 1, 2, 2],
+                    stride: (1, 1),
+                    padding: (0, 0),
+                    groups: 1,
+                    has_bias: with_bias,
+                    // tanh(conv): one recipe step over the conv output.
+                    recipe: Box::new(fireline_grammar::PatternNode::Op {
+                        op: fireline_grammar::OpTag::Tanh,
+                        operands: vec![fireline_grammar::PatternNode::Bind { index: 0 }],
+                        attrs: fireline_grammar::OpAttrs::default(),
+                    }),
+                    scalars: Vec::new(),
+                },
+                out_dtype: dt,
+                out_shape: vec![4],
+                out_seed: None,
+            })
+        }
+
         // Depthwise causal 1-D conv: `(x, weight, bias)`, caller left-pads.
         //
         // The values are the hand-verified ones from

@@ -4074,6 +4074,94 @@ cpu_conv2d_wrapper!(
     fuel_cpu_backend::byte_kernels::conv2d_f16
 );
 
+/// Dispatch wrapper for `(Conv2DEpilogue, *, Cpu)` (row 172 item 3): the conv into
+/// the output buffer, then the elementwise recipe rewrites it in place.
+macro_rules! cpu_conv2d_epilogue_wrapper {
+    ($name:ident, $conv:path, $epilogue:path) => {
+        pub(crate) fn $name(
+            inputs: &[Arc<RwLock<Storage>>],
+            outputs: &mut [Arc<RwLock<Storage>>],
+            _layouts: &[Layout],
+            params: &OpParams,
+        ) -> Result<()> {
+            let OpParams::Conv2DEpilogue {
+                x_shape,
+                w_shape,
+                out_shape,
+                stride,
+                padding,
+                groups,
+                has_bias,
+                recipe,
+                scalars,
+            } = params
+            else {
+                return Err(Error::Msg(format!(
+                    "conv2d_epilogue wrapper expects OpParams::Conv2DEpilogue, got {params:?}",
+                ))
+                .bt());
+            };
+            let conv_arity = 2 + usize::from(*has_bias);
+            if inputs.len() < conv_arity || outputs.len() != 1 {
+                return Err(Error::Msg(format!(
+                    "conv2d_epilogue wrapper expects at least {conv_arity} inputs and 1 output, \
+                     got {} and {}",
+                    inputs.len(),
+                    outputs.len(),
+                ))
+                .bt());
+            }
+            let expr =
+                crate::conv_epilogue::compile_epilogue(recipe, scalars, inputs.len() - conv_arity)?;
+            let guards = inputs
+                .iter()
+                .map(read_storage)
+                .collect::<Result<Vec<_>>>()?;
+            let cpu = guards
+                .iter()
+                .map(|g| cpu_input(g))
+                .collect::<Result<Vec<_>>>()?;
+            let mut out_guard = write_storage(&outputs[0])?;
+            let out_cpu = cpu_output(&mut out_guard)?;
+            $conv(
+                cpu[0],
+                cpu[1],
+                has_bias.then(|| cpu[2]),
+                out_cpu,
+                *x_shape,
+                *w_shape,
+                *out_shape,
+                *stride,
+                *padding,
+                (1, 1),
+                *groups,
+            )?;
+            $epilogue(&expr, &cpu[conv_arity..], out_cpu)
+        }
+    };
+}
+
+cpu_conv2d_epilogue_wrapper!(
+    conv2d_epilogue_f32_cpu_wrapper,
+    fuel_cpu_backend::byte_kernels::conv2d_f32,
+    fuel_cpu_backend::epilogue::epilogue_f32
+);
+cpu_conv2d_epilogue_wrapper!(
+    conv2d_epilogue_f64_cpu_wrapper,
+    fuel_cpu_backend::byte_kernels::conv2d_f64,
+    fuel_cpu_backend::epilogue::epilogue_f64
+);
+cpu_conv2d_epilogue_wrapper!(
+    conv2d_epilogue_bf16_cpu_wrapper,
+    fuel_cpu_backend::byte_kernels::conv2d_bf16,
+    fuel_cpu_backend::epilogue::epilogue_bf16
+);
+cpu_conv2d_epilogue_wrapper!(
+    conv2d_epilogue_f16_cpu_wrapper,
+    fuel_cpu_backend::byte_kernels::conv2d_f16,
+    fuel_cpu_backend::epilogue::epilogue_f16
+);
+
 /// Dispatch wrapper for `(ConvTranspose2D, *, Cpu)`. Two or three
 /// inputs (x, weight, [bias]). Geometry flows through
 /// `OpParams::ConvTranspose2D`.

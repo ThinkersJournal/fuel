@@ -56,12 +56,12 @@ CireSnave asked whether Fuel should remove the candle code it still carries so t
 | `fuel-backend-contract` | 10 |  |  | 3 |  | 4 |  | 3 |
 | `fuel-conv` | 7 |  |  |  |  | 4 |  | 3 |
 | `fuel-correctness-fixtures` | 8 |  |  |  |  | 5 |  | 3 |
-| `fuel-cpu-backend` | 31 | 1 | 3 | 5 |  | 19 |  | 3 |
-| `fuel-cpu-kernels` | 13 | 1 | 4 |  |  | 5 |  | 3 |
+| `fuel-cpu-backend` | 32 | 1 | 3 | 5 |  | 20 |  | 3 |
+| `fuel-cpu-kernels` | 14 | 1 | 4 |  |  | 6 |  | 3 |
 | `fuel-cuda-backend` | 59 |  | 3 | 11 |  | 42 |  | 3 |
 | `fuel-cuda-dispatch` | 89 |  |  |  |  | 86 |  | 3 |
 | `fuel-datasets` | 13 |  | 7 |  |  | 3 |  | 3 |
-| `fuel-dispatch` | 211 |  |  | 1 |  | 207 |  | 3 |
+| `fuel-dispatch` | 213 |  |  | 1 |  | 209 |  | 3 |
 | `fuel-examples` | 247 | 56 | 159 | 21 |  | 11 |  |  |
 | `fuel-formats` | 12 |  | 2 | 3 |  | 4 |  | 3 |
 | `fuel-graph` | 43 |  |  | 3 |  | 37 |  | 3 |
@@ -97,5 +97,5 @@ CireSnave asked whether Fuel should remove the candle code it still carries so t
 | `fuel-vulkan-dispatch` | 48 |  |  |  |  | 45 |  | 3 |
 | `fuel-vulkan-kernels` | 192 |  |  |  |  | 4 | 185 | 3 |
 | `scripts` | 81 |  |  | 1 |  | 80 |  |  |
-| **all** | **2067** | **109** | **216** | **262** | **4** | **1163** | **190** | **123** |
+| **all** | **2071** | **109** | **216** | **262** | **4** | **1167** | **190** | **123** |
 <!-- provenance-summary:end -->

@@ -283,6 +283,22 @@ pub enum OpParams {
         groups: usize,
     },
 
+    /// Conv2D with an elementwise epilogue (row 172 item 3). Inputs `x`, `weight`,
+    /// `bias` iff `has_bias`, then the recipe's extra operands (output-shaped).
+    /// `recipe` binds `0` = the conv output, `1..` = the extras; `scalars` fill its
+    /// open slots in pre-order.
+    Conv2DEpilogue {
+        x_shape: [usize; 4],
+        w_shape: [usize; 4],
+        out_shape: [usize; 4],
+        stride: (usize, usize),
+        padding: (usize, usize),
+        groups: usize,
+        has_bias: bool,
+        recipe: Box<fireline_grammar::PatternNode>,
+        scalars: Vec<f64>,
+    },
+
     /// 1D transposed-convolution geometry.
     ConvTranspose1D(ParamsConvTranspose1D),
 

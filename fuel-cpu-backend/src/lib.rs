@@ -20,6 +20,7 @@ extern crate accelerate_src;
 
 pub mod conv2d;
 pub mod dyn_impl;
+pub mod epilogue;
 pub mod host_storage;
 pub mod ops;
 pub mod probe;

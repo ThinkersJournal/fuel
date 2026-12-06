@@ -227,6 +227,9 @@ impl PassRegistry {
     pub fn default_passes_with_runtime_fusion() -> Self {
         Self::new()
             .with_pathfinder(Box::new(
+                crate::conv_epilogue_pathfinder::ConvEpiloguePathfinder,
+            ))
+            .with_pathfinder(Box::new(
                 crate::runtime_fused_pathfinder::RuntimeFusedArmPathfinder,
             ))
             .with_pathfinder(Box::new(

@@ -3,6 +3,12 @@ This documents the main changes to the `fuel` workspace.
 
 > **0.42.0 is not a `main` version.** It is reserved for a seam-only crates.io release (`fuel-kernel-seam-types` and `fuel-kernel-seam` on `unpopped-vocab` ^0.43.2) cut from the branch `seam-vocab-043`. Versions on `main` go 0.41.x, then 0.43.0 (the vocabulary bump); do not stamp 0.42.0 on `main`.
 
+## v0.81.0 - 2026-12-06 (PM-allocated; **BREAKING**: conv epilogue node, dependency batch, dependency types appear in public items; written by pm-assist from the PR body)
+
+- **Dependencies (BREAKING):** baracuda `0.1.0-alpha.252` to `alpha.255`; lock: `unpopped` / `unpopped-vocab` 0.75.6, `baracuda-cuda-emit` 0.75.1. Types of these crates appear in public items.
+- **Row 172 item 3 (BREAKING: new `OpKind::Conv2DEpilogue` and `OpParams::Conv2DEpilogue` variants, new `FusedOpParams` variant):** a conv followed by an elementwise region runs as one CPU node; the optimizer offers it as a branch arm. Values are bit-equal to the unfused ops in the tests; speed is not measured.
+- **Row 172 items 4 (first step) and 6a:** `fuel_cpu_kernels::split_k::matmul_k_slices_f32`, a reference matmul over a caller-stated split of K (no op uses it); tests pin the MatMul contraction key across batch shapes and operand major-ness.
+
 ## v0.80.0 - 2026-12-06 (PM-allocated; **BREAKING**: dependency batch, dependency types appear in public items; written by pm-assist from the PR body)
 
 - **Dependencies (BREAKING):** baracuda `0.1.0-alpha.250` to `alpha.252`, `baracuda-cuda-seam` 0.68 to 0.75, `fireline-grammar` / `fireline-synth` `~0.16` to `~0.19`, `unpopped-vocab` `~0.68` to `~0.75`. Types of these crates appear in public items.
