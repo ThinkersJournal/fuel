@@ -5,6 +5,10 @@
 //! [`IndexReadChecks`] per run, notes every index buffer it hands to such a kernel, and calls
 //! [`IndexReadChecks::check`] before any result leaves the run. Each note enqueues a device-side
 //! count (no host sync); `check` drains the stream and reports the first offending index.
+//!
+//! A direct dispatch-table call to `index_select` or `gather` takes indices that are already
+//! in range. A direct caller who wants them checked runs this itself: `note`, then `check`
+//! before reading the result.
 
 use std::ffi::c_void;
 
