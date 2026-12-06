@@ -16,7 +16,7 @@ path	class	candle_source	basis
 .github/workflows/trufflehog.yml	candle-modified	.github/workflows/trufflehog.yml	same path; 0% of 3 lines verbatim
 .gitignore	candle-modified	.gitignore	same path; 57% of 21 lines verbatim
 .pre-commit-config.yaml	candle	.pre-commit-config.yaml	identical path; 100% of 2 lines verbatim
-CHANGELOG.md	candle-modified	CHANGELOG.md	same path; 3% of 1043 lines verbatim
+CHANGELOG.md	candle-modified	CHANGELOG.md	same path; 3% of 1044 lines verbatim
 CLAUDE.md	own		no lineage; 0 of 148 lines verbatim in candle (0%)
 Cargo.lock	own		no lineage; 2 of 1423 lines verbatim in candle (0%)
 Cargo.toml	candle-modified	Cargo.toml	same path; 5% of 295 lines verbatim
@@ -318,6 +318,7 @@ fuel-cpu-kernels/src/lib.rs	candle-modified	candle-core/src/cpu/mod.rs	no git li
 fuel-cpu-kernels/src/neon.rs	candle-modified	candle-core/src/cpu/neon.rs	rename/copy 32%; 43% of 49 lines verbatim
 fuel-cpu-kernels/src/philox.rs	own		no lineage; 0 of 145 lines verbatim in candle (0%)
 fuel-cpu-kernels/src/philox_kat.rs	own		no lineage; 0 of 124 lines verbatim in candle (0%)
+fuel-cpu-kernels/src/split_k.rs	own		no lineage; 1 of 44 lines verbatim in candle (2%)
 fuel-cpu-kernels/tests/vec_dot_f32_overwrite.rs	own		no lineage; 0 of 44 lines verbatim in candle (0%)
 fuel-cuda-backend/Cargo.toml	own		no lineage; 4 of 50 lines verbatim in candle (8%)
 fuel-cuda-backend/LICENSE-APACHE	copy		byte-identical packaged copy of the root LICENSE-APACHE
@@ -670,7 +671,7 @@ fuel-dispatch/src/runtime_fused_kernels.rs	own		no lineage; 1 of 425 lines verba
 fuel-dispatch/src/runtime_fused_pathfinder.rs	own		no lineage; 2 of 191 lines verbatim in candle (1%)
 fuel-dispatch/src/telemetry/baracuda_provider.rs	own		no lineage; 0 of 402 lines verbatim in candle (0%)
 fuel-dispatch/src/telemetry/config.rs	own		no lineage; 1 of 48 lines verbatim in candle (2%)
-fuel-dispatch/src/telemetry/contraction_facts.rs	own		no lineage; 0 of 89 lines verbatim in candle (0%)
+fuel-dispatch/src/telemetry/contraction_facts.rs	own		no lineage; 0 of 107 lines verbatim in candle (0%)
 fuel-dispatch/src/telemetry/hooks.rs	own		no lineage; 0 of 47 lines verbatim in candle (0%)
 fuel-dispatch/src/telemetry/impl_id.rs	own		no lineage; 1 of 89 lines verbatim in candle (1%)
 fuel-dispatch/src/telemetry/judge_sink.rs	own		no lineage; 4 of 209 lines verbatim in candle (2%)

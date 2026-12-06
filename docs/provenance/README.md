@@ -57,7 +57,7 @@ CireSnave asked whether Fuel should remove the candle code it still carries so t
 | `fuel-conv` | 7 |  |  |  |  | 4 |  | 3 |
 | `fuel-correctness-fixtures` | 8 |  |  |  |  | 5 |  | 3 |
 | `fuel-cpu-backend` | 32 | 1 | 3 | 5 |  | 20 |  | 3 |
-| `fuel-cpu-kernels` | 13 | 1 | 4 |  |  | 5 |  | 3 |
+| `fuel-cpu-kernels` | 14 | 1 | 4 |  |  | 6 |  | 3 |
 | `fuel-cuda-backend` | 59 |  | 3 | 11 |  | 42 |  | 3 |
 | `fuel-cuda-dispatch` | 89 |  |  |  |  | 86 |  | 3 |
 | `fuel-datasets` | 13 |  | 7 |  |  | 3 |  | 3 |
@@ -97,5 +97,5 @@ CireSnave asked whether Fuel should remove the candle code it still carries so t
 | `fuel-vulkan-dispatch` | 48 |  |  |  |  | 45 |  | 3 |
 | `fuel-vulkan-kernels` | 192 |  |  |  |  | 4 | 185 | 3 |
 | `scripts` | 81 |  |  | 1 |  | 80 |  |  |
-| **all** | **2070** | **109** | **216** | **262** | **4** | **1166** | **190** | **123** |
+| **all** | **2071** | **109** | **216** | **262** | **4** | **1167** | **190** | **123** |
 <!-- provenance-summary:end -->
