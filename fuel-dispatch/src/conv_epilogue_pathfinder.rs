@@ -39,7 +39,7 @@ impl Pathfinder for ConvEpiloguePathfinder {
         }
         // Latest first, so the outermost region over a conv wins over its inner ones.
         let mut claimed: HashSet<NodeId> = HashSet::new();
-        let mut found: Vec<(NodeId, NodeId, Extracted)> = Vec::new();
+        let mut found: Vec<(NodeId, NodeId, Extracted, HashSet<NodeId>)> = Vec::new();
         for &root in ctx.order.iter().rev() {
             // Exactly one consumer: it is where the two arms reconverge.
             let Some(&[reconverge]) = consumers.get(&root).map(Vec::as_slice) else {
@@ -51,11 +51,36 @@ impl Pathfinder for ConvEpiloguePathfinder {
             if claimed.contains(&region.conv) || !on_cpu(region.conv) || !fits(graph, &region) {
                 continue;
             }
+            let Some(interior) = closed_arm(graph, &consumers, root, reconverge, &region) else {
+                continue;
+            };
             claimed.insert(region.conv);
-            found.push((root, reconverge, region));
+            found.push((root, reconverge, region, interior));
         }
+        // A fused node reads its region's conv inputs and extras. If one of those is a node
+        // inside ANOTHER offered region's unfused arm, the graph would refuse that branch
+        // (an arm interior read from outside), so the region owning that node is not offered.
+        let reads: Vec<HashSet<NodeId>> = found
+            .iter()
+            .map(|(_, _, region, _)| {
+                graph
+                    .node(region.conv)
+                    .inputs
+                    .iter()
+                    .chain(&region.extras)
+                    .copied()
+                    .collect()
+            })
+            .collect();
+        let keep: Vec<bool> = (0..found.len())
+            .map(|i| {
+                !(0..found.len()).any(|j| j != i && reads[j].iter().any(|n| found[i].3.contains(n)))
+            })
+            .collect();
+        let mut keep = keep.into_iter();
+        found.retain(|_| keep.next().unwrap_or(false));
 
-        for (root, reconverge, region) in found {
+        for (root, reconverge, region, _) in found {
             let Some(fused) = build_node(graph, root, &region) else {
                 continue;
             };
@@ -68,6 +93,47 @@ impl Pathfinder for ConvEpiloguePathfinder {
         }
         Ok(())
     }
+}
+
+/// The unfused arm's interior (arm 0), when it is closed: every node on a path from the diverge
+/// point (the conv's first input) to `root` is read only by nodes of that arm or by the
+/// reconverge node. A region operand computed from the same input and also read
+/// elsewhere breaks this, and the graph refuses such a branch, so no arm is offered.
+fn closed_arm(
+    graph: &Graph,
+    consumers: &HashMap<NodeId, Vec<NodeId>>,
+    root: NodeId,
+    reconverge: NodeId,
+    region: &Extracted,
+) -> Option<HashSet<NodeId>> {
+    let diverge = *graph.node(region.conv).inputs.first()?;
+    let mut back: HashSet<NodeId> = HashSet::new();
+    let mut stack = vec![root];
+    while let Some(n) = stack.pop() {
+        if back.insert(n) {
+            stack.extend(graph.node(n).inputs.iter().copied());
+        }
+    }
+    let mut fwd: HashSet<NodeId> = HashSet::new();
+    let mut stack = vec![diverge];
+    while let Some(n) = stack.pop() {
+        if fwd.insert(n) {
+            stack.extend(consumers.get(&n).into_iter().flatten().copied());
+        }
+    }
+    let interior: HashSet<NodeId> = back
+        .intersection(&fwd)
+        .copied()
+        .filter(|&n| n != diverge)
+        .collect();
+    let closed = interior.iter().all(|n| {
+        consumers
+            .get(n)
+            .into_iter()
+            .flatten()
+            .all(|c| *c == reconverge || interior.contains(c))
+    });
+    closed.then_some(interior)
 }
 
 /// Whether the CPU kernel can run this region: a registered dtype tuple, every extra
