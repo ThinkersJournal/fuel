@@ -5,6 +5,7 @@ This documents the main changes to the `fuel` workspace.
 
 ## Unreleased
 
+- **Dependencies (BREAKING):** baracuda `0.1.0-alpha.252` to `alpha.254`; lock: `unpopped` / `unpopped-vocab` 0.75.5, `baracuda-cuda-emit` 0.75.1. Types of these crates appear in public items.
 - **Row 172 item 3 (BREAKING: new `OpKind::Conv2DEpilogue` and `OpParams::Conv2DEpilogue` variants, new `FusedOpParams` variant):** a conv followed by an elementwise region runs as one CPU node; the optimizer offers it as a branch arm. Values are bit-equal to the unfused ops in the tests; speed is not measured.
 - **Row 172 items 4 (first step) and 6a:** `fuel_cpu_kernels::split_k::matmul_k_slices_f32`, a reference matmul over a caller-stated split of K (no op uses it); tests pin the MatMul contraction key across batch shapes and operand major-ness.
 
