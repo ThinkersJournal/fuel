@@ -1002,9 +1002,10 @@ impl Tensor {
     /// Matmul over a caller-stated split of the contracted axis: slice `i` of
     /// `k_slices` covers `[i*K/s, (i+1)*K/s)` of K, each slice is multiplied
     /// on its own, and the partial products are added in ascending slice
-    /// order. `k_slices` is the caller's number: nothing here or later
-    /// changes or derives it. `k_slices == 1` is [`Self::matmul`]. It is
-    /// refused at build time unless `k_slices >= 1` and `K % k_slices == 0`.
+    /// order. `k_slices` is the caller's number; this function takes it as
+    /// given and does not derive or adjust it. `k_slices == 1` is
+    /// [`Self::matmul`]. It is refused at build time unless `k_slices >= 1`
+    /// and `K % k_slices == 0`.
     ///
     /// A split of more than one slice re-associates the sum, so its bits may
     /// differ from the unsplit matmul.
