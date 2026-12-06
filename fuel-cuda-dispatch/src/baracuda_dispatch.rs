@@ -493,6 +493,13 @@ macro_rules! cuda_masked_fill_baracuda_wrapper {
     };
 }
 
+/// CUDA `index_select` / `gather` / `masked_fill` / `scatter_add` dispatch wrappers.
+///
+/// **Precondition for `index_select` and `gather`:** a direct dispatch-table call takes
+/// indices that are already in range. The graph path checks them
+/// (`Error::InvalidIndex`). To check a direct call, run
+/// `fuel_cuda_backend::index_read_check::IndexReadChecks` over the index buffer: `note`
+/// it, then `check` before reading the result.
 pub mod indexing {
     use super::*;
     use fuel_cuda_backend::baracuda::indexing as bk;

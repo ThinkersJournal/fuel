@@ -3,6 +3,12 @@ This documents the main changes to the `fuel` workspace.
 
 > **0.42.0 is not a `main` version.** It is reserved for a seam-only crates.io release (`fuel-kernel-seam-types` and `fuel-kernel-seam` on `unpopped-vocab` ^0.43.2) cut from the branch `seam-vocab-043`. Versions on `main` go 0.41.x, then 0.43.0 (the vocabulary bump); do not stamp 0.42.0 on `main`.
 
+## Unreleased
+
+- **Dependencies (BREAKING):** baracuda `0.1.0-alpha.250` to `alpha.252`, `baracuda-cuda-seam` 0.68 to 0.75, `fireline-grammar` / `fireline-synth` `~0.16` to `~0.19`, `unpopped-vocab` `~0.68` to `~0.75`. Types of these crates appear in public items.
+
+The `fuel-vulkan-*` versions below 0.75.0 and the `fuel-metal-kernels` / `fuel-metal-backend` versions below 0.77.0 are yanked (except the 0.0.0 placeholder of `fuel-vulkan-dispatch`, which contains no code). In them, an out-of-range index was clamped (Vulkan and Metal `index_select`), read past the buffer (Vulkan `gather`) or written past it (Vulkan `scatter_add` / `index_add`); in 0.74.0 the Vulkan dispatch wrappers for `gather` and `index_select` already declined it, but direct backend calls did not. Read from the source of the oldest and newest versions; the Vulkan `gather` and `index_select` reads were also run on two GPUs for 0.19.1 and 0.70.0; the writes and all Metal behaviour were not run; the versions in between were not read. Use 0.75.0 or newer (Vulkan) and 0.77.0 or newer (Metal). Other index paths are not yet covered; see GAP-415 in `docs/gaps.md`.
+
 ## v0.79.0 - 2026-12-05 (PM-allocated; **BREAKING**: dependency batch, dependency types appear in public items; written by pm-assist from the PR body)
 
 - **Dependencies (BREAKING):** baracuda `0.1.0-alpha.249` to `alpha.250`, `baracuda-cuda-seam` 0.67 to 0.68, `fireline-grammar` / `fireline-synth` `~0.15` to `~0.16`, `unpopped-vocab` `~0.67` to `~0.68`, `vulkane` 0.36 to 0.40. Manifests and `Cargo.lock` only.

@@ -1,6 +1,6 @@
 # Row 172 item 3: a fused epilogue on the 2-D convolution (design)
 
-Status: DESIGN, 2026-11-25, lane Fuel 1, branch `row172-item2b`. Nothing here is built.
+Status: DESIGN, 2026-11-25, lane Fuel 1. Built so far: the recipe-form tests (`fuel-tensor/tests/epilogue_activation_recipes.rs`) and the planner-side reader `extract_epilogue` (`fuel-graph/src/registry/conv2d_epilogue.rs`), which nothing outside tests calls yet. Not built: the fused conv + epilogue node, any kernel that absorbs a recipe, and the CUDA half.
 Source: Unpopped `docs/ir-union-asks.md` 1b; survey row CUTLASS 51 (the conv fused epilogue: bias,
 activation, per-channel scale). Companion to the item 1 and item 2 notes (same registration recipe).
 
