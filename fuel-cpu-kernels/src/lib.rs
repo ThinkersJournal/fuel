@@ -5,6 +5,7 @@ pub mod erf;
 pub mod kernels;
 pub mod philox;
 pub mod philox_kat;
+pub mod split_k;
 
 pub use kernels::VecOps;
 
