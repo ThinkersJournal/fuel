@@ -7,6 +7,7 @@ This documents the main changes to the `fuel` workspace.
 
 - **Dependencies (BREAKING):** baracuda `0.1.0-alpha.252` to `alpha.255`; lock: `unpopped` / `unpopped-vocab` 0.75.6, `baracuda-cuda-emit` 0.75.1. Types of these crates appear in public items.
 - **Row 172 item 3 (BREAKING: new `OpKind::Conv2DEpilogue` and `OpParams::Conv2DEpilogue` variants, new `FusedOpParams` variant):** a conv followed by an elementwise region runs as one CPU node; the optimizer offers it as a branch arm. Values are bit-equal to the unfused ops in the tests; speed is not measured.
+- **Row 172 item 4 (wiring):** `Tensor::matmul_k_split(&other, k_slices)`, a matmul over a caller-stated split of K, built from slice, matmul and add (partials added in ascending slice order). The count is the caller's and is refused at build time unless it divides K; more than one slice may change the bits against the unsplit matmul.
 - **Row 172 items 4 (first step) and 6a:** `fuel_cpu_kernels::split_k::matmul_k_slices_f32`, a reference matmul over a caller-stated split of K (no op uses it); tests pin the MatMul contraction key across batch shapes and operand major-ness.
 
 ## v0.80.0 - 2026-12-06 (PM-allocated; **BREAKING**: dependency batch, dependency types appear in public items; written by pm-assist from the PR body)
@@ -1788,7 +1789,8 @@ The `fuel-vulkan-*` versions below 0.75.0 and the `fuel-metal-kernels` / `fuel-m
 ### Changed
 
 - Docs only: `docs/design-notes/2026-10-30-qwen35-27b-audit.md` and ROADMAP rows 114 to 124 (Qwen3.8-27B re-audit; row 40 updated). Largest finding: `WeightStorage` keeps only `Q4_0` quantized and `QuantizedLlama3Model::from_gguf` dequantizes every other GGML dtype to f32 at load (row 124, first in the PM's order). Sizes in the rows are estimates; the note tags each fact as read, arithmetic or not measured. No code changed.
- Rig facts added (CireSnave, 2026-10-30): audit note section 4b; first target is single-card (Vulkan MI50, then CUDA P40 behind Baracuda SA-13); rows 114, 120, 121 deferred, row 119 raised; rows 125 (device selector) and 126 (Linux gpu-run/cuda-build design) added; row 127 (A770 Vulkan vs oneMKL-via-SYCL measurement plan) added.
+
+ Rig facts added (CireSnave, 2026-10-30): audit note section 4b; first target is single-card (Vulkan MI50, then CUDA P40 behind Baracuda SA-13); rows 114, 120, 121 deferred, row 119 raised; rows 125 (device selector) and 126 (Linux gpu-run/cuda-build design) added; row 127 (A770 Vulkan vs oneMKL-via-SYCL measurement plan) added.
 
 ## v0.31.0 - 2026-10-30
 

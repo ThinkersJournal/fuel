@@ -999,6 +999,49 @@ impl Tensor {
         })
     }
 
+    /// Matmul over a caller-stated split of the contracted axis: slice `i` of
+    /// `k_slices` covers `[i*K/s, (i+1)*K/s)` of K, each slice is multiplied
+    /// on its own, and the partial products are added in ascending slice
+    /// order. `k_slices` is the caller's number: nothing here or later
+    /// changes or derives it. `k_slices == 1` is [`Self::matmul`]. It is
+    /// refused at build time unless `k_slices >= 1` and `K % k_slices == 0`.
+    ///
+    /// A split of more than one slice re-associates the sum, so its bits may
+    /// differ from the unsplit matmul.
+    pub fn matmul_k_split(
+        &self,
+        other: &Self,
+        k_slices: usize,
+    ) -> std::result::Result<Self, fuel_ir::Error> {
+        // Rank and contracting-dim checks come from `matmul`.
+        let whole = self.matmul(other)?;
+        let a_dims = self.inner.shape().dims().to_vec();
+        let k = a_dims[a_dims.len() - 1];
+        if k_slices == 0 || !k.is_multiple_of(k_slices) {
+            return Err(fuel_ir::Error::Msg(format!(
+                "matmul_k_split: k_slices={k_slices} must be >= 1 and divide K={k}",
+            ))
+            .bt());
+        }
+        if k_slices == 1 {
+            return Ok(whole);
+        }
+        let len = k / k_slices;
+        let a_axis = a_dims.len() - 1;
+        let b_axis = other.inner.shape().dims().len() - 2;
+        let mut acc: Option<Self> = None;
+        for i in 0..k_slices {
+            let a_i = self.narrow(a_axis, i * len, len)?;
+            let b_i = other.narrow(b_axis, i * len, len)?;
+            let part = a_i.matmul(&b_i)?;
+            acc = Some(match acc {
+                None => part,
+                Some(sum) => sum.add(&part)?,
+            });
+        }
+        Ok(acc.expect("k_slices >= 2 gives at least one partial"))
+    }
+
     /// Data-determined-M matmul (sparse-MoE / capacity-buffer): like
     /// [`Self::matmul`], but computes only `row_count` rows of the
     /// `self.shape[-2]`-row capacity buffer, the rest left zeroed.
