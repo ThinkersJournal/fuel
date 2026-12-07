@@ -26,6 +26,7 @@ pub type DimVec = smallvec::SmallVec<[usize; 6]>;
 /// every kernel to allocate or convert.
 pub type StrideVec = smallvec::SmallVec<[isize; 6]>;
 
+pub mod atomic_file;
 pub mod backend;
 pub mod capability;
 pub mod conv;
