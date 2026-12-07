@@ -105,6 +105,16 @@ Inferenced inputs in 110.851443ms
 [TextClassificationItem { label: "unsafe", score: 0.9999808 }, TextClassificationItem { label: "safe", score: 0.9999789 }]
 ```
 
+### Fill-mask
+
+`--task=fill-mask` prints the predicted token for each `[MASK]` in every sentence. The model needs a masked-LM head and a `model.safetensors` file:
+
+```bash
+cargo run  --example debertav2 --release -- --task=fill-mask --model-path=/path/to/mlm-model --sentence='The capital of France is [MASK].'
+```
+
+The head's structure follows `DebertaV2ForMaskedLM` in Hugging Face Transformers (Apache-2.0).
+
 ### Running on CPU
 
 To run the example on CPU, supply the `--cpu` flag. This works with any task:
@@ -189,4 +199,4 @@ Max time: 110.608 ms
 
 ## TODO:
 
-* Probably needs other task types developed, such as Question/Answering, Masking, Multiple Choice, etc.
+* Probably needs other task types developed, such as Question/Answering, Multiple Choice, etc.

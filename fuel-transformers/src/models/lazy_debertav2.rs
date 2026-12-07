@@ -97,6 +97,8 @@ pub(crate) struct DebertaV2ConfigRaw {
     max_relative_positions: Option<i64>,
     #[serde(default)]
     id2label: Option<serde_json::Value>,
+    #[serde(default)]
+    hidden_act: Option<String>,
 }
 
 impl DebertaV2ConfigRaw {
@@ -107,6 +109,16 @@ impl DebertaV2ConfigRaw {
     }
 
     fn resolve(self) -> fuel_ir::error::Result<DebertaV2Config> {
+        // The forward computes exact GELU; any other activation would load
+        // and give wrong numbers.
+        if let Some(act) = self.hidden_act.as_deref()
+            && act != "gelu"
+        {
+            return Err(fuel_ir::error::Error::Msg(format!(
+                "deberta-v2 config.json: unsupported hidden_act {act:?} (only \"gelu\")"
+            ))
+            .bt());
+        }
         Ok(DebertaV2Config {
             vocab_size: self.vocab_size,
             hidden_size: self.hidden_size,
@@ -430,7 +442,7 @@ fn apply_layer(
 
     // FFN.
     let inter = apply_linear(x, &w.ffn.intermediate, anchor)?;
-    let inter = inter.gelu_tanh();
+    let inter = hidden_activation(&inter);
     let out = apply_linear(&inter, &w.ffn.output, anchor)?;
     out.add(x)?.layer_norm_affine(
         Arc::clone(&w.ffn.output_ln.gain),
@@ -553,6 +565,11 @@ fn apply_attention(
         .permute([0, 2, 1, 3_usize])?
         .reshape(Shape::from_dims(&[b, t, h]))?;
     Ok(ctx)
+}
+
+/// DeBERTa's `hidden_act`, used by the FFN and the masked-LM transform.
+fn hidden_activation(x: &Tensor) -> Tensor {
+    x.gelu()
 }
 
 fn apply_linear(x: &Tensor, lw: &LinearWeights, anchor: &Tensor) -> Result<Tensor> {
@@ -876,6 +893,123 @@ impl DebertaV2SeqClassificationWeights {
                 w: classifier_w,
                 b: classifier_b,
             },
+        })
+    }
+}
+
+// ---- DebertaV2ForMaskedLM --------------------------------------------------
+
+/// Weights for the masked-LM head: `dense` → GELU → LayerNorm, then a
+/// projection onto the vocabulary plus a per-token bias.
+///
+/// The head's structure follows `DebertaV2ForMaskedLM` in Hugging Face
+/// Transformers (`modeling_deberta_v2.py`, Apache-2.0).
+#[derive(Debug, Clone)]
+pub struct DebertaV2MaskedLMWeights {
+    pub encoder: DebertaV2Weights,
+    pub transform_dense: LinearWeights,
+    pub transform_ln: LayerNormWeights,
+    /// `[vocab_size, hidden_size]`, row-major. The same allocation as the
+    /// word embedding when the checkpoint ties the two.
+    pub decoder: Arc<[f32]>,
+    /// `[vocab_size]`.
+    pub bias: Arc<[f32]>,
+}
+
+/// Masked language model. Forward returns logits of shape
+/// `(1, seq, vocab_size)`.
+#[derive(Debug, Clone)]
+pub struct DebertaV2ForMaskedLM {
+    pub config: DebertaV2Config,
+    pub weights: DebertaV2MaskedLMWeights,
+}
+
+impl DebertaV2ForMaskedLM {
+    pub fn new(config: DebertaV2Config, weights: DebertaV2MaskedLMWeights) -> Self {
+        Self { config, weights }
+    }
+
+    /// Run prefill + the masked-LM head.
+    pub fn forward(&self, input_ids: &[u32]) -> Result<Tensor> {
+        let w = &self.weights;
+        let encoder = DebertaV2Model {
+            config: self.config.clone(),
+            weights: w.encoder.clone(),
+        };
+        let hidden = encoder.forward(input_ids)?; // (1, seq, hidden)
+        let anchor = Tensor::from_u32(
+            input_ids.to_vec(),
+            Shape::from_dims(&[input_ids.len()]),
+            &fuel_tensor::Device::cpu(),
+        )?;
+        let x = apply_linear(&hidden, &w.transform_dense, &anchor)?;
+        let x = hidden_activation(&x).layer_norm_affine(
+            Arc::clone(&w.transform_ln.gain),
+            Arc::clone(&w.transform_ln.bias),
+            self.config.layer_norm_eps,
+        )?;
+        let (vocab, h) = (self.config.vocab_size, self.config.hidden_size);
+        let decoder_t = x
+            .const_f32_like(Arc::clone(&w.decoder), Shape::from_dims(&[vocab, h]))?
+            .permute([1, 0_usize])?
+            .reshape(Shape::from_dims(&[1, h, vocab]))?;
+        let bias = x
+            .const_f32_like(Arc::clone(&w.bias), Shape::from_dims(&[1, 1, vocab]))?
+            .broadcast_to(Shape::from_dims(&[1, input_ids.len(), vocab]))?;
+        x.matmul(&decoder_t)?.add(&bias)
+    }
+}
+
+impl DebertaV2MaskedLMWeights {
+    /// Load encoder + masked-LM head from safetensors.
+    ///
+    /// Two head layouts are published and both are accepted:
+    /// `cls.predictions.{transform.dense, transform.LayerNorm, bias}` and
+    /// `lm_predictions.lm_head.{dense, LayerNorm, bias}`. An absent
+    /// `cls.predictions.decoder.weight` means the decoder is tied to the
+    /// word embedding.
+    pub fn load_from_mmapped(
+        st: &fuel_formats::safetensors::MmapedSafetensors,
+        cfg: &DebertaV2Config,
+    ) -> Result<Self> {
+        use fuel_tensor::{
+            lazy::load_tensor_as_f32, lazy::load_transposed_matrix_preserve_dtype as ltm,
+        };
+        let h = cfg.hidden_size;
+        let encoder = DebertaV2Weights::load_from_mmapped(st, cfg)?;
+        let (dense, ln, bias) =
+            if load_tensor_as_f32(st, "cls.predictions.transform.dense.weight").is_ok() {
+                (
+                    "cls.predictions.transform.dense",
+                    "cls.predictions.transform.LayerNorm",
+                    "cls.predictions.bias",
+                )
+            } else {
+                (
+                    "lm_predictions.lm_head.dense",
+                    "lm_predictions.lm_head.LayerNorm",
+                    "lm_predictions.lm_head.bias",
+                )
+            };
+        let transform_dense = LinearWeights {
+            w: ltm(st, &format!("{dense}.weight"), h, h)?,
+            b: Arc::from(load_tensor_as_f32(st, &format!("{dense}.bias"))?),
+        };
+        let transform_ln = LayerNormWeights {
+            gain: Arc::from(load_tensor_as_f32(st, &format!("{ln}.weight"))?),
+            bias: Arc::from(load_tensor_as_f32(st, &format!("{ln}.bias"))?),
+        };
+        let decoder = match load_tensor_as_f32(st, "cls.predictions.decoder.weight") {
+            Ok(v) => Arc::from(v),
+            Err(_) => Arc::clone(&encoder.word_embedding),
+        };
+        let bias = Arc::from(load_tensor_as_f32(st, bias)?);
+        Ok(Self {
+            encoder,
+            transform_dense,
+            transform_ln,
+            decoder,
+            bias,
         })
     }
 }
@@ -1439,6 +1573,15 @@ mod tests {
     }
 
     #[test]
+    fn from_hf_json_str_refuses_an_activation_the_forward_does_not_compute() {
+        let base = DIFFERENTIAL_CORPUS[1].1.trim_end().trim_end_matches('}');
+        let with = |act: &str| format!("{base}, \"hidden_act\": \"{act}\"}}");
+        assert!(DebertaV2Config::from_hf_json_str(&with("gelu")).is_ok());
+        assert!(DebertaV2Config::from_hf_json_str(&with("gelu_new")).is_err());
+        assert!(DebertaV2Config::from_hf_json_str(&with("relu")).is_err());
+    }
+
+    #[test]
     fn from_hf_json_str_id2label_optional() {
         let json = r#"{
             "vocab_size": 100,
@@ -1451,5 +1594,142 @@ mod tests {
         let cfg = DebertaV2Config::from_hf_json_str(json).unwrap();
         assert!(cfg.id2label.is_none());
         assert_eq!(cfg.position_buckets, 256);
+    }
+
+    /// Exact-erf GELU at 1.0 is 0.8413447; the tanh approximation gives
+    /// 0.8411920, outside the tolerance.
+    #[test]
+    fn hidden_activation_is_the_exact_erf_gelu() {
+        let x = Tensor::from_f32(
+            vec![1.0_f32],
+            Shape::from_dims(&[1]),
+            &fuel_tensor::Device::cpu(),
+        )
+        .unwrap();
+        let y = hidden_activation(&x).realize_f32()[0];
+        assert!((y - 0.841_344_7).abs() < 2e-5, "gelu(1.0) = {y}");
+    }
+
+    /// Loads the head under one published naming layout and checks the
+    /// logits against the same arithmetic done on the host.
+    fn check_masked_lm(prefix: &str, bias_name: &str, own_decoder: bool, tag: &str) {
+        let cfg = tiny_config();
+        let (h, vocab) = (cfg.hidden_size, cfg.vocab_size);
+        let mut nb = rng_seed(53);
+
+        let mut owned: Vec<(String, Vec<usize>, Vec<u8>)> = Vec::new();
+        push_encoder(&mut owned, &cfg, &mut nb);
+        // Identity dense, unit LayerNorm: the transform is LN(gelu(x)).
+        let identity: Vec<f32> = (0..h * h)
+            .map(|i| if i / h == i % h { 1.0 } else { 0.0 })
+            .collect();
+        let bytes = |v: &[f32]| v.iter().flat_map(|x| x.to_le_bytes()).collect::<Vec<u8>>();
+        let bias: Vec<f32> = (0..vocab).map(|i| i as f32 * 0.01).collect();
+        let decoder: Vec<f32> = (0..vocab * h).map(|_| nb() * 4.0).collect();
+        let (dense, ln) = if prefix == "cls.predictions" {
+            ("transform.dense", "transform.LayerNorm")
+        } else {
+            ("dense", "LayerNorm")
+        };
+        owned.push((
+            format!("{prefix}.{dense}.weight"),
+            vec![h, h],
+            bytes(&identity),
+        ));
+        owned.push((
+            format!("{prefix}.{dense}.bias"),
+            vec![h],
+            bytes(&vec![0.0; h]),
+        ));
+        owned.push((
+            format!("{prefix}.{ln}.weight"),
+            vec![h],
+            bytes(&vec![1.0; h]),
+        ));
+        owned.push((format!("{prefix}.{ln}.bias"), vec![h], bytes(&vec![0.0; h])));
+        owned.push((bias_name.to_string(), vec![vocab], bytes(&bias)));
+        if own_decoder {
+            owned.push((
+                "cls.predictions.decoder.weight".to_string(),
+                vec![vocab, h],
+                bytes(&decoder),
+            ));
+        }
+
+        let tmp = build_safetensors_file(owned, tag);
+        let st = unsafe { fuel_formats::safetensors::MmapedSafetensors::new(&tmp) }
+            .expect("MmapedSafetensors::new");
+        let weights =
+            DebertaV2MaskedLMWeights::load_from_mmapped(&st, &cfg).expect("load MLM weights");
+        assert_eq!(
+            Arc::ptr_eq(&weights.decoder, &weights.encoder.word_embedding),
+            !own_decoder
+        );
+        let table: Vec<f32> = weights.decoder.to_vec();
+        if own_decoder {
+            assert_eq!(table, decoder);
+        }
+        let encoder = DebertaV2Model {
+            config: cfg.clone(),
+            weights: weights.encoder.clone(),
+        };
+        let ids = vec![1_u32, 2, 3, 4, 5];
+        let hidden = encoder.forward(&ids).unwrap().realize_f32();
+        let model = DebertaV2ForMaskedLM::new(cfg.clone(), weights);
+        let logits = model.forward(&ids).unwrap();
+        assert_eq!(logits.shape().dims(), &[1, ids.len(), vocab]);
+        let logits = logits.realize_f32();
+
+        for t in 0..ids.len() {
+            // The exact GELU, which the helper test pins by value.
+            let row = Tensor::from_f32(
+                hidden[t * h..(t + 1) * h].to_vec(),
+                Shape::from_dims(&[h]),
+                &fuel_tensor::Device::cpu(),
+            )
+            .unwrap();
+            let act = row.gelu().realize_f32();
+            let mean = act.iter().sum::<f32>() / h as f32;
+            let var = act.iter().map(|a| (a - mean).powi(2)).sum::<f32>() / h as f32;
+            let norm: Vec<f32> = act
+                .iter()
+                .map(|a| (a - mean) / (var + cfg.layer_norm_eps as f32).sqrt())
+                .collect();
+            for v in 0..vocab {
+                let dot: f32 = (0..h).map(|i| norm[i] * table[v * h + i]).sum();
+                let want = dot + bias[v];
+                let got = logits[t * vocab + v];
+                assert!((got - want).abs() < 1e-4, "t={t} v={v}: {got} vs {want}");
+            }
+        }
+        let _ = std::fs::remove_file(&tmp);
+    }
+
+    #[test]
+    fn masked_lm_loads_cls_predictions_with_its_own_decoder() {
+        check_masked_lm("cls.predictions", "cls.predictions.bias", true, "mlm-cls");
+    }
+
+    #[test]
+    fn masked_lm_loads_lm_head_with_a_tied_decoder() {
+        check_masked_lm(
+            "lm_predictions.lm_head",
+            "lm_predictions.lm_head.bias",
+            false,
+            "mlm-tied",
+        );
+    }
+
+    #[test]
+    fn masked_lm_refuses_a_checkpoint_without_the_head() {
+        let cfg = tiny_config();
+        let mut nb = rng_seed(59);
+        let mut owned: Vec<(String, Vec<usize>, Vec<u8>)> = Vec::new();
+        push_encoder(&mut owned, &cfg, &mut nb);
+        let tmp = build_safetensors_file(owned, "mlm-none");
+        let st = unsafe { fuel_formats::safetensors::MmapedSafetensors::new(&tmp) }
+            .expect("MmapedSafetensors::new");
+        assert!(DebertaV2MaskedLMWeights::load_from_mmapped(&st, &cfg).is_err());
+        let _ = std::fs::remove_file(&tmp);
     }
 }

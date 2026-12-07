@@ -1,18 +1,15 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 //! DeBERTa-v2 / v3 example wired against the lazy-graph encoder.
 //!
-//! Supports two task heads today:
+//! Supports three task heads:
 //!
 //!   * `ner`                 — `DebertaV2NERModel`, argmax over labels per
 //!     token, then group runs of consecutive same-label tokens into a
 //!     single `NERItem` (skipping the `"O"` / "Other" class).
 //!   * `text-classification` — `DebertaV2SeqClassificationModel`, softmax
 //!     over labels, top-1 surfaced as a `TextClassificationItem`.
-//!
-//! The `fill-mask` task value is accepted on the CLI for parity with the
-//! historical eager binary, but the lazy port does not yet ship a masked-LM
-//! head — pointing the binary at `--task fill-mask` will print a helpful
-//! error and exit.
+//!   * `fill-mask`           — `DebertaV2ForMaskedLM`, argmax over the
+//!     vocabulary at each `[MASK]` position.
 //!
 //! Only the happy path is reproduced: batch size 1 (the lazy port is
 //! per-sentence), no padding, F32 weights, safetensors only. Multiple
@@ -31,8 +28,9 @@ use fuel_hub::{Repo, RepoType, api::sync::Api};
 use tokenizers::Tokenizer;
 
 use fuel::lazy_debertav2::{
-    DebertaV2Config, DebertaV2NERModel, DebertaV2NERWeights, DebertaV2SeqClassificationModel,
-    DebertaV2SeqClassificationWeights, Id2Label, NERItem, TextClassificationItem,
+    DebertaV2Config, DebertaV2ForMaskedLM, DebertaV2MaskedLMWeights, DebertaV2NERModel,
+    DebertaV2NERWeights, DebertaV2SeqClassificationModel, DebertaV2SeqClassificationWeights,
+    Id2Label, NERItem, TextClassificationItem,
 };
 
 #[derive(Parser, Debug, Clone, ValueEnum)]
@@ -41,7 +39,7 @@ enum ArgsTask {
     Ner,
     /// Sequence-level text classification.
     TextClassification,
-    /// Masked-LM fill-mask (not yet wired in the lazy port).
+    /// Masked-LM fill-mask: predict each `[MASK]` token.
     FillMask,
 }
 
@@ -319,6 +317,47 @@ fn run_text_classification(
     Ok(results)
 }
 
+/// For each sentence, the predicted token at every `[MASK]` position.
+fn run_fill_mask(
+    cfg: &DebertaV2Config,
+    weights_path: &std::path::Path,
+    tokenizer: &Tokenizer,
+    sentences: &[String],
+) -> Result<Vec<Vec<String>>> {
+    let mask_id = tokenizer
+        .token_to_id("[MASK]")
+        .ok_or_else(|| E::msg("tokenizer has no [MASK] token"))?;
+    let st = unsafe { fuel::safetensors::MmapedSafetensors::multi(&[weights_path]) }
+        .map_err(|e| E::msg(format!("mmap safetensors: {e}")))?;
+    let weights = DebertaV2MaskedLMWeights::load_from_mmapped(&st, cfg)
+        .map_err(|e| E::msg(format!("load masked-LM weights: {e}")))?;
+    let model = DebertaV2ForMaskedLM::new(cfg.clone(), weights);
+
+    let mut results = Vec::with_capacity(sentences.len());
+    for sentence in sentences {
+        let (ids, _tokens, _special_mask) = tokenize(tokenizer, sentence)?;
+        if !ids.contains(&mask_id) {
+            bail!("sentence has no [MASK] token: {sentence:?}");
+        }
+        let flat = model
+            .forward(&ids)
+            .map_err(|e| E::msg(format!("masked-LM forward: {e}")))?
+            .realize_f32();
+        let mut row = Vec::new();
+        for (t, _) in ids.iter().enumerate().filter(|(_, id)| **id == mask_id) {
+            let logits = &flat[t * cfg.vocab_size..(t + 1) * cfg.vocab_size];
+            let (best, _) = logits
+                .iter()
+                .enumerate()
+                .max_by(|(_, a), (_, b)| a.total_cmp(b))
+                .ok_or_else(|| E::msg("empty vocabulary"))?;
+            row.push(tokenizer.decode(&[best as u32], true).map_err(E::msg)?);
+        }
+        results.push(row);
+    }
+    Ok(results)
+}
+
 fn main() -> Result<()> {
     let args = Args::parse();
     let _device = fuel_examples::device(args.cpu)?;
@@ -337,12 +376,10 @@ fn main() -> Result<()> {
 
     match args.task {
         ArgsTask::FillMask => {
-            bail!(
-                "`--task fill-mask` is not yet wired in the lazy DeBERTa-v2 port \
-                 (no DebertaV2ForMaskedLM head). Pick `--task ner` or \
-                 `--task text-classification`, or open a follow-up to ship the \
-                 MLM head in `fuel::lazy_debertav2`."
-            );
+            let infer_t0 = std::time::Instant::now();
+            let results = run_fill_mask(&cfg, &weights_path, &tokenizer, &args.sentences)?;
+            println!("Inferenced inputs in {:?}", infer_t0.elapsed());
+            println!("\n{results:?}");
         }
         ArgsTask::Ner => {
             let id2label = resolve_id2label(&args, &cfg)?;
