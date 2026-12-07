@@ -3,7 +3,7 @@ This documents the main changes to the `fuel` workspace.
 
 > **0.42.0 is not a `main` version.** It is reserved for a seam-only crates.io release (`fuel-kernel-seam-types` and `fuel-kernel-seam` on `unpopped-vocab` ^0.43.2) cut from the branch `seam-vocab-043`. Versions on `main` go 0.41.x, then 0.43.0 (the vocabulary bump); do not stamp 0.42.0 on `main`.
 
-## Unreleased
+## v0.81.1 - 2026-12-07 (PM-allocated; not breaking: new `Tensor::matmul_k_split`, run-versus-read rewording; written by pm-assist from the PR body)
 
 - **Row 172 item 4 (wiring):** `Tensor::matmul_k_split(&other, k_slices)`, a matmul over a caller-stated split of K, built from slice, matmul and add (partials added in ascending slice order). The count is the caller's and is refused at build time unless it divides K; more than one slice may change the bits against the unsplit matmul.
 
