@@ -68,7 +68,7 @@ CireSnave asked whether Fuel should remove the candle code it still carries so t
 | `fuel-hardware` | 11 |  | 1 |  |  | 7 |  | 3 |
 | `fuel-hub` | 5 |  | 1 |  |  | 1 |  | 3 |
 | `fuel-inference` | 26 |  |  | 2 |  | 21 |  | 3 |
-| `fuel-ir` | 66 |  | 6 | 8 |  | 49 |  | 3 |
+| `fuel-ir` | 67 |  | 6 | 8 |  | 50 |  | 3 |
 | `fuel-kernels-source` | 41 |  |  | 2 |  | 36 |  | 3 |
 | `fuel-kiss-ref-backend` | 9 |  |  |  |  | 6 |  | 3 |
 | `fuel-kv-pool` | 9 |  |  |  |  | 6 |  | 3 |
@@ -97,5 +97,5 @@ CireSnave asked whether Fuel should remove the candle code it still carries so t
 | `fuel-vulkan-dispatch` | 48 |  |  |  |  | 45 |  | 3 |
 | `fuel-vulkan-kernels` | 192 |  |  |  |  | 4 | 185 | 3 |
 | `scripts` | 81 |  |  | 1 |  | 80 |  |  |
-| **all** | **2072** | **109** | **216** | **262** | **4** | **1168** | **190** | **123** |
+| **all** | **2073** | **109** | **216** | **262** | **4** | **1169** | **190** | **123** |
 <!-- provenance-summary:end -->
