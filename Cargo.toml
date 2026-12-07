@@ -122,7 +122,7 @@ aocl-types = "0.6"
 # (IsaLevel, cpu_* helpers, ThreadCountGuard, AlignedBuffer), RNG
 # distribution suite, iterative-refinement LAPACK, sparse SYRK/SYPR,
 # summary-stats preprocessing.
-onemkl = "0.8"
+onemkl = "0.9"
 anyhow = { version = "1", features = ["backtrace"] }
 byteorder = "1.4.3"
 fuel = { path = "./fuel", version = "0.81.1" }
