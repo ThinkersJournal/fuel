@@ -3,6 +3,10 @@ This documents the main changes to the `fuel` workspace.
 
 > **0.42.0 is not a `main` version.** It is reserved for a seam-only crates.io release (`fuel-kernel-seam-types` and `fuel-kernel-seam` on `unpopped-vocab` ^0.43.2) cut from the branch `seam-vocab-043`. Versions on `main` go 0.41.x, then 0.43.0 (the vocabulary bump); do not stamp 0.42.0 on `main`.
 
+## v0.81.1 - 2026-12-07 (PM-allocated; not breaking: new `Tensor::matmul_k_split`, run-versus-read rewording; written by pm-assist from the PR body)
+
+- **Row 172 item 4 (wiring):** `Tensor::matmul_k_split(&other, k_slices)`, a matmul over a caller-stated split of K, built from slice, matmul and add (partials added in ascending slice order). The count is the caller's and is refused at build time unless it divides K; more than one slice may change the bits against the unsplit matmul.
+
 ## v0.81.0 - 2026-12-06 (PM-allocated; **BREAKING**: conv epilogue node, dependency batch, dependency types appear in public items; written by pm-assist from the PR body)
 
 - **Dependencies (BREAKING):** baracuda `0.1.0-alpha.252` to `alpha.255`; lock: `unpopped` / `unpopped-vocab` 0.75.6, `baracuda-cuda-emit` 0.75.1. Types of these crates appear in public items.
@@ -93,7 +97,7 @@ The `fuel-vulkan-*` versions below 0.75.0 and the `fuel-metal-kernels` / `fuel-m
 ## v0.67.0 - 2026-12-03 (PM-allocated; **BREAKING** hotfix: weights loaded from GGUF files that declare `llama` change; written by pm-assist from the PR body)
 
 - **GGUF attention rows:** `QuantizedLlama3Model::from_gguf` restores the `attn_q` / `attn_k` output row order (and biases) when the file declares `general.architecture = llama`. Other declared architectures, and files that declare none, load as before. No public signature changes. Fixes #749.
-- Before 0.67.0 (0.19.1 to 0.66.0), `QuantizedLlama3Model::from_gguf` loaded `llama` GGUF attention query/key rows in the file's stored order, so such models answered worse than the same model as safetensors; safetensors loading and non-llama architectures were never affected; 0.67.0 restores the order.
+- Before 0.67.0, `QuantizedLlama3Model::from_gguf` loaded `llama` GGUF attention query/key rows in the file's stored order, so such models answered worse than the same model as safetensors; safetensors loading and non-llama architectures were never affected; 0.67.0 restores the order. What was run: the pre-fix code on the CPU (a test that failed before the fix). What was read: the source of the 28 published `fuel-transformers` versions from 0.19.1 to 0.66.0, none of which has the row restore; those versions were not run.
 - **Not run (the lane's words):** no real checkpoint, no CUDA or Vulkan. Other architecture loaders (SmolLM3 and others) were not checked.
 
 ## v0.66.0 - 2026-12-03 (PM-allocated; **BREAKING**: `fuel-datasets` public items now name `fuel_hub` types where they named `hf_hub` types; written by pm-assist from the PR body)
