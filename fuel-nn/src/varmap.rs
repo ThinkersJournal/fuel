@@ -98,7 +98,9 @@ impl VarMap {
                 view.map(|v| (name.clone(), v))
             })
             .collect::<Result<Vec<_>>>()?;
-        safetensors::tensor::serialize_to_file(views, None, path.as_ref())
+        let bytes = safetensors::tensor::serialize(views, None)
+            .map_err(|e| fuel_ir::error::Error::Msg(format!("VarMap::save: {e}")).bt())?;
+        fuel_ir::atomic_file::write_atomic(path.as_ref(), &bytes)
             .map_err(|e| fuel_ir::error::Error::Msg(format!("VarMap::save: {e}")).bt())?;
         Ok(())
     }

@@ -964,16 +964,12 @@ pub struct ProfileReport {
 
 #[cfg(feature = "serde")]
 impl ProfileReport {
-    /// Atomic write to `path` as JSON (sibling `.tmp` + rename).
+    /// Atomic write to `path` as JSON, via [`crate::atomic_file::write_atomic`].
     pub fn save(&self, path: &std::path::Path) -> crate::Result<()> {
         let json = serde_json::to_vec_pretty(self)
             .map_err(|e| crate::Error::Msg(format!("judge: JSON encode failed: {e}")))?;
-        let tmp = path.with_extension("tmp");
-        std::fs::write(&tmp, &json)
-            .map_err(|e| crate::Error::Msg(format!("judge: write {tmp:?} failed: {e}")))?;
-        std::fs::rename(&tmp, path).map_err(|e| {
-            crate::Error::Msg(format!("judge: rename {tmp:?} → {path:?} failed: {e}"))
-        })?;
+        crate::atomic_file::write_atomic(path, &json)
+            .map_err(|e| crate::Error::Msg(format!("judge: write {path:?} failed: {e}")))?;
         Ok(())
     }
 

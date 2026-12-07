@@ -215,18 +215,12 @@ impl BandwidthMatrix {
         }
     }
 
-    /// Atomic JSON write (sibling `.tmp` + rename).
+    /// Atomic JSON write, via [`fuel_ir::atomic_file::write_atomic`].
     pub fn save(&self, path: &Path) -> Result<()> {
         let json = serde_json::to_vec_pretty(self)
             .map_err(|e| fuel_ir::Error::Msg(format!("transfer_cost: JSON encode failed: {e}")))?;
-        let tmp = path.with_extension("tmp");
-        std::fs::write(&tmp, &json).map_err(|e| {
-            fuel_ir::Error::Msg(format!("transfer_cost: write {tmp:?} failed: {e}"))
-        })?;
-        std::fs::rename(&tmp, path).map_err(|e| {
-            fuel_ir::Error::Msg(format!(
-                "transfer_cost: rename {tmp:?} → {path:?} failed: {e}"
-            ))
+        fuel_ir::atomic_file::write_atomic(path, &json).map_err(|e| {
+            fuel_ir::Error::Msg(format!("transfer_cost: write {path:?} failed: {e}"))
         })?;
         Ok(())
     }

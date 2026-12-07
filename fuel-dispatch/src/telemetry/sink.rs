@@ -50,7 +50,7 @@
 //! never `panic!`s.
 
 use std::collections::HashMap;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use super::impl_id::ImplId;
 use super::record::{Candidate, DispatchRecord, HwStamp, MissRecord};
@@ -274,12 +274,7 @@ fn write_jsonl<T: serde::Serialize>(path: &Path, records: &[T]) -> std::io::Resu
         body.push_str(&line);
         body.push('\n');
     }
-    // Atomic write: stage to a sibling tmp file, then rename over the target
-    // (atomic on the same directory / filesystem).
-    let mut tmp: PathBuf = path.to_path_buf();
-    tmp.as_mut_os_string().push(".tmp");
-    std::fs::write(&tmp, body.as_bytes())?;
-    std::fs::rename(&tmp, path)?;
+    fuel_ir::atomic_file::write_atomic(path, body.as_bytes())?;
     Ok(records.len())
 }
 

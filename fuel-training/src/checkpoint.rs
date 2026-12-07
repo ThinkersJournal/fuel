@@ -96,9 +96,10 @@ impl Checkpoint {
         let meta_json = serde_json::to_string_pretty(self).map_err(|e| {
             fuel::Error::Msg(format!("Checkpoint::save: serialize metadata: {e}")).bt()
         })?;
-        std::fs::write(dir.join("metadata.json"), meta_json).map_err(|e| {
-            fuel::Error::Msg(format!("Checkpoint::save: write metadata.json: {e}")).bt()
-        })?;
+        fuel_ir::atomic_file::write_atomic(&dir.join("metadata.json"), meta_json.as_bytes())
+            .map_err(|e| {
+                fuel::Error::Msg(format!("Checkpoint::save: write metadata.json: {e}")).bt()
+            })?;
         Ok(())
     }
 
