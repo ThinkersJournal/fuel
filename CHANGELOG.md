@@ -3,6 +3,11 @@ This documents the main changes to the `fuel` workspace.
 
 > **0.42.0 is not a `main` version.** It is reserved for a seam-only crates.io release (`fuel-kernel-seam-types` and `fuel-kernel-seam` on `unpopped-vocab` ^0.43.2) cut from the branch `seam-vocab-043`. Versions on `main` go 0.41.x, then 0.43.0 (the vocabulary bump); do not stamp 0.42.0 on `main`.
 
+## v0.82.0 - 2026-12-07 (PM-allocated; **BREAKING**: baracuda, vulkane and onemkl types appear in public items; written by pm-assist from the PR body)
+
+- **Dependencies (BREAKING):** baracuda alpha.255 to alpha.256, vulkane 0.40 to 0.42, onemkl 0.8 to 0.9, aocl-blas/aocl-types 0.6 to 0.9, windows-sys 0.61 to 0.101, byteorder 1.5.1, zip 9.9; lock: unpopped 0.75.9, serde_json 1.0.157 (RUSTSEC-2026-0649, RUSTSEC-2026-0650).
+- New public item `fuel_ir::atomic_file::write_atomic`, used by the report, telemetry and checkpoint writers, including `VarMap::save`.
+
 ## v0.81.1 - 2026-12-07 (PM-allocated; not breaking: new `Tensor::matmul_k_split`, run-versus-read rewording; written by pm-assist from the PR body)
 
 - **Row 172 item 4 (wiring):** `Tensor::matmul_k_split(&other, k_slices)`, a matmul over a caller-stated split of K, built from slice, matmul and add (partials added in ascending slice order). The count is the caller's and is refused at build time unless it divides K; more than one slice may change the bits against the unsplit matmul.
