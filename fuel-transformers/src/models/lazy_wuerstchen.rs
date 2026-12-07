@@ -895,6 +895,31 @@ impl PaellaVqModel {
     /// `[1, out_channels, h_lat * upscale, w_lat * upscale]` where
     /// `upscale = 2 * 2^(n_levels - 1)` (the *2 is the final pixel-shuffle).
     pub fn decode(&self, latents: &Tensor) -> fuel_ir::error::Result<Tensor> {
+        let (h, w) = self.check_latents(latents)?;
+        let levels = &self.config.paella_levels;
+        // up_in 1×1 conv.
+        let mut x = conv_1x1(
+            latents,
+            &self.weights.up_in_w,
+            &self.weights.up_in_b,
+            self.config.paella_latent_channels,
+            levels[0],
+        )?;
+        let (mut h, mut w) = (h, w);
+        for (i, lw) in self.weights.up_levels.iter().enumerate() {
+            for rb in &lw.res_blocks {
+                x = apply_paella_mixing_res(&x, rb, h, w)?;
+            }
+            if let (Some(uw), Some(ub)) = (&lw.upsample_w, &lw.upsample_b) {
+                (h, w) = (h * 2, w * 2);
+                x = paella_upsample(&x, uw, ub, levels[i], levels[i + 1], h, w)?;
+            }
+        }
+        self.out_block(&x, h, w)
+    }
+
+    /// Check the latent shape and return its `(h, w)`.
+    fn check_latents(&self, latents: &Tensor) -> fuel_ir::error::Result<(usize, usize)> {
         let cfg = &self.config;
         let dims = latents.shape().dims().to_vec();
         if dims.len() != 4 {
@@ -910,52 +935,52 @@ impl PaellaVqModel {
             ))
             .bt());
         }
-        let (mut h, mut w) = (dims[2], dims[3]);
-        // up_in 1×1 conv.
-        let levels = &cfg.paella_levels;
-        let in_w = latents.const_f32_like(
-            self.weights.up_in_w.clone(),
-            Shape::from_dims(&[levels[0], cfg.paella_latent_channels, 1, 1]),
-        )?;
-        let in_b =
-            latents.const_f32_like(self.weights.up_in_b.clone(), Shape::from_dims(&[levels[0]]))?;
-        let mut x = latents.conv2d(&in_w, Some(&in_b), (1, 1), (0, 0), 1)?;
-        for (i, lw) in self.weights.up_levels.iter().enumerate() {
-            let c_lvl = levels[i];
-            for rb in &lw.res_blocks {
-                x = apply_paella_mixing_res(&x, rb, h, w)?;
-            }
-            if let (Some(uw), Some(ub)) = (&lw.upsample_w, &lw.upsample_b) {
-                let next = levels[i + 1];
-                let uw_t =
-                    latents.const_f32_like(uw.clone(), Shape::from_dims(&[c_lvl, next, 4, 4]))?;
-                let x_t = x.conv_transpose2d(&uw_t, (2, 2), (1, 1), (0, 0), (1, 1), 1)?;
-                let new_h = h * 2;
-                let new_w = w * 2;
-                let bias = latents
-                    .const_f32_like(ub.clone(), Shape::from_dims(&[next]))?
-                    .reshape(Shape::from_dims(&[1, next, 1, 1]))?
-                    .broadcast_to(Shape::from_dims(&[1, next, new_h, new_w]))?;
-                x = x_t.add(&bias)?;
-                h = new_h;
-                w = new_w;
-            }
-        }
-        // out_block: 1×1 conv → pixel_shuffle by 2.
-        let last_c = *levels.last().ok_or_else(|| {
+        Ok((dims[2], dims[3]))
+    }
+
+    /// out_block: 1×1 conv → pixel_shuffle by 2 → tanh.
+    fn out_block(&self, x: &Tensor, h: usize, w: usize) -> fuel_ir::error::Result<Tensor> {
+        let last_c = *self.config.paella_levels.last().ok_or_else(|| {
             fuel_ir::Error::Msg("wuerstchen: levels must not be empty".to_string())
         })?;
-        let oc = cfg.paella_out_channels;
-        let ow = latents.const_f32_like(
-            self.weights.out_w.clone(),
-            Shape::from_dims(&[oc * 4, last_c, 1, 1]),
-        )?;
-        let ob = latents.const_f32_like(self.weights.out_b.clone(), Shape::from_dims(&[oc * 4]))?;
-        let out = x.conv2d(&ow, Some(&ob), (1, 1), (0, 0), 1)?;
-        let out = pixel_shuffle(&out, oc * 4, h, w, 2)?;
+        let oc4 = self.config.paella_out_channels * 4;
+        let out = conv_1x1(x, &self.weights.out_w, &self.weights.out_b, last_c, oc4)?;
+        let out = pixel_shuffle(&out, oc4, h, w, 2)?;
         // Final tanh: bring into [-1, 1] (matches Paella's reference output range).
         Ok(out.tanh())
     }
+}
+
+/// 1×1 conv with bias, `c_in` → `c_out`.
+fn conv_1x1(
+    x: &Tensor,
+    w: &Arc<[f32]>,
+    b: &Arc<[f32]>,
+    c_in: usize,
+    c_out: usize,
+) -> fuel_ir::error::Result<Tensor> {
+    let w_t = x.const_f32_like(w.clone(), Shape::from_dims(&[c_out, c_in, 1, 1]))?;
+    let b_t = x.const_f32_like(b.clone(), Shape::from_dims(&[c_out]))?;
+    x.conv2d(&w_t, Some(&b_t), (1, 1), (0, 0), 1)
+}
+
+/// 4×4 stride-2 conv-transpose to `[1, c_out, h_out, w_out]`, plus bias.
+fn paella_upsample(
+    x: &Tensor,
+    uw: &Arc<[f32]>,
+    ub: &Arc<[f32]>,
+    c_in: usize,
+    c_out: usize,
+    h_out: usize,
+    w_out: usize,
+) -> fuel_ir::error::Result<Tensor> {
+    let uw_t = x.const_f32_like(uw.clone(), Shape::from_dims(&[c_in, c_out, 4, 4]))?;
+    let x_t = x.conv_transpose2d(&uw_t, (2, 2), (1, 1), (0, 0), (1, 1), 1)?;
+    let bias = x
+        .const_f32_like(ub.clone(), Shape::from_dims(&[c_out]))?
+        .reshape(Shape::from_dims(&[1, c_out, 1, 1]))?
+        .broadcast_to(Shape::from_dims(&[1, c_out, h_out, w_out]))?;
+    x_t.add(&bias)
 }
 
 /// Apply one Paella MixingResidualBlock.
@@ -1932,6 +1957,40 @@ mod tests {
         ));
         std::fs::write(&path, bytes_out).unwrap();
         path
+    }
+
+    /// Pins the Paella decoder's values, biases included.
+    #[test]
+    fn paella_decode_values() {
+        let cfg = WuerstchenConfig::tiny();
+        assert!(cfg.paella_levels.len() > 1, "need an upsample level");
+        let mut weights = make_paella_weights(&cfg);
+        let bias = |n: usize| -> Arc<[f32]> { (0..n).map(|i| 0.01 * i as f32 - 0.02).collect() };
+        weights.up_in_b = bias(weights.up_in_b.len());
+        weights.out_b = bias(weights.out_b.len());
+        for l in &mut weights.up_levels {
+            l.upsample_b = l.upsample_b.as_ref().map(|b| bias(b.len()));
+        }
+        let model = PaellaVqModel {
+            config: cfg.clone(),
+            weights,
+        };
+        let n = cfg.paella_latent_channels * 4 * 4;
+        let data: Vec<f32> = (0..n).map(|i| (i % 7) as f32 * 0.3 - 0.9).collect();
+        let shape = Shape::from_dims(&[1, cfg.paella_latent_channels, 4, 4]);
+        let latents = Tensor::from_f32(data, shape, &dev()).unwrap();
+        let out = model.decode(&latents).unwrap().realize_f32();
+        // Position-weighted sum too, so a permutation moves it.
+        let got = out
+            .iter()
+            .enumerate()
+            .fold([0.0_f64; 2], |[a, b], (i, &x)| {
+                [a + f64::from(x), b + f64::from(x) * (i % 97) as f64]
+            });
+        let want = [25.872418140643276_f64, 1330.4186012597056];
+        for (g, w) in got.iter().zip(want) {
+            assert!((g - w).abs() <= 1e-4 * w.abs(), "got {got:?}");
+        }
     }
 
     /// Load round-trip for `PriorWeights`. Synthesizes a safetensors file
