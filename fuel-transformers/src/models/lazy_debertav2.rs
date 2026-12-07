@@ -1017,25 +1017,39 @@ impl DebertaV2MaskedLMWeights {
 // ---- Tests -----------------------------------------------------------------
 
 #[cfg(test)]
+fn legacy_opt_usize(v: &serde_json::Value, key: &str) -> Option<usize> {
+    v.get(key).and_then(|x| x.as_u64()).map(|x| x as usize)
+}
+
+#[cfg(test)]
+fn legacy_usize(v: &serde_json::Value, key: &str) -> fuel_ir::error::Result<usize> {
+    legacy_opt_usize(v, key).ok_or_else(|| {
+        fuel_ir::error::Error::Msg(format!(
+            "deberta-v2 config.json: missing/invalid field {key:?}",
+        ))
+        .bt()
+    })
+}
+
+/// HF ships -1 to mean "use max_position_embeddings"; accept that.
+#[cfg(test)]
+fn legacy_max_relative_positions(v: &serde_json::Value, fallback: usize) -> usize {
+    match v.get("max_relative_positions").and_then(|x| x.as_i64()) {
+        Some(n) if n >= 1 => n as usize,
+        _ => fallback,
+    }
+}
+
+#[cfg(test)]
 impl DebertaV2Config {
     /// The hand-rolled parser this type used before the `serde` split, kept
-    /// verbatim and test-only as the differential's oracle.
+    /// test-only as the differential's oracle.
     pub(crate) fn from_hf_json_str_legacy(s: &str) -> fuel_ir::error::Result<Self> {
         let v: serde_json::Value = serde_json::from_str(s).map_err(|e| {
             fuel_ir::error::Error::Msg(format!("parsing deberta-v2 config.json: {e}")).bt()
         })?;
 
-        let get_usize = |key: &str| -> fuel_ir::error::Result<usize> {
-            v.get(key)
-                .and_then(|x| x.as_u64())
-                .map(|x| x as usize)
-                .ok_or_else(|| {
-                    fuel_ir::error::Error::Msg(format!(
-                        "deberta-v2 config.json: missing/invalid field {key:?}",
-                    ))
-                    .bt()
-                })
-        };
+        let get_usize = |key: &str| legacy_usize(&v, key);
 
         let vocab_size = get_usize("vocab_size")?;
         let hidden_size = get_usize("hidden_size")?;
@@ -1048,17 +1062,8 @@ impl DebertaV2Config {
             .get("layer_norm_eps")
             .and_then(|x| x.as_f64())
             .unwrap_or(1e-7);
-        let position_buckets = v
-            .get("position_buckets")
-            .and_then(|x| x.as_u64())
-            .map(|x| x as usize)
-            .unwrap_or(256);
-        // HF ships -1 to mean "use max_position_embeddings"; accept that.
-        let max_relative_positions = match v.get("max_relative_positions").and_then(|x| x.as_i64())
-        {
-            Some(n) if n >= 1 => n as usize,
-            _ => max_position_embeddings,
-        };
+        let position_buckets = legacy_opt_usize(&v, "position_buckets").unwrap_or(256);
+        let max_relative_positions = legacy_max_relative_positions(&v, max_position_embeddings);
 
         let id2label = parse_id2label(v.get("id2label"));
 

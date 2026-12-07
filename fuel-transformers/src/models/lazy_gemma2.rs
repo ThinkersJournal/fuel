@@ -556,42 +556,8 @@ impl Gemma2Model {
             .map_err(|e| fuel_ir::error::Error::Msg(format!("hf-hub api init: {e}")))?;
         let repo = api.model(repo_id.to_string());
 
-        let config_path = repo
-            .get("config.json")
-            .map_err(|e| fuel_ir::error::Error::Msg(format!("hf-hub config.json: {e}")))?;
-        let config_str = std::fs::read_to_string(&config_path)?;
-        let config = Gemma2Config::from_hf_json_str(&config_str)?;
-
-        let weight_paths: Vec<std::path::PathBuf> =
-            match repo.get("model.safetensors.index.json") {
-                Ok(index_path) => {
-                    let index_str = std::fs::read_to_string(&index_path)?;
-                    let index: serde_json::Value = serde_json::from_str(&index_str)
-                        .map_err(|e| fuel_ir::error::Error::Msg(format!("parsing index: {e}")))?;
-                    let weight_map = index
-                        .get("weight_map")
-                        .and_then(|x| x.as_object())
-                        .ok_or_else(|| {
-                            fuel_ir::error::Error::Msg("index: missing weight_map".into())
-                        })?;
-                    let mut unique = std::collections::HashSet::new();
-                    for v in weight_map.values() {
-                        if let Some(s) = v.as_str() {
-                            unique.insert(s.to_string());
-                        }
-                    }
-                    let mut paths = Vec::new();
-                    for name in &unique {
-                        paths.push(repo.get(name).map_err(|e| {
-                            fuel_ir::error::Error::Msg(format!("hf-hub {name}: {e}"))
-                        })?);
-                    }
-                    paths
-                }
-                Err(_) => vec![repo.get("model.safetensors").map_err(|e| {
-                    fuel_ir::error::Error::Msg(format!("hf-hub model.safetensors: {e}"))
-                })?],
-            };
+        let config = hub_config(&repo)?;
+        let weight_paths = hub_weight_paths(&repo)?;
 
         let st = unsafe { fuel_formats::safetensors::MmapedSafetensors::multi(&weight_paths) }?;
         let weights = Gemma2Weights::load_from_mmapped(&st, &config)?;
@@ -600,25 +566,70 @@ impl Gemma2Model {
     }
 }
 
+/// Fetch and parse the repo's `config.json`.
+fn hub_config(repo: &fuel_hub::api::sync::ApiRepo) -> fuel_ir::error::Result<Gemma2Config> {
+    let config_path = repo
+        .get("config.json")
+        .map_err(|e| fuel_ir::error::Error::Msg(format!("hf-hub config.json: {e}")))?;
+    let config_str = std::fs::read_to_string(&config_path)?;
+    Gemma2Config::from_hf_json_str(&config_str)
+}
+
+/// Fetch the safetensors weight files: every shard the index names, or the
+/// single `model.safetensors` when the repo has no index.
+fn hub_weight_paths(
+    repo: &fuel_hub::api::sync::ApiRepo,
+) -> fuel_ir::error::Result<Vec<std::path::PathBuf>> {
+    let fetch = |name: &str| {
+        repo.get(name)
+            .map_err(|e| fuel_ir::error::Error::Msg(format!("hf-hub {name}: {e}")))
+    };
+    let Ok(index_path) = repo.get("model.safetensors.index.json") else {
+        return Ok(vec![fetch("model.safetensors")?]);
+    };
+    let index_str = std::fs::read_to_string(&index_path)?;
+    shard_names(&index_str)?
+        .iter()
+        .map(|name| fetch(name))
+        .collect()
+}
+
+/// The distinct shard file names in a `model.safetensors.index.json`.
+fn shard_names(index_str: &str) -> fuel_ir::error::Result<std::collections::HashSet<String>> {
+    let index: serde_json::Value = serde_json::from_str(index_str)
+        .map_err(|e| fuel_ir::error::Error::Msg(format!("parsing index: {e}")))?;
+    let weight_map = index
+        .get("weight_map")
+        .and_then(|x| x.as_object())
+        .ok_or_else(|| fuel_ir::error::Error::Msg("index: missing weight_map".into()))?;
+    Ok(weight_map
+        .values()
+        .filter_map(|v| v.as_str().map(str::to_string))
+        .collect())
+}
+
+#[cfg(test)]
+fn legacy_usize(v: &serde_json::Value, key: &str) -> fuel_ir::error::Result<usize> {
+    legacy_opt_usize(v, key).ok_or_else(|| {
+        fuel_ir::error::Error::Msg(format!("Gemma2 config.json: missing/invalid {key:?}"))
+    })
+}
+
+#[cfg(test)]
+fn legacy_opt_usize(v: &serde_json::Value, key: &str) -> Option<usize> {
+    v.get(key).and_then(|x| x.as_u64()).map(|x| x as usize)
+}
+
 #[cfg(test)]
 impl Gemma2Config {
     /// The hand-rolled parser this type used before the `serde` split, kept
-    /// verbatim and test-only as the differential's oracle. A differential
+    /// test-only as the differential's oracle. A differential
     /// that ran once proves the paths agreed at ONE commit; one that keeps
     /// running proves they still do.
     pub(crate) fn from_hf_json_str_legacy(json: &str) -> fuel_ir::error::Result<Self> {
         let v: serde_json::Value = serde_json::from_str(json)
             .map_err(|e| fuel_ir::error::Error::Msg(format!("parsing Gemma2 config.json: {e}")))?;
-        let get_usize = |key: &str| -> fuel_ir::error::Result<usize> {
-            v.get(key)
-                .and_then(|x| x.as_u64())
-                .map(|x| x as usize)
-                .ok_or_else(|| {
-                    fuel_ir::error::Error::Msg(format!(
-                        "Gemma2 config.json: missing/invalid {key:?}"
-                    ))
-                })
-        };
+        let get_usize = |key: &str| legacy_usize(&v, key);
         let get_f64 = |key: &str| -> Option<f64> { v.get(key).and_then(|x| x.as_f64()) };
         let get_bool = |key: &str| -> Option<bool> { v.get(key).and_then(|x| x.as_bool()) };
 
@@ -626,27 +637,18 @@ impl Gemma2Config {
         let hidden_size = get_usize("hidden_size")?;
         let num_hidden_layers = get_usize("num_hidden_layers")?;
         let num_attention_heads = get_usize("num_attention_heads")?;
-        let num_key_value_heads = v
-            .get("num_key_value_heads")
-            .and_then(|x| x.as_u64())
-            .map(|x| x as usize)
-            .unwrap_or(num_attention_heads);
+        let num_key_value_heads =
+            legacy_opt_usize(&v, "num_key_value_heads").unwrap_or(num_attention_heads);
         let intermediate_size = get_usize("intermediate_size")?;
-        let head_dim = v
-            .get("head_dim")
-            .and_then(|x| x.as_u64())
-            .map(|x| x as usize)
-            .unwrap_or(hidden_size / num_attention_heads);
+        let head_dim =
+            legacy_opt_usize(&v, "head_dim").unwrap_or(hidden_size / num_attention_heads);
         let rms_norm_eps = get_f64("rms_norm_eps").unwrap_or(1e-6);
         let rope_theta = get_f64("rope_theta").unwrap_or(10000.0);
         let attention_bias = get_bool("attention_bias").unwrap_or(false);
         let max_position_embeddings = get_usize("max_position_embeddings")?;
         let attn_logit_softcapping = get_f64("attn_logit_softcapping");
         let final_logit_softcapping = get_f64("final_logit_softcapping");
-        let sliding_window = v
-            .get("sliding_window")
-            .and_then(|x| x.as_u64())
-            .map(|x| x as usize);
+        let sliding_window = legacy_opt_usize(&v, "sliding_window");
 
         Ok(Self {
             vocab_size,
@@ -670,6 +672,16 @@ impl Gemma2Config {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn shard_names_are_distinct_and_a_missing_weight_map_is_an_error() {
+        let names = shard_names(r#"{"weight_map":{"a":"s1","b":"s2","c":"s1"}}"#).unwrap();
+        let mut names: Vec<_> = names.into_iter().collect();
+        names.sort();
+        assert_eq!(names, ["s1", "s2"]);
+        let e = shard_names("{}").unwrap_err();
+        assert!(e.to_string().contains("index: missing weight_map"), "{e}");
+    }
 
     fn vec_of(n: usize, next: &mut dyn FnMut() -> f32) -> Arc<[f32]> {
         Arc::from((0..n).map(|_| next()).collect::<Vec<_>>())

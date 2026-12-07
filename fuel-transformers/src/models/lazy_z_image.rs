@@ -1187,27 +1187,18 @@ fn vae_spatial_attention(
 }
 
 impl AutoEncoderKL {
-    /// Encode RGB image `(1, 3, H, W)` -> latent `(1, latent_ch, H/8, W/8)`.
-    /// Returns the mean of the diagonal-Gaussian (sample = false), then
-    /// applies the scale/shift convention `(z - shift) * scale`.
-    pub fn encode(&self, x: &Tensor) -> fuel_ir::error::Result<Tensor> {
+    /// The encoder's down blocks. Returns the features with their channel
+    /// count and spatial size.
+    fn encoder_down(
+        &self,
+        mut feat: Tensor,
+        mut c: usize,
+        mut h: usize,
+        mut wd: usize,
+    ) -> fuel_ir::error::Result<(Tensor, usize, usize, usize)> {
         let cfg = &self.config;
-        let w = &self.weights;
-        let dims = x.shape().dims().to_vec();
-        let (mut h, mut wd) = (dims[2], dims[3]);
-        let lc = cfg.latent_channels;
-
-        let mut feat = conv2d_k3_s1_p1(
-            x,
-            &w.enc_conv_in_w,
-            &w.enc_conv_in_b,
-            cfg.in_channels,
-            cfg.block_out_channels[0],
-        )?;
-        let mut c = cfg.block_out_channels[0];
-
         for (i, &out_c) in cfg.block_out_channels.iter().enumerate() {
-            let block = &w.enc_down_blocks[i];
+            let block = &self.weights.enc_down_blocks[i];
             for (ri, rb) in block.resnets.iter().enumerate() {
                 let in_c = if ri == 0 { c } else { out_c };
                 feat = vae_resnet(&feat, rb, cfg, in_c, out_c, h, wd)?;
@@ -1219,11 +1210,60 @@ impl AutoEncoderKL {
                 wd /= 2;
             }
         }
+        Ok((feat, c, h, wd))
+    }
+
+    /// The decoder's up blocks; same return shape as [`Self::encoder_down`].
+    fn decoder_up(
+        &self,
+        mut feat: Tensor,
+        mut c: usize,
+        mut h: usize,
+        mut wd: usize,
+    ) -> fuel_ir::error::Result<(Tensor, usize, usize, usize)> {
+        let cfg = &self.config;
+        let reversed: Vec<usize> = cfg.block_out_channels.iter().rev().cloned().collect();
+        for (si, block) in self.weights.dec_up_blocks.iter().enumerate() {
+            let out_c = reversed[si];
+            for (ri, rb) in block.resnets.iter().enumerate() {
+                let in_c = if ri == 0 { c } else { out_c };
+                feat = vae_resnet(&feat, rb, cfg, in_c, out_c, h, wd)?;
+            }
+            c = out_c;
+            if let Some((uw, ub)) = &block.upsample_conv {
+                feat = upsample_nearest_2x(&feat, c, h, wd)?;
+                h *= 2;
+                wd *= 2;
+                feat = conv2d_k3_s1_p1(&feat, uw, ub, c, c)?;
+            }
+        }
+        Ok((feat, c, h, wd))
+    }
+
+    /// Encode RGB image `(1, 3, H, W)` -> latent `(1, latent_ch, H/8, W/8)`.
+    /// Returns the mean of the diagonal-Gaussian (sample = false), then
+    /// applies the scale/shift convention `(z - shift) * scale`.
+    pub fn encode(&self, x: &Tensor) -> fuel_ir::error::Result<Tensor> {
+        let cfg = &self.config;
+        let w = &self.weights;
+        let dims = x.shape().dims().to_vec();
+        let (h, wd) = (dims[2], dims[3]);
+        let lc = cfg.latent_channels;
+
+        let feat = conv2d_k3_s1_p1(
+            x,
+            &w.enc_conv_in_w,
+            &w.enc_conv_in_b,
+            cfg.in_channels,
+            cfg.block_out_channels[0],
+        )?;
+        let c = cfg.block_out_channels[0];
+        let (feat, c, h, wd) = self.encoder_down(feat, c, h, wd)?;
 
         // Mid block.
-        feat = vae_resnet(&feat, &w.enc_mid_resnet_1, cfg, c, c, h, wd)?;
-        feat = vae_spatial_attention(&feat, &w.enc_mid_attn, cfg, c, h, wd)?;
-        feat = vae_resnet(&feat, &w.enc_mid_resnet_2, cfg, c, c, h, wd)?;
+        let feat = vae_resnet(&feat, &w.enc_mid_resnet_1, cfg, c, c, h, wd)?;
+        let feat = vae_spatial_attention(&feat, &w.enc_mid_attn, cfg, c, h, wd)?;
+        let feat = vae_resnet(&feat, &w.enc_mid_resnet_2, cfg, c, c, h, wd)?;
 
         // conv_norm_out -> SiLU -> conv_out (-> 2*latent_channels).
         let feat = vae_group_norm(
@@ -1252,7 +1292,7 @@ impl AutoEncoderKL {
         let cfg = &self.config;
         let w = &self.weights;
         let dims = z.shape().dims().to_vec();
-        let (mut h, mut wd) = (dims[2], dims[3]);
+        let (h, wd) = (dims[2], dims[3]);
 
         // (z / scale + shift).
         let z = z
@@ -1262,7 +1302,7 @@ impl AutoEncoderKL {
         let d_mid = *cfg.block_out_channels.last().ok_or_else(|| {
             fuel_ir::Error::Msg("z-image VAE: block_out_channels must not be empty".to_string())
         })?;
-        let mut feat = conv2d_k3_s1_p1(
+        let feat = conv2d_k3_s1_p1(
             &z,
             &w.dec_conv_in_w,
             &w.dec_conv_in_b,
@@ -1270,26 +1310,11 @@ impl AutoEncoderKL {
             d_mid,
         )?;
 
-        feat = vae_resnet(&feat, &w.dec_mid_resnet_1, cfg, d_mid, d_mid, h, wd)?;
-        feat = vae_spatial_attention(&feat, &w.dec_mid_attn, cfg, d_mid, h, wd)?;
-        feat = vae_resnet(&feat, &w.dec_mid_resnet_2, cfg, d_mid, d_mid, h, wd)?;
+        let feat = vae_resnet(&feat, &w.dec_mid_resnet_1, cfg, d_mid, d_mid, h, wd)?;
+        let feat = vae_spatial_attention(&feat, &w.dec_mid_attn, cfg, d_mid, h, wd)?;
+        let feat = vae_resnet(&feat, &w.dec_mid_resnet_2, cfg, d_mid, d_mid, h, wd)?;
 
-        let reversed: Vec<usize> = cfg.block_out_channels.iter().rev().cloned().collect();
-        let mut c = d_mid;
-        for (si, block) in w.dec_up_blocks.iter().enumerate() {
-            let out_c = reversed[si];
-            for (ri, rb) in block.resnets.iter().enumerate() {
-                let in_c = if ri == 0 { c } else { out_c };
-                feat = vae_resnet(&feat, rb, cfg, in_c, out_c, h, wd)?;
-            }
-            c = out_c;
-            if let Some((uw, ub)) = &block.upsample_conv {
-                feat = upsample_nearest_2x(&feat, c, h, wd)?;
-                h *= 2;
-                wd *= 2;
-                feat = conv2d_k3_s1_p1(&feat, uw, ub, c, c)?;
-            }
-        }
+        let (feat, c, h, wd) = self.decoder_up(feat, d_mid, h, wd)?;
 
         let feat = vae_group_norm(
             &feat,
@@ -2397,6 +2422,36 @@ mod tests {
         assert_eq!(img.shape().dims(), &[1, cfg.out_channels, h, w]);
         let flat = img.realize_f32();
         assert!(flat.iter().all(|v| v.is_finite()), "non-finite VAE output");
+    }
+
+    /// Pins encode and decode values, with a non-identity scale/shift.
+    #[test]
+    fn vae_values_tiny() {
+        let mut cfg = tiny_vae_cfg();
+        cfg.scaling_factor = 1.5;
+        cfg.shift_factor = 0.1;
+        let vae = AutoEncoderKL {
+            weights: tiny_vae_weights(&cfg),
+            config: cfg.clone(),
+        };
+        let data: Vec<f32> = (0..cfg.in_channels * 16)
+            .map(|i| (i % 7) as f32 * 0.2 - 0.6)
+            .collect();
+        let shape = Shape::from_dims(&[1, cfg.in_channels, 4, 4]);
+        let x = Tensor::from_f32(data, shape, &fuel_tensor::Device::cpu()).unwrap();
+        let latent = vae.encode(&x).unwrap();
+        let mut out = latent.realize_f32();
+        out.extend(vae.decode(&latent).unwrap().realize_f32());
+        let got = out
+            .iter()
+            .enumerate()
+            .fold([0.0_f64; 2], |[a, b], (i, &x)| {
+                [a + f64::from(x), b + f64::from(x) * (i % 97) as f64]
+            });
+        let want = [-2.1937165670096874_f64, -44.22163715586066];
+        for (g, w) in got.iter().zip(want) {
+            assert!((g - w).abs() <= 1e-4 * w.abs(), "got {got:?}");
+        }
     }
 
     // ------ Scheduler -----------------------------------------------------
