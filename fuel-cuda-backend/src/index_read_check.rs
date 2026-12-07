@@ -1,14 +1,11 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 //! The typed decline for out-of-range CUDA index READS (`index_select`, `gather`; GAP-415).
 //!
-//! The copy kernels skip an out-of-range index and cannot raise. The executor owns one
-//! [`IndexReadChecks`] per run, notes every index buffer it hands to such a kernel, and calls
-//! [`IndexReadChecks::check`] before any result leaves the run. Each note enqueues a device-side
-//! count (no host sync); `check` drains the stream and reports the first offending index.
+//! The copy kernels skip an out-of-range index and cannot raise. The CUDA `index_select` and
+//! `gather` dispatch wrappers call [`check_launched`] after each launch: it enqueues a
+//! device-side count, drains the stream and reports the first offending index.
 //!
-//! A direct dispatch-table call to `index_select` or `gather` takes indices that are already
-//! in range. A direct caller who wants them checked runs this itself: `note`, then `check`
-//! before reading the result.
+//! Inside a graph capture a sync is not allowed, so a captured replay is not checked.
 
 use std::ffi::c_void;
 
@@ -20,6 +17,22 @@ use crate::CudaDevice;
 use crate::baracuda::status::check as status_check;
 use crate::byte_storage::CudaStorageBytes;
 use crate::error::WrapErr;
+
+/// Check one index read that has just been launched: the first `numel` U32 values of `index`
+/// against `bound`. Does nothing while this thread is capturing a run.
+pub fn check_launched(
+    op: &'static str,
+    index: &CudaStorageBytes,
+    numel: usize,
+    bound: usize,
+) -> Result<()> {
+    if crate::capture::thread_is_capturing() {
+        return Ok(());
+    }
+    let mut reads = IndexReadChecks::default();
+    reads.note(op, index, numel, bound)?;
+    reads.check()
+}
 
 struct Noted {
     op: &'static str,
@@ -34,7 +47,7 @@ struct PerDevice {
     noted: Vec<Noted>,
 }
 
-/// The index reads of one run that have not been checked yet.
+/// Index reads that have been counted on the device and not checked yet.
 #[derive(Default)]
 pub struct IndexReadChecks {
     devices: Vec<PerDevice>,

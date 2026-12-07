@@ -347,83 +347,71 @@ fn cuda_half_index_add_accumulates_duplicates_and_oob_is_measured() {
     assert!(bad.is_empty(), "{bad:?}");
 }
 
-/// Out-of-range `IndexSelect` and `Gather` READS on CUDA (GAP-415). KNOWN DIVERGENCE pin: KISS-OPS-6.11-0015
-/// wants a typed decline for `index_select`; baracuda's kernels skip the lane (bounds check in the kernel, so
-/// nothing is read out of bounds) and the call returns Ok. What the caller then sees differs by op: `index_select`
-/// leaves the output lane as it was, `gather` shows 0 (its wrapper computes into a zeroed buffer). The output is
-/// pre-filled with a sentinel so the two, and a clamp, are distinguishable.
+/// Direct dispatch-table `IndexSelect` and `Gather` calls on CUDA with an out-of-range index return
+/// `InvalidIndex` (GAP-415), as the graph path does. The in-range twin of each is the control, and the
+/// same call inside a graph capture (where no sync is allowed) must still record.
 #[test]
-fn cuda_index_select_and_gather_oob_read_leaves_the_lane_known_divergence() {
+fn cuda_direct_index_reads_decline_out_of_range() {
     fuel_test_support::require_gpu_run_lock();
     let dev = CudaDevice::new(0).expect("cuda device (a missing device is a failure)");
     let t = table();
-    let mut bad = Vec::new();
     let mut ran = 0usize;
     for dt in [DType::F32, DType::F16, DType::BF16] {
-        let enc_any = |v: &[f32]| -> Vec<u8> {
-            match dt {
-                DType::F32 => v.iter().flat_map(|x| x.to_le_bytes()).collect(),
-                _ => enc(dt, v),
-            }
+        let v = [1.0_f32, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0];
+        let bytes: Vec<u8> = match dt {
+            DType::F32 => v.iter().flat_map(|x| x.to_le_bytes()).collect(),
+            _ => enc(dt, &v),
         };
         let sz = if dt == DType::F32 { 4 } else { 2 };
-        // source [2, 4]; index 4 is one past the end of dim 1.
-        let src = storage(
-            &dev,
-            &enc_any(&[1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0]),
-            dt,
-        );
-        let sentinel = enc_any(&[-9.0; 6]);
-        let out = || storage(&dev, &sentinel, dt);
-
-        let idx = storage(&dev, &u32_bytes(&[3, 4, 0]), DType::U32);
-        let params = OpParams::IndexSelect {
+        let src = storage(&dev, &bytes, dt);
+        let select = OpParams::IndexSelect {
             outer_count: 2,
             source_dim_size: 4,
             n_indices: 3,
             inner_count: 1,
         };
-        let want = enc_any(&[4.0, -9.0, 1.0, 8.0, -9.0, 5.0]);
-        for r in run_all(
-            &t,
-            OpKind::IndexSelect,
-            &[dt, DType::U32, dt],
-            &[src.clone(), idx],
-            &out,
-            &params,
-        ) {
-            ran += 1;
-            match r {
-                Ok(got) if got == want => {
-                    println!("OOBREAD index_select/{dt:?} ({sz}B): Ok, lane left")
-                }
-                other => bad.push(format!("index_select/{dt:?}: {other:?}")),
-            }
-        }
-
-        let gi = storage(&dev, &u32_bytes(&[3, 4, 0, 1, 1, 4]), DType::U32);
-        let params = OpParams::Gather {
+        let gather = OpParams::Gather {
             source_shape: vec![2, 4],
             output_shape: vec![2, 3],
             dim: 1,
         };
-        let want = enc_any(&[4.0, 0.0, 1.0, 6.0, 6.0, 0.0]);
-        for r in run_all(
-            &t,
-            OpKind::Gather,
-            &[dt, DType::U32, dt],
-            &[src.clone(), gi],
-            &out,
-            &params,
-        ) {
-            ran += 1;
-            match r {
-                Ok(got) if got == want => println!("OOBREAD gather/{dt:?}: Ok, lane zero"),
-                other => bad.push(format!("gather/{dt:?}: {other:?}")),
+        for (op, name, params, good, bad) in [
+            (
+                OpKind::IndexSelect,
+                "index_select",
+                &select,
+                vec![3, 2, 0],
+                vec![3, 4, 0],
+            ),
+            (
+                OpKind::Gather,
+                "gather",
+                &gather,
+                vec![3, 2, 0, 1, 1, 2],
+                vec![3, 4, 0, 1, 1, 2],
+            ),
+        ] {
+            let good = storage(&dev, &u32_bytes(&good), DType::U32);
+            let bad = storage(&dev, &u32_bytes(&bad), DType::U32);
+            let alts = t.lookup_alternatives(op, &[dt, DType::U32, dt], BackendId::Cuda);
+            assert!(!alts.is_empty(), "{name}/{dt:?}: no CUDA binding");
+            for e in alts {
+                let out = out_storage(&dev, 6 * sz, dt);
+                let call = |idx: &Arc<RwLock<Storage>>| {
+                    (e.kernel)(&[src.clone(), idx.clone()], &mut [out.clone()], &[], params)
+                };
+                call(&good).expect("in-range control");
+                let err = call(&bad).expect_err("index 4 of 4 must be declined");
+                let want = format!("{name} invalid index 4 with dim size 4");
+                assert!(err.to_string().contains(&want), "{name}/{dt:?}: {err}");
+                // `gather` allocates its result, which a capture does not allow.
+                if op == OpKind::IndexSelect {
+                    dev.capture_run(|_| call(&good))
+                        .expect("an index_select records inside a capture");
+                }
+                ran += 1;
             }
         }
     }
-    println!("OOBREAD ran {ran} cases, {} differ", bad.len());
-    assert!(ran >= 6, "3 dtypes x 2 ops must all run");
-    assert!(bad.is_empty(), "{bad:?}");
+    assert!(ran >= 6, "3 dtypes x 2 ops must all run, ran {ran}");
 }

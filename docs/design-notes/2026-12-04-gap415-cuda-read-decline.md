@@ -24,5 +24,8 @@ C. B is rejected (a silent result is the defect being fixed). A is the fallback 
 - The pipelined executor already has one realize-end drain over active CUDA devices (`pipelined::sync_active_cuda_devices`): the natural place for C's check. Mid-walk cross-device `Copy`/`Move` also consume results and need the same check.
 - Two threads realizing on one device share its stream, so the word must belong to the run, not the device.
 
-## Built (2026-12-04)
+## Moved into the wrapper (2026-12-07, ROADMAP row 177)
+The per-run check described below is gone. The CUDA `index_select` / `gather` dispatch wrappers call `index_read_check::check_launched` after each launch (option A), so direct and graph callers get the same typed error. It is skipped while the thread is capturing.
+
+## Built (2026-12-04, superseded)
 No `KernelRef` change was needed: the executor (`fuel-dispatch/src/pipelined.rs`) owns an `IndexReadChecks` per run (`fuel-cuda-backend/src/index_read_check.rs`) and notes the index operand after launching a CUDA kernel whose params are `IndexSelect` or `Gather`. `check` drains the stream once per run that had such a node, and once before a cross-device copy. That drain duplicates the run-end sync; its cost on decode is not measured.
