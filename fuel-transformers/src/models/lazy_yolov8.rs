@@ -276,6 +276,17 @@ fn cbs(
     Ok(affine.silu())
 }
 
+/// The 3×3 stride-2 [`cbs`] that halves a square map to side `h_out`.
+fn downsample(
+    x: &Tensor,
+    cw: &CbsWeights,
+    c_in: usize,
+    c_out: usize,
+    h_out: usize,
+) -> fuel_ir::error::Result<Tensor> {
+    cbs(x, cw, c_in, c_out, 3, 2, 1, 1, h_out, h_out)
+}
+
 /// MaxPool2D with kernel `k`, stride 1, padding `p` — zero-padded.
 /// Composed from `k*k` shifted slices reduced pairwise via `maximum`.
 /// The zero padding values never win a max when the real values are
@@ -533,187 +544,154 @@ impl YoloV8Model {
             &fuel_tensor::Device::cpu(),
         )?;
 
-        // --- Backbone ---
-        let (h1, w1) = (isize / 2, isize / 2);
-        let x = cbs(&x, &self.weights.stem, 3, cfg.ch[0], 3, 2, 1, 1, h1, w1)?;
+        let [p3, p4, p5] = self.backbone(&x)?;
+        let [small, medium, large] = self.neck(&p3, &p4, &p5)?;
+        self.head(&small, &medium, &large)
+    }
 
-        let (h2, w2) = (isize / 4, isize / 4);
-        let x = cbs(
-            &x,
-            &self.weights.down_p2,
-            cfg.ch[0],
-            cfg.ch[1],
-            3,
-            2,
-            1,
-            1,
-            h2,
-            w2,
-        )?;
-        let x = c2f(&x, &self.weights.c2f_p2, cfg.ch[1], cfg.ch[1], h2, w2)?;
+    /// Spatial side of the feature map at `stride`.
+    fn side(&self, stride: usize) -> usize {
+        self.config.image_size / stride
+    }
 
-        let (h3, w3) = (isize / 8, isize / 8);
-        let x = cbs(
-            &x,
-            &self.weights.down_p3,
-            cfg.ch[1],
-            cfg.ch[2],
-            3,
-            2,
-            1,
-            1,
-            h3,
-            w3,
-        )?;
-        let p3 = c2f(&x, &self.weights.c2f_p3, cfg.ch[2], cfg.ch[2], h3, w3)?;
+    /// Backbone: `[1, 3, H, W]` to the P3, P4 and P5 feature maps.
+    fn backbone(&self, image: &Tensor) -> fuel_ir::error::Result<[Tensor; 3]> {
+        let ch = &self.config.ch;
+        let w = &self.weights;
+        let (h1, h2, h3) = (self.side(2), self.side(4), self.side(8));
 
-        let (h4, w4) = (isize / 16, isize / 16);
-        let x = cbs(
-            &p3,
-            &self.weights.down_p4,
-            cfg.ch[2],
-            cfg.ch[3],
-            3,
-            2,
-            1,
-            1,
-            h4,
-            w4,
-        )?;
-        let p4 = c2f(&x, &self.weights.c2f_p4, cfg.ch[3], cfg.ch[3], h4, w4)?;
+        let x = downsample(image, &w.stem, 3, ch[0], h1)?;
+        let x = downsample(&x, &w.down_p2, ch[0], ch[1], h2)?;
+        let x = c2f(&x, &w.c2f_p2, ch[1], ch[1], h2, h2)?;
+        let x = downsample(&x, &w.down_p3, ch[1], ch[2], h3)?;
+        let p3 = c2f(&x, &w.c2f_p3, ch[2], ch[2], h3, h3)?;
+        let (p4, p5) = self.backbone_deep(&p3)?;
+        Ok([p3, p4, p5])
+    }
 
-        let (h5, w5) = (isize / 32, isize / 32);
-        let x = cbs(
-            &p4,
-            &self.weights.down_p5,
-            cfg.ch[3],
-            cfg.ch[4],
-            3,
-            2,
-            1,
-            1,
-            h5,
-            w5,
-        )?;
-        let x = c2f(&x, &self.weights.c2f_p5, cfg.ch[4], cfg.ch[4], h5, w5)?;
-        let p5 = sppf(&x, &self.weights.sppf, cfg.ch[4], cfg.ch[4], h5, w5)?;
+    /// The P4 and P5 (with SPPF) stages of the backbone.
+    fn backbone_deep(&self, p3: &Tensor) -> fuel_ir::error::Result<(Tensor, Tensor)> {
+        let ch = &self.config.ch;
+        let w = &self.weights;
+        let (h4, h5) = (self.side(16), self.side(32));
 
-        // --- Neck: top-down (P5 -> P4 -> P3) ---
-        let up_p5 = upsample_nearest_2x(&p5, cfg.ch[4], h5, w5)?; // [1, ch[4], h4, w4]
-        let cat_p4 = up_p5.concat(&p4, 1)?; // [1, ch[4]+ch[3], h4, w4]
-        let n_up_p4 = c2f(
-            &cat_p4,
-            &self.weights.neck_up_p4,
-            cfg.ch[4] + cfg.ch[3],
-            cfg.ch[3],
-            h4,
-            w4,
-        )?;
+        let x = downsample(p3, &w.down_p4, ch[2], ch[3], h4)?;
+        let p4 = c2f(&x, &w.c2f_p4, ch[3], ch[3], h4, h4)?;
+        let x = downsample(&p4, &w.down_p5, ch[3], ch[4], h5)?;
+        let x = c2f(&x, &w.c2f_p5, ch[4], ch[4], h5, h5)?;
+        let p5 = sppf(&x, &w.sppf, ch[4], ch[4], h5, h5)?;
+        Ok((p4, p5))
+    }
 
-        let up_p4 = upsample_nearest_2x(&n_up_p4, cfg.ch[3], h4, w4)?;
-        let cat_p3 = up_p4.concat(&p3, 1)?; // [1, ch[3]+ch[2], h3, w3]
-        let n_up_p3 = c2f(
-            &cat_p3,
-            &self.weights.neck_up_p3,
-            cfg.ch[3] + cfg.ch[2],
-            cfg.ch[2],
-            h3,
-            w3,
-        )?; // this feeds the P3 detect
+    /// PAN neck: returns the three maps the detect head reads (small,
+    /// medium, large).
+    fn neck(&self, p3: &Tensor, p4: &Tensor, p5: &Tensor) -> fuel_ir::error::Result<[Tensor; 3]> {
+        let (mid, small) = self.neck_top_down(p3, p4, p5)?;
+        let (medium, large) = self.neck_bottom_up(&small, &mid, p5)?;
+        Ok([small, medium, large])
+    }
 
-        // --- Neck: bottom-up (P3 -> P4 -> P5) ---
-        let down_p4 = cbs(
-            &n_up_p3,
-            &self.weights.neck_down_p4,
-            cfg.ch[2],
-            cfg.ch[2],
-            3,
-            2,
-            1,
-            1,
-            h4,
-            w4,
-        )?;
-        let cat_d_p4 = down_p4.concat(&n_up_p4, 1)?; // [1, ch[2]+ch[3], h4, w4]
-        let n_out_p4 = c2f(
-            &cat_d_p4,
-            &self.weights.neck_out_p4,
-            cfg.ch[2] + cfg.ch[3],
-            cfg.ch[3],
-            h4,
-            w4,
-        )?; // feeds the P4 detect
+    /// Neck, top-down (P5 -> P4 -> P3).
+    fn neck_top_down(
+        &self,
+        p3: &Tensor,
+        p4: &Tensor,
+        p5: &Tensor,
+    ) -> fuel_ir::error::Result<(Tensor, Tensor)> {
+        let ch = &self.config.ch;
+        let w = &self.weights;
+        let (h3, h4, h5) = (self.side(8), self.side(16), self.side(32));
 
-        let down_p5 = cbs(
-            &n_out_p4,
-            &self.weights.neck_down_p5,
-            cfg.ch[3],
-            cfg.ch[3],
-            3,
-            2,
-            1,
-            1,
-            h5,
-            w5,
-        )?;
-        let cat_d_p5 = down_p5.concat(&p5, 1)?; // [1, ch[3]+ch[4], h5, w5]
-        let n_out_p5 = c2f(
-            &cat_d_p5,
-            &self.weights.neck_out_p5,
-            cfg.ch[3] + cfg.ch[4],
-            cfg.ch[4],
-            h5,
-            w5,
-        )?; // feeds the P5 detect
+        let up_p5 = upsample_nearest_2x(p5, ch[4], h5, h5)?; // [1, ch[4], h4, h4]
+        let cat_p4 = up_p5.concat(p4, 1)?; // [1, ch[4]+ch[3], h4, h4]
+        let mid = c2f(&cat_p4, &w.neck_up_p4, ch[4] + ch[3], ch[3], h4, h4)?;
 
-        // --- Detect head (3 scales) ---
-        let (cls_s, reg_s) =
-            detect_branch(&n_up_p3, &self.weights.detect_s, cfg, cfg.ch[2], h3, w3)?;
-        let (cls_m, reg_m) =
-            detect_branch(&n_out_p4, &self.weights.detect_m, cfg, cfg.ch[3], h4, w4)?;
-        let (cls_l, reg_l) =
-            detect_branch(&n_out_p5, &self.weights.detect_l, cfg, cfg.ch[4], h5, w5)?;
+        let up_p4 = upsample_nearest_2x(&mid, ch[3], h4, h4)?;
+        let cat_p3 = up_p4.concat(p3, 1)?; // [1, ch[3]+ch[2], h3, h3]
+        let small = c2f(&cat_p3, &w.neck_up_p3, ch[3] + ch[2], ch[2], h3, h3)?;
+        Ok((mid, small))
+    }
 
-        // Flatten each (H, W) into N positions then concat along the
-        // position axis.
-        let flatten_positions =
-            |t: &Tensor, c: usize, h: usize, w: usize| -> fuel_ir::error::Result<Tensor> {
-                t.reshape(Shape::from_dims(&[1, c, h * w]))
-            };
-        let cls_s_f = flatten_positions(&cls_s, cfg.num_classes, h3, w3)?;
-        let cls_m_f = flatten_positions(&cls_m, cfg.num_classes, h4, w4)?;
-        let cls_l_f = flatten_positions(&cls_l, cfg.num_classes, h5, w5)?;
-        let cls_cat = cls_s_f.concat(&cls_m_f, 2)?.concat(&cls_l_f, 2)?; // [1, nc, N]
+    /// Neck, bottom-up (P3 -> P4 -> P5).
+    fn neck_bottom_up(
+        &self,
+        small: &Tensor,
+        mid: &Tensor,
+        p5: &Tensor,
+    ) -> fuel_ir::error::Result<(Tensor, Tensor)> {
+        let ch = &self.config.ch;
+        let w = &self.weights;
+        let (h4, h5) = (self.side(16), self.side(32));
 
-        let reg_ch = 4 * cfg.reg_max;
-        let reg_s_f = flatten_positions(&reg_s, reg_ch, h3, w3)?;
-        let reg_m_f = flatten_positions(&reg_m, reg_ch, h4, w4)?;
-        let reg_l_f = flatten_positions(&reg_l, reg_ch, h5, w5)?;
-        let reg_cat = reg_s_f.concat(&reg_m_f, 2)?.concat(&reg_l_f, 2)?; // [1, 4*R, N]
+        let down_p4 = downsample(small, &w.neck_down_p4, ch[2], ch[2], h4)?;
+        let cat_p4 = down_p4.concat(mid, 1)?; // [1, ch[2]+ch[3], h4, h4]
+        let medium = c2f(&cat_p4, &w.neck_out_p4, ch[2] + ch[3], ch[3], h4, h4)?;
 
-        let n_total = h3 * w3 + h4 * w4 + h5 * w5;
+        let down_p5 = downsample(&medium, &w.neck_down_p5, ch[3], ch[3], h5)?;
+        let cat_p5 = down_p5.concat(p5, 1)?; // [1, ch[3]+ch[4], h5, h5]
+        let large = c2f(&cat_p5, &w.neck_out_p5, ch[3] + ch[4], ch[4], h5, h5)?;
+        Ok((medium, large))
+    }
+
+    /// Detect head over the three scales, flattened to `N` anchor
+    /// positions and DFL-decoded.
+    fn head(
+        &self,
+        small: &Tensor,
+        medium: &Tensor,
+        large: &Tensor,
+    ) -> fuel_ir::error::Result<YoloV8RawOutput> {
+        let cfg = &self.config;
+        let ch = &cfg.ch;
+        let w = &self.weights;
+        let sides = [self.side(8), self.side(16), self.side(32)];
+        let [h3, h4, h5] = sides;
+
+        let (cls_s, reg_s) = detect_branch(small, &w.detect_s, cfg, ch[2], h3, h3)?;
+        let (cls_m, reg_m) = detect_branch(medium, &w.detect_m, cfg, ch[3], h4, h4)?;
+        let (cls_l, reg_l) = detect_branch(large, &w.detect_l, cfg, ch[4], h5, h5)?;
+
+        // [1, nc, N] and [1, 4*R, N]
+        let cls_logits = concat_positions([&cls_s, &cls_m, &cls_l], cfg.num_classes, sides)?;
+        let reg_cat = concat_positions([&reg_s, &reg_m, &reg_l], 4 * cfg.reg_max, sides)?;
+
+        let n_total = h3 * h3 + h4 * h4 + h5 * h5;
         let reg_dists = dfl_decode(&reg_cat, cfg.reg_max, n_total)?; // [1, 4, N]
-
-        // Precompute anchor grid (cx, cy in grid-cell coords) and strides.
-        let mut grid_xy = Vec::with_capacity(2 * n_total);
-        let mut strides = Vec::with_capacity(n_total);
-        for (h, w, s) in [(h3, w3, 8.0_f32), (h4, w4, 16.0_f32), (h5, w5, 32.0_f32)] {
-            for y in 0..h {
-                for x in 0..w {
-                    grid_xy.push(x as f32 + 0.5);
-                    grid_xy.push(y as f32 + 0.5);
-                    strides.push(s);
-                }
-            }
-        }
+        let (grid_xy, strides) = anchor_grid(sides);
 
         Ok(YoloV8RawOutput {
-            cls_logits: cls_cat,
+            cls_logits,
             reg_dists,
             strides,
             grid_xy,
         })
     }
+}
+
+/// Flatten each scale's `(H, H)` into positions and concat along them.
+fn concat_positions(
+    scales: [&Tensor; 3],
+    c: usize,
+    sides: [usize; 3],
+) -> fuel_ir::error::Result<Tensor> {
+    let flat = |i: usize| scales[i].reshape(Shape::from_dims(&[1, c, sides[i] * sides[i]]));
+    flat(0)?.concat(&flat(1)?, 2)?.concat(&flat(2)?, 2)
+}
+
+/// Anchor centers `(cx, cy)` in grid-cell coords and the per-anchor stride,
+/// for the three square scales at strides 8, 16 and 32.
+fn anchor_grid(sides: [usize; 3]) -> (Vec<f32>, Vec<f32>) {
+    let n_total: usize = sides.iter().map(|s| s * s).sum();
+    let mut grid_xy = Vec::with_capacity(2 * n_total);
+    let mut strides = Vec::with_capacity(n_total);
+    for (side, stride) in sides.into_iter().zip([8.0_f32, 16.0, 32.0]) {
+        for i in 0..side * side {
+            grid_xy.push((i % side) as f32 + 0.5);
+            grid_xy.push((i / side) as f32 + 0.5);
+            strides.push(stride);
+        }
+    }
+    (grid_xy, strides)
 }
 
 // ---- Postprocess (NMS in pure Rust) --------------------------------------
@@ -980,6 +958,101 @@ mod tests {
         let reg_ref = raw.reg_dists.realize_f32();
         fuel_tensor::test_utils::assert_allclose_f32(&cls, &cls_ref, 1e-4, 1e-3);
         fuel_tensor::test_utils::assert_allclose_f32(&reg, &reg_ref, 1e-4, 1e-3);
+    }
+
+    /// Deterministic non-zero values in `[-amp, amp]`, distinct per `seed`.
+    fn noise(n: usize, seed: &mut u32, amp: f32) -> Arc<[f32]> {
+        (0..n)
+            .map(|_| {
+                *seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                ((*seed >> 16) as f32 / 32_768.0 - 1.0) * amp
+            })
+            .collect()
+    }
+
+    fn noisy_weights(cfg: &YoloV8Config) -> YoloV8Weights {
+        let mut w = YoloV8Weights::zeros(cfg);
+        let mut seed = 1_u32;
+        let s = &mut seed;
+        let mut blocks: Vec<&mut CbsWeights> = vec![
+            &mut w.stem,
+            &mut w.down_p2,
+            &mut w.down_p3,
+            &mut w.down_p4,
+            &mut w.down_p5,
+            &mut w.sppf.cv1,
+            &mut w.sppf.cv2,
+            &mut w.neck_down_p4,
+            &mut w.neck_down_p5,
+        ];
+        for c in [
+            &mut w.c2f_p2,
+            &mut w.c2f_p3,
+            &mut w.c2f_p4,
+            &mut w.c2f_p5,
+            &mut w.neck_up_p4,
+            &mut w.neck_up_p3,
+            &mut w.neck_out_p4,
+            &mut w.neck_out_p5,
+        ] {
+            blocks.push(&mut c.cv1);
+            blocks.push(&mut c.cv2);
+            for b in &mut c.bottlenecks {
+                blocks.push(&mut b.cv1);
+                blocks.push(&mut b.cv2);
+            }
+        }
+        for d in [&mut w.detect_s, &mut w.detect_m, &mut w.detect_l] {
+            blocks.extend([
+                &mut d.cls_cv1,
+                &mut d.cls_cv2,
+                &mut d.reg_cv1,
+                &mut d.reg_cv2,
+            ]);
+            d.cls_out_w = noise(d.cls_out_w.len(), s, 0.2);
+            d.cls_out_b = noise(d.cls_out_b.len(), s, 0.2);
+            d.reg_out_w = noise(d.reg_out_w.len(), s, 0.2);
+            d.reg_out_b = noise(d.reg_out_b.len(), s, 0.2);
+        }
+        for b in blocks {
+            b.conv_w = noise(b.conv_w.len(), s, 0.2);
+            b.bn_shift = noise(b.bn_shift.len(), s, 0.2);
+        }
+        w
+    }
+
+    /// Pins the wiring of the whole forward: the zero-weight smoke test above
+    /// cannot tell one feature map from another.
+    #[test]
+    fn forward_values_with_nonzero_weights() {
+        let mut cfg = YoloV8Config::v8n();
+        cfg.image_size = 64;
+        let model = YoloV8Model {
+            weights: noisy_weights(&cfg),
+            config: cfg.clone(),
+        };
+        let mut seed = 7_u32;
+        let image = noise(3 * 64 * 64, &mut seed, 1.0).to_vec();
+        let raw = model.forward(&image).unwrap();
+        let cls = raw.cls_logits.realize_f32();
+        let reg = raw.reg_dists.realize_f32();
+        // Position-weighted sums per output, so a permutation moves them too.
+        let sum = |v: &[f32]| -> [f64; 2] {
+            v.iter().enumerate().fold([0.0; 2], |[a, b], (i, &x)| {
+                [a + f64::from(x), b + f64::from(x) * (i % 97) as f64]
+            })
+        };
+        let got = [sum(&cls), sum(&reg)];
+        assert_eq!(raw.strides[..1], [8.0]);
+        assert_eq!(raw.strides[83], 32.0);
+        assert_eq!(raw.grid_xy[2..4], [1.5, 0.5]);
+        let want: [[f64; 2]; 2] = [
+            [-147310.5054590106, -15466929.527996495],
+            [2290.553980836323, 104992.14909488807],
+        ];
+        for (g, w) in got.iter().flatten().zip(want.iter().flatten()) {
+            assert!((g - w).abs() <= 1e-4 * w.abs(), "got {got:?}");
+        }
     }
 
     #[test]
