@@ -3084,38 +3084,18 @@ wondering where the entry went.
 - **mamba-minimal** — deleted 2026-06-07. The `_mamba-minimal_retired/` directory was supplanted by the full `lazy_mamba` + `lazy_mamba2` ports (both already migrated with working binaries), so the legacy minimal demo had no remaining consumer. No workspace member referenced it; the directory held only a stale README.
 - **llama_multiprocess** — deleted 2026-06-07. The `_llama_multiprocess_retired/` directory was already emptied of `.rs` sources in Phase H, and `docs/session-prompts/lazy-multi-process-inference.md` explicitly recommends deferring a lazy multi-process driver until a real Fuel consumer needs multi-GPU tensor-parallel inference. Until that demand lands, there's no point keeping the empty directory around — when the work is picked up, the session prompt has everything needed to recreate `fuel-examples/examples/llama_multiprocess/{main.rs,model.rs}` from scratch against the lazy substrate.
 
-### 1. Re-migrate the 10 quarantined `fuel-examples` binaries
+### 1. Re-migrate the 10 quarantined `fuel-examples` binaries: DONE
 
-> **The retired eager sources these ports referenced were DELETED 2026-07-31.**
-> `fuel-transformers/src/_models_retired/` (208 files, ~3.1 MB) plus
-> `_fused_moe_retired.rs`, `_quantized_nn_retired.rs` and
-> `_quantized_var_builder_retired.rs` were never declared as modules in
-> `lib.rs`, so they had not been compiled since Phase H — they were dead
-> weight that inflated every grep and made the eager surface look ~5455
-> references larger than it was (the live figure was 2). Same precedent as
-> the deletions recorded in §0 above.
->
-> **They remain the porting reference — retrieve them from git, not from the
-> working tree.** Last commit containing them: **`19365b07`**. For example:
-> `git show 19365b07:fuel-transformers/src/_models_retired/audio/metavoice.rs`
-> or `git checkout 19365b07 -- fuel-transformers/src/_models_retired/<path>`
-> to restore one temporarily while porting it.
+All ten (debertav2, xlm-roberta, csm, metavoice, stable-diffusion-3, llava,
+paddleocr-vl, quantized-lfm2, rwkv, trocr) are example targets again with no
+required features, built by `cargo clippy -p fuel-transformers -p fuel-examples
+--all-targets` (checked 2026-12-07). The last missing piece was the debertav2
+masked-LM head. A build says nothing about output parity with a real
+checkpoint; each binary's header lists what it does not cover.
 
-Each binary was set aside because its target model family doesn't yet have a
-lazy port. Restoring each one means landing the lazy port called out, then
-doing the standard binary swap (lazy_X imports + lazy weight loader +
-Tensor signatures).
-
-- **debertav2** — needs `ForMaskedLM` + `ForSequenceClassification` heads in `lazy_debertav2` (encoder body already ports cleanly; the two task heads are the missing piece).
-- **xlm-roberta** — needs `ForMaskedLM` + `ForSequenceClassification` heads in `lazy_xlm_roberta` (same shape as debertav2 — encoder ready, heads missing).
-- **csm** — needs the autoregressive generation loop driver in `lazy_csm`; the underlying transformer blocks are already there, the AR decode harness is what's missing.
-- **metavoice** — needs a `lazy_encodec` port (MetaVoice's neural audio codec dependency); the MetaVoice text-to-speech model itself can land once Encodec is available.
-- **stable-diffusion-3** — needs the full `lazy_sd3` family: the triple-CLIP text-encoder composer (CLIP-L + CLIP-G + T5-XXL), the SD3 VAE, and the flow-match Euler sampler with SLG (Skip Layer Guidance).
-- **llava** — needs `HFLLaVAConfig` + `LLaVAConfig` + `utils::select_best_resolution` in `lazy_llava` (the multi-resolution image preprocessing helper that picks the closest supported grid); the underlying CLIP + LLaMA ports are already lazy.
-- **paddleocr-vl** — still needs an `HFConfig` helper in `lazy_paddleocr_vl` to bridge HuggingFace-style config JSON to the fuel-internal config struct; layer code is already lazy.
-- **quantized-lfm2** — needs the base `lazy_lfm2` port to land first (LFM2 currently has no fp32/bf16 lazy port at all, so the quantized variant has nothing to specialize over).
-- **rwkv** — needs the RWKV tokenizer ported (~95 LOC, inline-able) into `lazy_rwkv5` or a sibling tokenizer module; the model layers themselves are already lazy via `lazy_rwkv5` / `lazy_rwkv7`.
-- **trocr** — needs `vit` + `trocr` ported into `lazy_vit` / `lazy_trocr` internals (the OCR-specific decoder is the trocr-specific part; the ViT encoder body is shared with the broader ViT port).
+The retired eager sources the ports referenced were deleted 2026-07-31. Last
+commit containing them: **`19365b07`**, e.g.
+`git show 19365b07:fuel-transformers/src/_models_retired/encoders/debertav2.rs`.
 
 ### 2. ~~Re-migrate the 10 fuel-wasm-examples crates + fuel-wasm-tests~~ — WASM RETIRED 2026-08-14
 

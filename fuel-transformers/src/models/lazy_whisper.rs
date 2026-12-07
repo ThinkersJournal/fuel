@@ -229,6 +229,33 @@ pub struct WhisperModel {
 }
 
 impl WhisperModel {
+    /// Pre-attention downsample: `[1, n_mel, T]` → `[1, d, T/2]`.
+    fn conv_stem(&self, mel: &Tensor, mel_time: usize) -> fuel_ir::error::Result<Tensor> {
+        let d = self.config.d_model;
+        let e = &self.weights.encoder;
+        // conv1: kernel=3, stride=1, padding=1 → [1, d, T]
+        let n_mel = self.config.num_mel_bins;
+        let x = conv1d_k3_s1_p1(mel, &e.conv1_w, &e.conv1_b, n_mel, d, mel_time)?.gelu_tanh();
+        // conv2: kernel=3, stride=2, padding=1 → [1, d, T/2]
+        Ok(conv1d_k3_s2_p1(&x, &e.conv2_w, &e.conv2_b, d, d, mel_time)?.gelu_tanh())
+    }
+
+    /// Transpose to `[1, T/2, d]` and add the positional embedding.
+    fn add_encoder_positions(&self, x: &Tensor, t_half: usize) -> fuel_ir::error::Result<Tensor> {
+        let cfg = &self.config;
+        let d = cfg.d_model;
+        let x = x.permute([0, 2, 1_usize])?; // [1, T/2, d]
+        let pos = x
+            .const_f32_like(
+                self.weights.encoder.positional.clone(),
+                Shape::from_dims(&[cfg.max_source_positions, d]),
+            )?
+            .slice(0, 0, t_half)?
+            .reshape(Shape::from_dims(&[1, t_half, d]))?
+            .broadcast_to(Shape::from_dims(&[1, t_half, d]))?;
+        x.add(&pos)
+    }
+
     /// Run the encoder to produce the `[1, 1500, d_model]` context the
     /// decoder cross-attends into.
     ///
@@ -253,44 +280,13 @@ impl WhisperModel {
             &fuel_tensor::Device::cpu(),
         )?;
 
-        // --- conv stem (pre-attention downsample) ------------------------
-        // conv1: kernel=3, stride=1, padding=1 → [1, d, T]
-        let x = conv1d_k3_s1_p1(
-            &mel_t,
-            &self.weights.encoder.conv1_w,
-            &self.weights.encoder.conv1_b,
-            n_mel,
-            d,
-            mel_time,
-        )?
-        .gelu_tanh();
-        // conv2: kernel=3, stride=2, padding=1 → [1, d, T/2]
         assert!(
             mel_time.is_multiple_of(2),
             "mel_time must be even for stride-2 conv"
         );
         let t_half = mel_time / 2;
-        let x = conv1d_k3_s2_p1(
-            &x,
-            &self.weights.encoder.conv2_w,
-            &self.weights.encoder.conv2_b,
-            d,
-            d,
-            mel_time,
-        )?
-        .gelu_tanh();
-
-        // --- transpose to [1, T/2, d] and add positional ------------------
-        let x = x.permute([0, 2, 1_usize])?; // [1, T/2, d]
-        let pos = x
-            .const_f32_like(
-                self.weights.encoder.positional.clone(),
-                Shape::from_dims(&[cfg.max_source_positions, d]),
-            )?
-            .slice(0, 0, t_half)?
-            .reshape(Shape::from_dims(&[1, t_half, d]))?
-            .broadcast_to(Shape::from_dims(&[1, t_half, d]))?;
-        let mut x = x.add(&pos)?;
+        let x = self.conv_stem(&mel_t, mel_time)?;
+        let mut x = self.add_encoder_positions(&x, t_half)?;
 
         // --- encoder layers ---------------------------------------------
         for lw in &self.weights.encoder.layers {
@@ -1135,6 +1131,40 @@ mod tests {
         // Phase 6a oracle gate.
         let flat_ref = enc.realize_f32();
         fuel_tensor::test_utils::assert_allclose_f32(&flat, &flat_ref, 1e-4, 1e-3);
+    }
+
+    /// Pins the conv stem and positional wiring with non-zero weights.
+    #[test]
+    fn encoder_values_with_nonzero_weights() {
+        let cfg = tiny_cfg();
+        let mut weights = zero_weights(&cfg);
+        let noise = |n: usize, k: usize| -> Arc<[f32]> {
+            (0..n)
+                .map(|i| ((i * k) % 11) as f32 * 0.03 - 0.15)
+                .collect()
+        };
+        let e = &mut weights.encoder;
+        e.conv1_w = noise(e.conv1_w.len(), 3);
+        e.conv1_b = noise(e.conv1_b.len(), 5);
+        e.conv2_w = noise(e.conv2_w.len(), 7);
+        e.conv2_b = noise(e.conv2_b.len(), 2);
+        e.positional = noise(e.positional.len(), 13);
+        let model = WhisperModel {
+            config: cfg.clone(),
+            weights,
+        };
+        let mel = noise(cfg.num_mel_bins * 32, 17);
+        let out = model.forward_encoder(&mel, 32).unwrap().realize_f32();
+        let got = out
+            .iter()
+            .enumerate()
+            .fold([0.0_f64; 2], |[a, b], (i, &x)| {
+                [a + f64::from(x * x), b + f64::from(x) * (i % 97) as f64]
+            });
+        let want = [255.75471727037802_f64, -33.41922999359667];
+        for (g, w) in got.iter().zip(want) {
+            assert!((g - w).abs() <= 1e-4 * w.abs(), "got {got:?}");
+        }
     }
 
     /// GAP-308 born-red: a decoder sequence longer than `max_target_positions`

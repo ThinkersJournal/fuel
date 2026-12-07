@@ -1316,45 +1316,8 @@ impl PhiModel {
             .map_err(|e| fuel_ir::error::Error::Msg(format!("hf-hub api init: {e}")))?;
         let repo = api.model(repo_id.to_string());
 
-        let config_path = repo
-            .get("config.json")
-            .map_err(|e| fuel_ir::error::Error::Msg(format!("hf-hub config.json: {e}")))?;
-        let config_str = std::fs::read_to_string(&config_path)?;
-        let config = PhiConfig::from_hf_json_str(&config_str)?;
-
-        let weight_paths: Vec<std::path::PathBuf> = match repo.get("model.safetensors.index.json") {
-            Ok(index_path) => {
-                let index_str = std::fs::read_to_string(&index_path)?;
-                let index: serde_json::Value = serde_json::from_str(&index_str)
-                    .map_err(|e| fuel_ir::error::Error::Msg(format!("parsing index: {e}")))?;
-                let weight_map = index
-                    .get("weight_map")
-                    .and_then(|x| x.as_object())
-                    .ok_or_else(|| {
-                        fuel_ir::error::Error::Msg("index.json: missing weight_map".into())
-                    })?;
-                let mut unique = std::collections::HashSet::new();
-                for v in weight_map.values() {
-                    if let Some(s) = v.as_str() {
-                        unique.insert(s.to_string());
-                    }
-                }
-                let mut paths: Vec<std::path::PathBuf> = Vec::new();
-                for shard_name in unique {
-                    let p = repo.get(&shard_name).map_err(|e| {
-                        fuel_ir::error::Error::Msg(format!("hf-hub {shard_name}: {e}"))
-                    })?;
-                    paths.push(p);
-                }
-                paths
-            }
-            Err(_) => {
-                let p = repo.get("model.safetensors").map_err(|e| {
-                    fuel_ir::error::Error::Msg(format!("hf-hub model.safetensors: {e}"))
-                })?;
-                vec![p]
-            }
-        };
+        let config = hub_config(&repo)?;
+        let weight_paths = hub_weight_paths(&repo)?;
 
         let st = unsafe { fuel_formats::safetensors::MmapedSafetensors::multi(&weight_paths) }?;
         let weights = PhiWeights::load_from_mmapped(&st, &config)?;
@@ -1368,55 +1331,22 @@ impl PhiModel {
     pub fn from_gguf<P: AsRef<std::path::Path>>(path: P) -> fuel_ir::error::Result<Self> {
         use fuel_loaders::quantized::gguf_mmap::MmapedContent;
         let mc = MmapedContent::from_path(&path)?;
-        let meta = mc.metadata();
-        let get_u32 = |k: &str| -> fuel_ir::error::Result<u32> {
-            meta.get(k)
-                .ok_or_else(|| fuel_ir::error::Error::Msg(format!("gguf metadata: missing {k:?}")))?
-                .to_u32()
-                .map_err(|e| fuel_ir::error::Error::Msg(format!("gguf metadata {k:?}: {e:?}")))
-        };
-        let get_f32 = |k: &str| -> fuel_ir::error::Result<f32> {
-            meta.get(k)
-                .ok_or_else(|| fuel_ir::error::Error::Msg(format!("gguf metadata: missing {k:?}")))?
-                .to_f32()
-                .map_err(|e| fuel_ir::error::Error::Msg(format!("gguf metadata {k:?}: {e:?}")))
-        };
-        // Phi-2 metadata keys (llama.cpp convention).
-        let dim = get_u32("phi2.embedding_length")? as usize;
-        let n_layers = get_u32("phi2.block_count")? as usize;
-        let n_heads = get_u32("phi2.attention.head_count")? as usize;
-        let ffn_dim = get_u32("phi2.feed_forward_length")? as usize;
-        let head_dim = dim / n_heads;
-        let layer_norm_eps = get_f32("phi2.attention.layer_norm_epsilon").unwrap_or(1e-5) as f64;
-        let rope_base = get_f32("phi2.rope.freq_base").unwrap_or(10_000.0) as f64;
-        let rotary_dim = get_u32("phi2.rope.dimension_count").unwrap_or(32) as usize;
-        let partial_rotary_factor = rotary_dim as f64 / head_dim as f64;
-
         // Derive vocab_size from the token_embd shape (no explicit
         // metadata key for it in GGUF; llama.cpp infers from the
         // tokenizer array which needs a dedicated API). token_embd has
         // shape [vocab, dim].
-        let vocab_size = mc
-            .content()
-            .tensor_infos
-            .get("token_embd.weight")
-            .ok_or_else(|| fuel_ir::error::Error::Msg("gguf: missing token_embd.weight".into()))?
-            .shape
-            .dims()[0];
-
-        let config = PhiConfig {
-            vocab_size,
-            dim,
-            n_layers,
-            n_heads,
-            head_dim,
-            ffn_dim,
-            layer_norm_eps,
-            rope_base,
-            partial_rotary_factor,
-            rotary_dim,
-            tie_word_embeddings: false,
+        let vocab_size = || -> fuel_ir::error::Result<usize> {
+            Ok(mc
+                .content()
+                .tensor_infos
+                .get("token_embd.weight")
+                .ok_or_else(|| {
+                    fuel_ir::error::Error::Msg("gguf: missing token_embd.weight".into())
+                })?
+                .shape
+                .dims()[0])
         };
+        let config = gguf_config(mc.metadata(), vocab_size)?;
 
         // MmapedContent drops here; the load_from_gguf path re-opens.
         // In practice this is two mmaps in flight, both pointing at the
@@ -1426,6 +1356,102 @@ impl PhiModel {
         let weights = PhiWeights::load_from_gguf(&path, &config)?;
         Ok(PhiModel { config, weights })
     }
+}
+
+/// Fetch and parse the repo's `config.json`.
+fn hub_config(repo: &fuel_hub::api::sync::ApiRepo) -> fuel_ir::error::Result<PhiConfig> {
+    let config_path = repo
+        .get("config.json")
+        .map_err(|e| fuel_ir::error::Error::Msg(format!("hf-hub config.json: {e}")))?;
+    let config_str = std::fs::read_to_string(&config_path)?;
+    PhiConfig::from_hf_json_str(&config_str)
+}
+
+/// Fetch the safetensors weight files: every shard the index names, or the
+/// single `model.safetensors` when the repo has no index.
+fn hub_weight_paths(
+    repo: &fuel_hub::api::sync::ApiRepo,
+) -> fuel_ir::error::Result<Vec<std::path::PathBuf>> {
+    let fetch = |name: &str| {
+        repo.get(name)
+            .map_err(|e| fuel_ir::error::Error::Msg(format!("hf-hub {name}: {e}")))
+    };
+    let Ok(index_path) = repo.get("model.safetensors.index.json") else {
+        return Ok(vec![fetch("model.safetensors")?]);
+    };
+    let index_str = std::fs::read_to_string(&index_path)?;
+    shard_names(&index_str)?
+        .iter()
+        .map(|name| fetch(name))
+        .collect()
+}
+
+/// The distinct shard file names in a `model.safetensors.index.json`.
+fn shard_names(index_str: &str) -> fuel_ir::error::Result<std::collections::HashSet<String>> {
+    let index: serde_json::Value = serde_json::from_str(index_str)
+        .map_err(|e| fuel_ir::error::Error::Msg(format!("parsing index: {e}")))?;
+    let weight_map = index
+        .get("weight_map")
+        .and_then(|x| x.as_object())
+        .ok_or_else(|| fuel_ir::error::Error::Msg("index.json: missing weight_map".into()))?;
+    Ok(weight_map
+        .values()
+        .filter_map(|v| v.as_str().map(str::to_string))
+        .collect())
+}
+
+type GgufMetadata = std::collections::HashMap<String, fuel_loaders::quantized::gguf_file::Value>;
+
+fn gguf_value<'a>(
+    meta: &'a GgufMetadata,
+    key: &str,
+) -> fuel_ir::error::Result<&'a fuel_loaders::quantized::gguf_file::Value> {
+    meta.get(key)
+        .ok_or_else(|| fuel_ir::error::Error::Msg(format!("gguf metadata: missing {key:?}")))
+}
+
+fn gguf_u32(meta: &GgufMetadata, key: &str) -> fuel_ir::error::Result<u32> {
+    gguf_value(meta, key)?
+        .to_u32()
+        .map_err(|e| fuel_ir::error::Error::Msg(format!("gguf metadata {key:?}: {e:?}")))
+}
+
+fn gguf_f32(meta: &GgufMetadata, key: &str) -> fuel_ir::error::Result<f32> {
+    gguf_value(meta, key)?
+        .to_f32()
+        .map_err(|e| fuel_ir::error::Error::Msg(format!("gguf metadata {key:?}: {e:?}")))
+}
+
+/// Build the config from GGUF metadata. `vocab_size` is a closure so that a
+/// missing required key is still reported before a missing `token_embd.weight`.
+fn gguf_config(
+    meta: &GgufMetadata,
+    vocab_size: impl FnOnce() -> fuel_ir::error::Result<usize>,
+) -> fuel_ir::error::Result<PhiConfig> {
+    // Phi-2 metadata keys (llama.cpp convention).
+    let dim = gguf_u32(meta, "phi2.embedding_length")? as usize;
+    let n_layers = gguf_u32(meta, "phi2.block_count")? as usize;
+    let n_heads = gguf_u32(meta, "phi2.attention.head_count")? as usize;
+    let ffn_dim = gguf_u32(meta, "phi2.feed_forward_length")? as usize;
+    let head_dim = dim / n_heads;
+    let layer_norm_eps = gguf_f32(meta, "phi2.attention.layer_norm_epsilon").unwrap_or(1e-5) as f64;
+    let rope_base = gguf_f32(meta, "phi2.rope.freq_base").unwrap_or(10_000.0) as f64;
+    let rotary_dim = gguf_u32(meta, "phi2.rope.dimension_count").unwrap_or(32) as usize;
+    let partial_rotary_factor = rotary_dim as f64 / head_dim as f64;
+
+    Ok(PhiConfig {
+        vocab_size: vocab_size()?,
+        dim,
+        n_layers,
+        n_heads,
+        head_dim,
+        ffn_dim,
+        layer_norm_eps,
+        rope_base,
+        partial_rotary_factor,
+        rotary_dim,
+        tie_word_embeddings: false,
+    })
 }
 
 impl PhiWeights {
@@ -1926,23 +1952,24 @@ fn partial_rope(
 }
 
 #[cfg(test)]
+fn legacy_usize(v: &serde_json::Value, key: &str) -> fuel_ir::error::Result<usize> {
+    v.get(key)
+        .and_then(|x| x.as_u64())
+        .map(|x| x as usize)
+        .ok_or_else(|| {
+            fuel_ir::error::Error::Msg(format!("config.json: missing/invalid field {key:?}"))
+        })
+}
+
+#[cfg(test)]
 impl PhiConfig {
     /// The hand-rolled parser this type used before the `serde` split, kept
-    /// verbatim and test-only as the differential's oracle.
+    /// test-only (its field reader is [`legacy_usize`]) as the differential's oracle.
     pub(crate) fn from_hf_json_str_legacy(json: &str) -> fuel_ir::error::Result<Self> {
         let v: serde_json::Value = serde_json::from_str(json)
             .map_err(|e| fuel_ir::error::Error::Msg(format!("parsing config.json: {e}")))?;
 
-        let get_usize = |key: &str| -> fuel_ir::error::Result<usize> {
-            v.get(key)
-                .and_then(|x| x.as_u64())
-                .map(|x| x as usize)
-                .ok_or_else(|| {
-                    fuel_ir::error::Error::Msg(format!(
-                        "config.json: missing/invalid field {key:?}"
-                    ))
-                })
-        };
+        let get_usize = |key: &str| legacy_usize(&v, key);
         let get_f64 = |key: &str| -> Option<f64> { v.get(key).and_then(|x| x.as_f64()) };
 
         let vocab_size = get_usize("vocab_size")?;
@@ -1984,6 +2011,64 @@ impl PhiConfig {
         })
     }
 }
+#[cfg(test)]
+mod phi_loader_helper_tests {
+    use super::{GgufMetadata, gguf_config, shard_names};
+    use fuel_loaders::quantized::gguf_file::Value;
+
+    fn required() -> GgufMetadata {
+        [
+            ("phi2.embedding_length", 2560),
+            ("phi2.block_count", 32),
+            ("phi2.attention.head_count", 32),
+            ("phi2.feed_forward_length", 10240),
+        ]
+        .into_iter()
+        .map(|(k, v)| (k.to_string(), Value::U32(v)))
+        .collect()
+    }
+
+    #[test]
+    fn gguf_config_defaults_the_optional_keys() {
+        let c = gguf_config(&required(), || Ok(51200)).unwrap();
+        assert_eq!((c.vocab_size, c.dim, c.n_layers), (51200, 2560, 32));
+        assert_eq!((c.n_heads, c.head_dim, c.ffn_dim), (32, 80, 10240));
+        assert_eq!((c.rotary_dim, c.partial_rotary_factor), (32, 0.4));
+        assert_eq!(c.layer_norm_eps, 1e-5_f32 as f64);
+        assert_eq!(c.rope_base, 10_000.0);
+        assert!(!c.tie_word_embeddings);
+    }
+
+    #[test]
+    fn gguf_config_reads_the_optional_keys() {
+        let mut m = required();
+        m.insert("phi2.attention.layer_norm_epsilon".into(), Value::F32(0.5));
+        m.insert("phi2.rope.freq_base".into(), Value::F32(500.0));
+        m.insert("phi2.rope.dimension_count".into(), Value::U32(40));
+        let c = gguf_config(&m, || Ok(1)).unwrap();
+        assert_eq!((c.layer_norm_eps, c.rope_base), (0.5, 500.0));
+        assert_eq!((c.rotary_dim, c.partial_rotary_factor), (40, 0.5));
+    }
+
+    #[test]
+    fn gguf_config_names_a_missing_key_before_asking_for_the_vocab() {
+        let mut m = required();
+        m.remove("phi2.block_count");
+        let e = gguf_config(&m, || panic!("vocab asked for too early")).unwrap_err();
+        assert!(e.to_string().contains("phi2.block_count"), "{e}");
+    }
+
+    #[test]
+    fn shard_names_are_distinct_and_a_missing_weight_map_is_an_error() {
+        let names = shard_names(r#"{"weight_map":{"a":"s1","b":"s2","c":"s1"}}"#).unwrap();
+        let mut names: Vec<_> = names.into_iter().collect();
+        names.sort();
+        assert_eq!(names, ["s1", "s2"]);
+        let e = shard_names("{}").unwrap_err();
+        assert!(e.to_string().contains("missing weight_map"), "{e}");
+    }
+}
+
 #[cfg(test)]
 mod phi_config_tests {
     use super::PhiConfig;

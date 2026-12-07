@@ -470,81 +470,93 @@ impl YoloV3Model {
             &fuel_tensor::Device::cpu(),
         )?;
 
-        // --- Backbone ---
-        // Stem: 3 → 32, k=3, s=1.
-        let x = cbn(&x, &self.weights.stem, 3, 32, 3, 1, isize, isize, cfg)?;
-        // Stage 1: 32 → 64, 1 block, /2.
-        let (h, w) = (isize / 2, isize / 2);
-        let x = backbone_stage(&x, &self.weights.stage1, 32, 64, isize, isize, cfg)?;
-        // Stage 2: 64 → 128, 2 blocks, /2.
-        let (h, w) = (h / 2, w / 2);
-        let x = backbone_stage(&x, &self.weights.stage2, 64, 128, h * 2, w * 2, cfg)?;
-        // Stage 3: 128 → 256, 8 blocks, /2  — feed to scale 3.
-        let (h3, w3) = (h / 2, w / 2);
-        let route_s3 = backbone_stage(&x, &self.weights.stage3, 128, 256, h, w, cfg)?;
-        // Stage 4: 256 → 512, 8 blocks, /2  — feed to scale 2.
-        let (h2, w2) = (h3 / 2, w3 / 2);
-        let route_s2 = backbone_stage(&route_s3, &self.weights.stage4, 256, 512, h3, w3, cfg)?;
-        // Stage 5: 512 → 1024, 4 blocks, /2  — feed to scale 1.
-        let (h1, w1) = (h2 / 2, w2 / 2);
-        let route_s1 = backbone_stage(&route_s2, &self.weights.stage5, 512, 1024, h2, w2, cfg)?;
-
-        // --- Head scale 1 (deepest, stride 32, anchors[0]) ---
-        let head1 = head_stack(&route_s1, &self.weights.head1, 1024, 512, h1, w1, cfg)?;
-        let final1 = cbn(
-            &head1,
-            &self.weights.final1_cv,
-            512,
-            1024,
-            3,
-            1,
-            h1,
-            w1,
-            cfg,
-        )?;
-        let detect1_raw = raw_conv_1x1_bias(
-            &final1,
-            &self.weights.detect1,
-            1024,
-            3 * (5 + cfg.num_classes),
-        )?;
-        let dec1 = decode_scale(&detect1_raw, &cfg.anchors[0], 32, cfg.num_classes, h1, w1)?;
-
-        // --- Lateral 1 → 2 ---
-        let lat1 = cbn(&head1, &self.weights.lat1, 512, 256, 1, 1, h1, w1, cfg)?;
-        let lat1_up = lat1.upsample_nearest2d(2)?;
-        let cat2 = lat1_up.concat(&route_s2, 1)?; // (256 + 512) channels at (h2, w2)
-
-        // --- Head scale 2 (stride 16, anchors[1]) ---
-        let head2 = head_stack(&cat2, &self.weights.head2, 768, 256, h2, w2, cfg)?;
-        let final2 = cbn(&head2, &self.weights.final2_cv, 256, 512, 3, 1, h2, w2, cfg)?;
-        let detect2_raw = raw_conv_1x1_bias(
-            &final2,
-            &self.weights.detect2,
-            512,
-            3 * (5 + cfg.num_classes),
-        )?;
-        let dec2 = decode_scale(&detect2_raw, &cfg.anchors[1], 16, cfg.num_classes, h2, w2)?;
-
-        // --- Lateral 2 → 3 ---
-        let lat2 = cbn(&head2, &self.weights.lat2, 256, 128, 1, 1, h2, w2, cfg)?;
-        let lat2_up = lat2.upsample_nearest2d(2)?;
-        let cat3 = lat2_up.concat(&route_s3, 1)?; // (128 + 256) at (h3, w3)
-
-        // --- Head scale 3 (stride 8, anchors[2]) ---
-        let head3 = head_stack(&cat3, &self.weights.head3, 384, 128, h3, w3, cfg)?;
-        let final3 = cbn(&head3, &self.weights.final3_cv, 128, 256, 3, 1, h3, w3, cfg)?;
-        let detect3_raw = raw_conv_1x1_bias(
-            &final3,
-            &self.weights.detect3,
-            256,
-            3 * (5 + cfg.num_classes),
-        )?;
-        let dec3 = decode_scale(&detect3_raw, &cfg.anchors[2], 8, cfg.num_classes, h3, w3)?;
-
-        // Concat all 3 scales along anchor axis: [1, N_total, 5+nc].
-        let predictions = dec1.concat(&dec2, 1)?.concat(&dec3, 1)?;
+        let routes = self.backbone(&x)?;
+        let predictions = self.heads(&routes)?;
         Ok(YoloV3RawOutput { predictions })
+    }
+
+    /// Darknet-53: returns the routes to the three heads, finest first
+    /// (strides 8, 16, 32).
+    fn backbone(&self, image: &Tensor) -> fuel_ir::error::Result<[Tensor; 3]> {
+        let cfg = &self.config;
+        let w = &self.weights;
+        let n = cfg.image_size;
+        let stage = |x: &Tensor, sw: &BackboneStageWeights, c: usize, side: usize| {
+            backbone_stage(x, sw, c, 2 * c, side, side, cfg)
+        };
+
+        // Stem: 3 → 32, k=3, s=1. Each stage then halves the side.
+        let x = cbn(image, &w.stem, 3, 32, 3, 1, n, n, cfg)?;
+        let x = stage(&x, &w.stage1, 32, n)?; // 1 block
+        let x = stage(&x, &w.stage2, 64, n / 2)?; // 2 blocks
+        let route_s3 = stage(&x, &w.stage3, 128, n / 4)?; // 8 blocks
+        let route_s2 = stage(&route_s3, &w.stage4, 256, n / 8)?; // 8 blocks
+        let route_s1 = stage(&route_s2, &w.stage5, 512, n / 16)?; // 4 blocks
+        Ok([route_s3, route_s2, route_s1])
+    }
+
+    /// The three detection heads, deepest first, concatenated along the
+    /// anchor axis: `[1, N_total, 5+nc]`.
+    fn heads(&self, routes: &[Tensor; 3]) -> fuel_ir::error::Result<Tensor> {
+        let cfg = &self.config;
+        let w = &self.weights;
+        let [route_s3, route_s2, route_s1] = routes;
+        let n = cfg.image_size;
+        let (h3, h2, h1) = (n / 8, n / 16, n / 32);
+
+        // Scale 1 (deepest, stride 32, anchors[0]).
+        let head1 = head_stack(route_s1, &w.head1, 1024, 512, h1, h1, cfg)?;
+        let dec1 = self.detect(&head1, &w.final1_cv, &w.detect1, 512, 0, 32)?;
+
+        // Scale 2 (stride 16, anchors[1]); (256 + 512) channels in.
+        let cat2 = self.lateral(&head1, &w.lat1, 512, h1, route_s2)?;
+        let head2 = head_stack(&cat2, &w.head2, 768, 256, h2, h2, cfg)?;
+        let dec2 = self.detect(&head2, &w.final2_cv, &w.detect2, 256, 1, 16)?;
+
+        // Scale 3 (stride 8, anchors[2]); (128 + 256) channels in.
+        let cat3 = self.lateral(&head2, &w.lat2, 256, h2, route_s3)?;
+        let head3 = head_stack(&cat3, &w.head3, 384, 128, h3, h3, cfg)?;
+        let dec3 = self.detect(&head3, &w.final3_cv, &w.detect3, 128, 2, 8)?;
+
+        dec1.concat(&dec2, 1)?.concat(&dec3, 1)
+    }
+
+    /// 1×1 conv halving `c`, 2× upsample, concat with the finer route.
+    fn lateral(
+        &self,
+        head: &Tensor,
+        lat: &CbnWeights,
+        c: usize,
+        side: usize,
+        route: &Tensor,
+    ) -> fuel_ir::error::Result<Tensor> {
+        let x = cbn(head, lat, c, c / 2, 1, 1, side, side, &self.config)?;
+        x.upsample_nearest2d(2)?.concat(route, 1)
+    }
+
+    /// The final 3×3 conv (`c` → `2c`), the detect conv and the decode for
+    /// one scale.
+    fn detect(
+        &self,
+        head: &Tensor,
+        final_cv: &CbnWeights,
+        detect: &DetectConvWeights,
+        c: usize,
+        scale: usize,
+        stride: usize,
+    ) -> fuel_ir::error::Result<Tensor> {
+        let cfg = &self.config;
+        let side = cfg.image_size / stride;
+        let x = cbn(head, final_cv, c, 2 * c, 3, 1, side, side, cfg)?;
+        let raw = raw_conv_1x1_bias(&x, detect, 2 * c, 3 * (5 + cfg.num_classes))?;
+        decode_scale(
+            &raw,
+            &cfg.anchors[scale],
+            stride,
+            cfg.num_classes,
+            side,
+            side,
+        )
     }
 }
 
@@ -1108,6 +1120,83 @@ mod tests {
         let flat = raw.predictions.realize_f32();
         assert_eq!(flat.len(), dims[0] * dims[1] * dims[2]);
         assert!(flat.iter().all(|v| v.is_finite()));
+    }
+
+    /// Deterministic non-zero values in `[-amp, amp]`, distinct per `seed`.
+    fn noise(n: usize, seed: &mut u32, amp: f32) -> Arc<[f32]> {
+        (0..n)
+            .map(|_| {
+                *seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                ((*seed >> 16) as f32 / 32_768.0 - 1.0) * amp
+            })
+            .collect()
+    }
+
+    fn noisy_weights(cfg: &YoloV3Config) -> YoloV3Weights {
+        let mut w = YoloV3Weights::zeros(cfg);
+        let mut seed = 1_u32;
+        let s = &mut seed;
+        let mut blocks: Vec<&mut CbnWeights> = vec![
+            &mut w.stem,
+            &mut w.final1_cv,
+            &mut w.lat1,
+            &mut w.final2_cv,
+            &mut w.lat2,
+            &mut w.final3_cv,
+        ];
+        for st in [
+            &mut w.stage1,
+            &mut w.stage2,
+            &mut w.stage3,
+            &mut w.stage4,
+            &mut w.stage5,
+        ] {
+            blocks.push(&mut st.downsample);
+            for r in &mut st.blocks {
+                blocks.push(&mut r.cv1);
+                blocks.push(&mut r.cv2);
+            }
+        }
+        for h in [&mut w.head1, &mut w.head2, &mut w.head3] {
+            blocks.extend([&mut h.cv1, &mut h.cv2, &mut h.cv3, &mut h.cv4, &mut h.cv5]);
+        }
+        for b in blocks {
+            // Amplitude shrinks with fan-in so no feature map overflows.
+            let amp = 1.0 / (b.conv_w.len() as f32 / b.bn_shift.len() as f32).sqrt();
+            b.conv_w = noise(b.conv_w.len(), s, amp);
+            b.bn_shift = noise(b.bn_shift.len(), s, 0.2);
+        }
+        for d in [&mut w.detect1, &mut w.detect2, &mut w.detect3] {
+            d.conv_w = noise(d.conv_w.len(), s, 0.02);
+            d.conv_b = noise(d.conv_b.len(), s, 0.2);
+        }
+        w
+    }
+
+    /// Pins the wiring of the whole forward: the zero-weight smoke test
+    /// cannot tell one feature map from another.
+    #[test]
+    fn forward_values_with_nonzero_weights() {
+        let mut cfg = YoloV3Config::yolo_v3();
+        cfg.image_size = 64;
+        let model = YoloV3Model {
+            weights: noisy_weights(&cfg),
+            config: cfg.clone(),
+        };
+        let mut seed = 7_u32;
+        let image = noise(3 * 64 * 64, &mut seed, 1.0).to_vec();
+        let out = model.forward(&image).unwrap().predictions.realize_f32();
+        // Position-weighted sum too, so a permutation moves it.
+        let got = out
+            .iter()
+            .enumerate()
+            .fold([0.0_f64; 2], |[a, b], (i, &x)| {
+                [a + f64::from(x), b + f64::from(x) * (i % 97) as f64]
+            });
+        let want = [45014.555475234985_f64, 2191396.7406140864];
+        for (g, w) in got.iter().zip(want) {
+            assert!((g - w).abs() <= 1e-4 * w.abs(), "got {got:?}");
+        }
     }
 
     #[test]
