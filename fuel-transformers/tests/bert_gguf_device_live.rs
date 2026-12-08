@@ -144,15 +144,10 @@ fn assert_parity_on(which: Model, path: PathBuf, dev: &fuel_tensor::Device, back
         matmuls(backend) > 0,
         "no MatMul ran on {backend}: {launches:?}"
     );
-    // GAP(GAP-424): nomic on CUDA runs one MatMul per layer on the CPU. An exact
-    // count, so a placement change reddens this and the entry gets revisited.
-    let on_cpu = match (which, backend) {
-        (Model::Nomic, "Cuda") => 12,
-        _ => 0,
-    };
+    // GAP(GAP-424): LayerNormLastDim still runs on the CPU; MatMul must not.
     assert_eq!(
         matmuls("Cpu"),
-        on_cpu,
+        0,
         "MatMul launches on the CPU: {launches:?}"
     );
 
