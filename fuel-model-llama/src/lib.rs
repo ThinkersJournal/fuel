@@ -33,6 +33,9 @@
 // house idiom there, not new debt here. See fuel-core's lib.rs for the full ruling.
 #![allow(clippy::identity_op)]
 
+mod peft;
+pub use peft::PeftError;
+
 use fuel_ir::shape::Shape;
 #[cfg(test)]
 use fuel_tensor::lazy::sample_multinomial;
