@@ -1,6 +1,6 @@
 # GAP-415: a typed decline for out-of-range CUDA `index_select` / `gather` reads
 
-Status: BUILT for graph realize (option C, see the last section); other index paths are not yet covered (see GAP-415 in `docs/gaps.md`). Date: 2026-12-04. Owner: Fuel 1.
+Status: BUILT in the CUDA `index_select` / `gather` dispatch wrappers (2026-12-07, see "Moved into the wrapper"), for direct and graph callers; skipped during graph capture. Remaining scope: GAP-415 in `docs/gaps.md`. Date: 2026-12-04. Owner: Fuel 1.
 
 ## Facts (read at branch head, baracuda alpha.249)
 - The published `baracuda-kernels` has `IndexBoundsPlan`: `run` enqueues a count of indices outside `[0, bound)` into a device `u32`; `check` synchronises the stream, reads it and returns `Error::IndexOutOfRange`. It reads only the index buffer.

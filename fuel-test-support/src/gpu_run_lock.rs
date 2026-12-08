@@ -25,7 +25,8 @@
 //!
 //! - it exports `GPU_RUN_HELD=1` and `GPU_RUN_HELD_PID=<pid>` into the child
 //!   environment (added for nested-invocation passthrough), and
-//! - it writes `%TEMP%\gpu-run.lock` as compact JSON carrying that same pid,
+//! - it writes `gpu-run.lock` (under `%TEMP%`, or `%ProgramData%\gpu-run` in
+//!   a later wrapper version) as compact JSON carrying that same pid,
 //!   **and deletes the file in its `finally`**.
 //!
 //! Checking the environment variables *alone* would be defeated by the most
@@ -42,8 +43,8 @@
 //!
 //! # Two residuals, stated rather than smoothed
 //!
-//! 1. The `TEMP` this reads must be the `TEMP` the wrapper wrote to. Both use
-//!    the process environment, so they agree in the normal case and can differ
+//! 1. The `TEMP` or `ProgramData` this reads must be the one the wrapper wrote
+//!    to. Both use the process environment, so they agree in the normal case and can differ
 //!    if a caller rewrites `TEMP` between them.
 //! 2. A hard-killed holder can leave the file behind. A lingering lockfile
 //!    beside a matching exported pid in a dead shell would pass. That window is
@@ -57,7 +58,7 @@
 //! wrapper"* indistinguishable from *"this machine has no GPU"* — which is the
 //! exact conflation this crate exists to prevent.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 /// The wrapper invocation named in every failure, so the reader is told what to
 /// run rather than merely what went wrong.
@@ -179,9 +180,26 @@ fn names_pid(contents: &str, pid: &str) -> bool {
     false
 }
 
-/// Path the wrapper writes its metadata lockfile to.
-fn lock_path() -> Option<PathBuf> {
-    std::env::var_os("TEMP").map(|t| PathBuf::from(t).join("gpu-run.lock"))
+/// The text of the wrapper's metadata lockfile. Wrapper versions write it to
+/// `%ProgramData%\gpu-run\gpu-run.lock` or to `%TEMP%\gpu-run.lock`, so both
+/// are read. A file naming `pid` wins over a leftover in the other place.
+fn read_lock(
+    program_data: Option<&Path>,
+    temp: Option<&Path>,
+    pid: Option<&str>,
+) -> Option<String> {
+    let found: Vec<String> = [
+        program_data.map(|d| d.join("gpu-run").join("gpu-run.lock")),
+        temp.map(|d| d.join("gpu-run.lock")),
+    ]
+    .into_iter()
+    .flatten()
+    .filter_map(|p| std::fs::read_to_string(p).ok())
+    .collect();
+    let ours = found
+        .iter()
+        .find(|c| pid.is_some_and(|pid| names_pid(c, pid.trim())));
+    ours.or(found.first()).cloned()
 }
 
 /// Require that this process is running under the machine-wide GPU lock.
@@ -198,7 +216,12 @@ pub fn require_gpu_run_lock() {
     let held = std::env::var("GPU_RUN_HELD").ok();
     let pid = std::env::var("GPU_RUN_HELD_PID").ok();
     let unguarded = std::env::var(UNGUARDED_VAR).ok();
-    let contents = lock_path().and_then(|p| std::fs::read_to_string(p).ok());
+    let var_dir = |name| std::env::var_os(name).map(PathBuf::from);
+    let contents = read_lock(
+        var_dir("ProgramData").as_deref(),
+        var_dir("TEMP").as_deref(),
+        pid.as_deref(),
+    );
 
     match classify(
         held.as_deref(),
@@ -302,6 +325,46 @@ mod tests {
             ),
             GpuRunLock::Held
         );
+    }
+
+    /// A throwaway `ProgramData` and `TEMP`, each optionally holding a lockfile.
+    fn lock_dirs(name: &str, program_data: Option<u32>, temp: Option<u32>) -> [PathBuf; 2] {
+        let root = std::env::temp_dir().join(format!("fuel-lock-{name}-{}", std::process::id()));
+        let dirs = [root.join("pd"), root.join("tmp")];
+        let files = [dirs[0].join("gpu-run"), dirs[1].clone()];
+        for (dir, pid) in files.iter().zip([program_data, temp]) {
+            std::fs::create_dir_all(dir).unwrap();
+            let file = dir.join("gpu-run.lock");
+            match pid {
+                Some(pid) => std::fs::write(file, format!("{{\"pid\":{pid}}}")).unwrap(),
+                None => drop(std::fs::remove_file(file)),
+            }
+        }
+        dirs
+    }
+
+    fn held_from(dirs: &[PathBuf; 2]) -> bool {
+        let contents = read_lock(Some(&dirs[0]), Some(&dirs[1]), Some("4242"));
+        classify(Some("1"), Some("4242"), None, contents.as_deref()) == GpuRunLock::Held
+    }
+
+    /// The wrapper versions differ in where they put the lockfile, so either
+    /// place counts, and a leftover in one must not hide ours in the other.
+    #[test]
+    fn the_lockfile_is_found_in_either_place() {
+        for (name, program_data, temp, want) in [
+            ("pd", Some(4242), None, true),
+            ("temp", None, Some(4242), true),
+            ("stale-pd", Some(9), Some(4242), true),
+            ("stale-temp", Some(4242), Some(9), true),
+            ("neither", None, None, false),
+            ("others", Some(9), Some(8), false),
+        ] {
+            let dirs = lock_dirs(name, program_data, temp);
+            let got = held_from(&dirs);
+            std::fs::remove_dir_all(dirs[0].parent().unwrap()).unwrap();
+            assert_eq!(got, want, "{name}");
+        }
     }
 
     #[test]
