@@ -29,7 +29,12 @@ fn section<'a>(text: &'a str, kernel: &str) -> &'a str {
 fn claim_constants_match_the_contracts() {
     let contract = |kernel: &str| match kernel {
         "matmul_f32" => include_str!("../kernel-contracts/vulkan/matmul.fkc.md"),
-        "rms_norm_last_dim_f32" | "softmax_last_dim_f32" | "layer_norm_last_dim_f32" => {
+        "rms_norm_last_dim_f32"
+        | "softmax_last_dim_f32"
+        | "layer_norm_last_dim_f32"
+        | "layer_norm_last_dim_f16"
+        | "layer_norm_last_dim_bf16"
+        | "layer_norm_last_dim_f64" => {
             include_str!("../kernel-contracts/vulkan/norm.fkc.md")
         }
         "rope_f32" => include_str!("../kernel-contracts/vulkan/rope.fkc.md"),
@@ -37,14 +42,20 @@ fn claim_constants_match_the_contracts() {
         other => panic!("no contract file known for claim `{other}`"),
     };
     let claims = dev_tools::vulkan_f32_accuracy_claims();
-    // Positive control: all six claims arrive, so a loop over an empty list cannot pass.
-    assert_eq!(claims.len(), 6);
+    // Positive control: all nine claims arrive, so a loop over an empty list cannot pass.
+    assert_eq!(claims.len(), 9);
     for (kernel, max_relative, max_absolute) in claims {
         let s = section(contract(kernel), kernel);
         assert!(
             s.contains(&format!("max_relative: {max_relative}")),
             "{kernel}: contract max_relative differs from the claim constant"
         );
+        // f16 / bf16 declare a relative bound only; their absolute error grows with the output.
+        let max_absolute = if kernel.ends_with("f16") {
+            "~".to_string()
+        } else {
+            max_absolute.to_string()
+        };
         assert!(
             s.contains(&format!("max_absolute: {max_absolute}")),
             "{kernel}: contract max_absolute differs from the claim constant"
@@ -95,4 +106,30 @@ fn the_vulkan_layer_norm_binding_can_win_default_placement() {
     assert_eq!(alts.len(), 1, "one Vulkan LayerNorm binding is registered");
     let p = &alts[0].precision;
     assert!(meets_accuracy_bound(p, &DEFAULT_ACCURACY_BOUND), "{p:?}");
+}
+
+/// GAP-424: the `f16` and `f64` LayerNorm bindings can win default placement; `bf16`, whose own
+/// rounding is above the default bound, states a bound and cannot.
+#[test]
+fn the_vulkan_non_f32_layer_norm_claims_decide_default_placement() {
+    use fuel_dispatch::kernel::KernelBindingTable;
+    use fuel_dispatch::ranker::filters::{DEFAULT_ACCURACY_BOUND, meets_accuracy_bound};
+    use fuel_ir::DType;
+    use fuel_ir::dispatch::OpKind;
+    use fuel_ir::probe::BackendId;
+
+    let mut table = KernelBindingTable::new();
+    fuel_vulkan_dispatch::register_vulkan_kernels(&mut table);
+    for (dtype, eligible) in [(DType::F16, true), (DType::BF16, false), (DType::F64, true)] {
+        let alts =
+            table.lookup_alternatives(OpKind::LayerNormLastDim, &[dtype, dtype], BackendId::Vulkan);
+        assert_eq!(alts.len(), 1, "{dtype:?}");
+        let p = &alts[0].precision;
+        assert!(p.max_relative.is_some(), "{dtype:?}: {p:?}");
+        assert_eq!(
+            meets_accuracy_bound(p, &DEFAULT_ACCURACY_BOUND),
+            eligible,
+            "{dtype:?}: {p:?}"
+        );
+    }
 }

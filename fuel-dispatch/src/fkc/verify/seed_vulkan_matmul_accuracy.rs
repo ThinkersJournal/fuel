@@ -31,8 +31,8 @@ use fuel_ir::probe::BackendId;
 use fuel_vulkan_backend::VulkanBackend;
 
 use super::accuracy_common::{
-    Claim, OpAccuracy, f32s, find_entry, measure_layer_norm, measure_matmul, measure_rms_norm,
-    measure_rope, measure_softmax,
+    Claim, OpAccuracy, f32s, find_entry, measure_layer_norm, measure_layer_norm_typed,
+    measure_matmul, measure_rms_norm, measure_rope, measure_softmax,
 };
 use super::accuracy_qmatmul::measure_qmatmul_formats;
 use super::bit_stability::{HostTensor, KernelInvoker, VerifyError};
@@ -58,6 +58,23 @@ pub(crate) const RMS_NORM_F32_CLAIM: Claim = Claim {
 };
 /// `layer_norm_last_dim_f32` (`kernel-contracts/vulkan/norm.fkc.md`).
 pub(crate) const LAYER_NORM_F32_CLAIM: Claim = Claim {
+    max_relative: 1.0e-5,
+    max_absolute: 1.0e-5,
+};
+/// `layer_norm_last_dim_f16` (`kernel-contracts/vulkan/norm.fkc.md`): one `f16` output step near 2 is
+/// about 1e-3.
+pub(crate) const LAYER_NORM_F16_CLAIM: Claim = Claim {
+    max_relative: 1.0e-3,
+    max_absolute: 1.0e-3,
+};
+/// `layer_norm_last_dim_bf16`: `bf16` has 8 significand bits, so this is above the default placement
+/// bound and does not make the kernel a default pick.
+pub(crate) const LAYER_NORM_BF16_CLAIM: Claim = Claim {
+    max_relative: 1.0e-2,
+    max_absolute: 1.0e-2,
+};
+/// `layer_norm_last_dim_f64`.
+pub(crate) const LAYER_NORM_F64_CLAIM: Claim = Claim {
     max_relative: 1.0e-5,
     max_absolute: 1.0e-5,
 };
@@ -131,7 +148,25 @@ pub(crate) fn measure_vulkan_f32_accuracy(
         Ok(f32s(&cpu.invoke(cpu_rope, inputs)?))
     };
     let entry = |op: OpKind, dt: &[DType]| find_entry(&table, op, dt, BackendId::Vulkan);
+    let run_raw =
+        |entry: &BindingEntry, params: OpParams, inputs: &[HostTensor], shape: Vec<usize>| {
+            let dtype = inputs[0].dtype;
+            VulkanInvoker::new(backend.clone(), dtype, shape)
+                .with_params(params)
+                .invoke(entry, inputs)
+        };
+    let typed_norm = |dtype: DType, claim: Claim| {
+        measure_layer_norm_typed(
+            &run_raw,
+            entry(OpKind::LayerNormLastDim, &[dtype; 2])?,
+            dtype,
+            claim,
+        )
+    };
     let ops = vec![
+        typed_norm(DType::F16, LAYER_NORM_F16_CLAIM)?,
+        typed_norm(DType::BF16, LAYER_NORM_BF16_CLAIM)?,
+        typed_norm(DType::F64, LAYER_NORM_F64_CLAIM)?,
         measure_matmul(
             &run,
             entry(OpKind::MatMul, &[DType::F32; 3])?,
@@ -278,6 +313,8 @@ mod tests {
             RMS_NORM_F32_CLAIM,
             SOFTMAX_F32_CLAIM,
             LAYER_NORM_F32_CLAIM,
+            LAYER_NORM_F16_CLAIM,
+            LAYER_NORM_F64_CLAIM,
             ROPE_F32_CLAIM,
             QMATMUL_F32_CLAIM,
         ] {

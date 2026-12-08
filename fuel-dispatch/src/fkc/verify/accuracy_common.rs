@@ -400,6 +400,132 @@ pub(crate) fn measure_layer_norm(
     ))
 }
 
+/// A [`Runner`] that returns the output tensor in its own dtype, for non-`f32` kernels.
+pub(crate) type RawRunner<'a> = dyn Fn(&BindingEntry, OpParams, &[HostTensor], Vec<usize>) -> Result<HostTensor, VerifyError>
+    + 'a;
+
+/// Round `x` to `dtype` and return the tensor with the values it actually holds.
+pub(crate) fn narrowed_tensor(
+    dtype: DType,
+    shape: Vec<usize>,
+    x: &[f32],
+) -> Result<(HostTensor, Vec<f64>), VerifyError> {
+    let bytes: Vec<u8> = match dtype {
+        DType::F16 => x
+            .iter()
+            .flat_map(|&v| half::f16::from_f32(v).to_le_bytes())
+            .collect(),
+        DType::BF16 => x
+            .iter()
+            .flat_map(|&v| half::bf16::from_f32(v).to_le_bytes())
+            .collect(),
+        DType::F64 => x.iter().flat_map(|&v| f64::from(v).to_le_bytes()).collect(),
+        other => return Err(VerifyError::Backend(format!("no narrowing to {other:?}"))),
+    };
+    let t = HostTensor {
+        dtype,
+        shape,
+        bytes,
+    };
+    let held = widened(&t)?;
+    Ok((t, held))
+}
+
+/// The elements of an `f16` / `bf16` / `f64` tensor, widened to `f64`.
+pub(crate) fn widened(t: &HostTensor) -> Result<Vec<f64>, VerifyError> {
+    Ok(match t.dtype {
+        DType::F16 => t
+            .bytes
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|c| half::f16::from_le_bytes(*c).to_f64())
+            .collect(),
+        DType::BF16 => t
+            .bytes
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|c| half::bf16::from_le_bytes(*c).to_f64())
+            .collect(),
+        DType::F64 => t
+            .bytes
+            .as_chunks::<8>()
+            .0
+            .iter()
+            .map(|c| f64::from_le_bytes(*c))
+            .collect(),
+        other => return Err(VerifyError::Backend(format!("no widening from {other:?}"))),
+    })
+}
+
+/// [`reference_layer_norm`] over `f64` inputs.
+pub(crate) fn reference_layer_norm_f64(x: &[f64], cols: usize, eps: f64) -> Vec<f64> {
+    x.chunks(cols)
+        .flat_map(|row| {
+            let mean = row.iter().sum::<f64>() / cols as f64;
+            let var = row.iter().map(|v| (v - mean).powi(2)).sum::<f64>() / cols as f64;
+            let inv = 1.0 / (var + eps).sqrt();
+            row.iter().map(move |v| (v - mean) * inv)
+        })
+        .collect()
+}
+
+/// [`measure_layer_norm`] for `f16` / `bf16` / `f64`: the reference is computed from the values the
+/// input tensor holds after narrowing, so the error is the kernel's own.
+pub(crate) fn measure_layer_norm_typed(
+    run: &RawRunner,
+    entry: &BindingEntry,
+    dtype: DType,
+    claim: Claim,
+) -> Result<OpAccuracy, VerifyError> {
+    let mut cases = Vec::new();
+    for (idx, &(rows, cols)) in NORM_SHAPES.iter().enumerate() {
+        let x = scaled(rows * cols, 0x3800 + idx as u64, 2.0);
+        let (input, held) = narrowed_tensor(dtype, vec![rows, cols], &x)?;
+        let params = OpParams::NormLastDim {
+            outer_count: rows,
+            last_dim: cols,
+            eps: NORM_EPS,
+        };
+        let got = widened(&run(entry, params, &[input], vec![rows, cols])?)?;
+        let want = reference_layer_norm_f64(&held, cols, NORM_EPS);
+        if got.len() != want.len() {
+            return Err(VerifyError::Backend(format!(
+                "LayerNorm {dtype:?} returned {} elements, expected {}",
+                got.len(),
+                want.len()
+            )));
+        }
+        let mut abs = 0f64;
+        let mut rel = 0f64;
+        for (&g, &w) in got.iter().zip(&want) {
+            // A NaN must fail the claim; `f64::max` would drop it.
+            let d = if g.is_finite() {
+                (g - w).abs()
+            } else {
+                f64::INFINITY
+            };
+            abs = abs.max(d);
+            rel = rel.max(d / w.abs().max(REL_FLOOR));
+        }
+        cases.push(CaseError {
+            label: format!("rows={rows} cols={cols}"),
+            abs,
+            rel,
+        });
+    }
+    Ok(OpAccuracy::new(
+        OpKind::LayerNormLastDim,
+        &[dtype, dtype],
+        claim,
+        entry,
+        cases,
+        "f64 host (x - mean) / sqrt(var + eps) over the narrowed inputs",
+        "uniform [-2, 2)",
+    ))
+}
+
 pub(crate) fn measure_softmax(
     run: &Runner,
     entry: &BindingEntry,
