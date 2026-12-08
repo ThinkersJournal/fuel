@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
 #Requires -Version 5.1
 <#
 .SYNOPSIS
@@ -38,10 +39,11 @@ try {
     foreach ($f in 'gpu-run.ps1', 'gpu-run-mutex.ps1') {
         $text = [IO.File]::ReadAllText((Join-Path $here $f))
         $text = $text.Replace("'Global\gpu-run'", "'$name'")
-        # The real gpu-run keeps its holder metadata in %TEMP%\gpu-run.lock: a test must not overwrite or
-        # delete the lockfile of a real run in progress, so point the copy's lockfile and log into $tmp.
-        $text = $text.Replace('Join-Path $env:TEMP ''gpu-run.lock''', "Join-Path '$tmp' 'gpu-run.lock'")
-        $text = $text.Replace('Join-Path $env:TEMP ''gpu-run.log''', "Join-Path '$tmp' 'gpu-run.log'")
+        # A test must not overwrite or delete the lockfile of a real run in progress, so point the copy's
+        # state directory into $tmp.
+        $text = $text.Replace('Join-Path $env:ProgramData ''gpu-run''', "Join-Path '$tmp' 'state'")
+        if ($f -eq 'gpu-run.ps1' -and $text.Contains('$env:ProgramData ''gpu-run''')) { throw 'state dir not redirected' }
+        if ($f -eq 'gpu-run.ps1' -and -not $text.Contains("Join-Path '$tmp' 'state'")) { throw 'state dir anchor missing' }
         [IO.File]::WriteAllText((Join-Path $tmp $f), $text, (New-Object System.Text.UTF8Encoding($true)))
     }
     # The "test binary": records its start and end ticks around a hold.

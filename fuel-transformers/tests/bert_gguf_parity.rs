@@ -26,6 +26,9 @@
 //! snowflake-arctic-embed-l F16 (`FUEL_ARCTIC_GGUF=<path>` or `ollama pull
 //! snowflake-arctic-embed`, same cases): lowest agreement 0.999999; highest
 //! sabotage 0.9883 (first token dropped), mean for CLS at most 0.9966.
+//! bge-m3 F16 (`FUEL_BGE_M3_GGUF=<path>` or `ollama pull bge-m3`, same
+//! sentences, its own ids): lowest agreement 0.999999; highest sabotage
+//! 0.9892 (first token dropped), mean for CLS at most 0.8825.
 //! The large tests are slow unoptimized: about 19 minutes for two here.
 
 use std::path::PathBuf;
@@ -312,4 +315,20 @@ fn arctic_l_f16_gguf_cls_pooling_matches_reference_embeddings() {
         path,
         include_str!("fixtures/snowflake_arctic_l_f16_ollama.json"),
     );
+}
+
+/// bge-m3 F16 as Ollama ships it (`ollama pull bge-m3`).
+const BGE_M3_BLOB: &str = "sha256-daec91ffb5dd0c27411bd71f29932917c49cf529a641d0168496c3a501e3062c";
+
+/// An XLM-RoBERTa checkpoint under arch `bert`: one token type, 8192 positions.
+#[test]
+fn bge_m3_f16_gguf_cls_pooling_matches_reference_embeddings() {
+    let Some(path) = ollama_gguf(
+        "FUEL_BGE_M3_GGUF",
+        BGE_M3_BLOB,
+        "bge-m3 GGUF absent: set FUEL_BGE_M3_GGUF or `ollama pull bge-m3`",
+    ) else {
+        return;
+    };
+    assert_cls_parity(path, include_str!("fixtures/bge_m3_f16_ollama.json"));
 }

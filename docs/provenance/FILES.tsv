@@ -1683,6 +1683,7 @@ fuel-transformers/tests/common/gguf_synth.rs	own		no lineage; 3 of 86 lines verb
 fuel-transformers/tests/config_parser_membership.rs	own		no lineage; 0 of 248 lines verbatim in candle (0%)
 fuel-transformers/tests/fixtures/all_minilm_f16_ollama.json	own		no lineage; 0 of 1 lines verbatim in candle (0%)
 fuel-transformers/tests/fixtures/bge_large_f16_ollama.json	own		no lineage; 0 of 1 lines verbatim in candle (0%)
+fuel-transformers/tests/fixtures/bge_m3_f16_ollama.json	own		no lineage; 0 of 1 lines verbatim in candle (0%)
 fuel-transformers/tests/fixtures/bge_small_f16_ollama.json	own		no lineage; 0 of 1 lines verbatim in candle (0%)
 fuel-transformers/tests/fixtures/mxbai_large_f16_ollama.json	own		no lineage; 0 of 1 lines verbatim in candle (0%)
 fuel-transformers/tests/fixtures/nomic_v15_f16_ollama.json	own		no lineage; 0 of 1 lines verbatim in candle (0%)
@@ -2076,4 +2077,5 @@ scripts/structure_report.py	own		no lineage; 1 of 273 lines verbatim in candle (
 scripts/sync-packaged-notices.py	own		judged: names candle only to describe its licences
 scripts/test-gpu-run-interleave.ps1	own		no lineage; 0 of 85 lines verbatim in candle (0%)
 scripts/test-gpu-run-mutex-acl.ps1	own		no lineage; 0 of 44 lines verbatim in candle (0%)
+scripts/test-gpu-run-state-dir.ps1	own		no lineage; 0 of 72 lines verbatim in candle (0%)
 scripts/verify-packaged-crates.py	own		judged: names candle only to describe its licences

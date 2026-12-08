@@ -28,4 +28,5 @@ LICENSE         text eol=lf
 scripts/gpu-run-mutex.ps1 text eol=lf
 scripts/test-gpu-run-interleave.ps1 text eol=lf
 scripts/test-gpu-run-mutex-acl.ps1 text eol=lf
+scripts/test-gpu-run-state-dir.ps1 text eol=lf
 scripts/gpu-run-canonical.SHA256SUMS text eol=lf

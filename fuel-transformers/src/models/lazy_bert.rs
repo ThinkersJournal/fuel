@@ -825,7 +825,7 @@ impl BertGguf {
                 vocab * h
             );
         }
-        let types = match md.get("bert.token_type_count") {
+        let types = match md.get("tokenizer.ggml.token_type_count") {
             Some(v) => v.to_u32()? as usize,
             None => 2,
         };

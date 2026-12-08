@@ -1,6 +1,5 @@
-﻿#Requires -Version 5.1
-# SPDX-License-Identifier: MIT OR Apache-2.0
-
+﻿# SPDX-License-Identifier: MIT OR Apache-2.0
+#Requires -Version 5.1
 <#
 .SYNOPSIS
   gpu-run — machine-wide serialization of GPU-touching runs (one at a time).
@@ -40,9 +39,11 @@
       RDP/console logon, or Docker Desktop's GPU helper) would get its OWN
       independent mutex under the same name and run concurrently, silently. The
       machine-wide "Global\" object is the whole point.
-    * Participants are assumed to run as the same interactive user: %TEMP%
-      resolves to one path for the metadata lockfile + log. (The "Global\" mutex
-      is machine-wide regardless; only the lockfile/log path is per-user.)
+    * Participants may be different accounts (lanes, CI runners), so the metadata
+      lockfile + log live in %ProgramData%\gpu-run, which the first run opens to
+      Authenticated Users (v5). If that directory cannot be written, the run says
+      so and uses %TEMP% (per account: other accounts then see no holder). The log,
+      command lines included, is readable by every local account.
     * NESTING: a nested gpu-run inside a child already under the lock would be a
       DIFFERENT process (different thread) and would DEADLOCK on the mutex its own
       parent holds. We export GPU_RUN_HELD into the child environment; a nested
@@ -107,9 +108,31 @@ $ErrorActionPreference = 'Stop'
 # once, the exact failure this prevents (same trap as Local\ vs Global\). Version
 # skew is surfaced by $GpuRunVersion (logged, not enforced), never by the name.
 $MutexName     = 'Global\gpu-run'                   # MUST be Global\ (machine-wide), not Local\ — DO NOT VERSION
-$GpuRunVersion = 4                                  # bump on behavioral change; written to the log + lockfile so drift is visible
-$LockPath  = Join-Path $env:TEMP 'gpu-run.lock'     # metadata only, cleared on reboot (a lock must not survive one)
-$LogPath   = Join-Path $env:TEMP 'gpu-run.log'
+$GpuRunVersion = 5                                  # bump on behavioral change; written to the log + lockfile so drift is visible
+
+# Where the metadata lockfile + log go: one directory every participant account can write.
+function Get-GpuRunStateDir([string] $dir) {
+    try {
+        if (-not (Test-Path -LiteralPath $dir -PathType Container)) {
+            New-Item -ItemType Directory -Path $dir -Force -ErrorAction Stop | Out-Null
+        }
+        # By default only a file's creator may rewrite it under %ProgramData%: grant Authenticated Users
+        # (S-1-5-11) Modify, inherited by the files. Only the directory's owner or an admin can; for
+        # anyone else this fails harmlessly because the creator already did it.
+        try { & icacls.exe $dir /grant '*S-1-5-11:(OI)(CI)M' 2>&1 | Out-Null } catch {}
+        $probe = Join-Path $dir "probe-$PID"
+        Set-Content -LiteralPath $probe -Value '' -ErrorAction Stop
+        Remove-Item -LiteralPath $probe -Force -ErrorAction SilentlyContinue
+        return $dir
+    }
+    catch {
+        [Console]::Error.WriteLine("gpu-run: cannot write $dir ($($_.Exception.Message)); holder metadata goes to $env:TEMP, which other accounts cannot see")
+        return $env:TEMP
+    }
+}
+$StateDir  = Get-GpuRunStateDir (Join-Path $env:ProgramData 'gpu-run')
+$LockPath  = Join-Path $StateDir 'gpu-run.lock'     # metadata only; a leftover names a dead pid and is reported below
+$LogPath   = Join-Path $StateDir 'gpu-run.log'
 
 function Write-GpuLog([string] $msg) {
     $ts = (Get-Date).ToString('o')
@@ -256,7 +279,9 @@ try {
         cmd     = $cmdStr
         start   = (Get-Date).ToString('o')
     } | ConvertTo-Json -Compress
-    Set-Content -LiteralPath $LockPath -Value $meta -Encoding UTF8
+    # Best-effort, like the log: metadata must never abort a run that holds the lock.
+    try { Set-Content -LiteralPath $LockPath -Value $meta -Encoding UTF8 -ErrorAction Stop }
+    catch { [Console]::Error.WriteLine("gpu-run: could not write $LockPath ($($_.Exception.Message))") }
     Write-GpuLog "RUN: $cmdStr"
 
     # --- Run the child HOLDING the lock (blocks; lock outlives the work) -------
