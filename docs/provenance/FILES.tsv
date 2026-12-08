@@ -1036,6 +1036,7 @@ fuel-inference/src/speculative.rs	own		no lineage; 1 of 291 lines verbatim in ca
 fuel-inference/src/streaming.rs	not-traced	candle-core/src/streaming.rs	same file name as candle candle-core/src/streaming.rs; a port or re-expression is presumed until judged
 fuel-inference/src/tiered_storage.rs	own		no lineage; 1 of 246 lines verbatim in candle (0%)
 fuel-inference/src/tool_call.rs	own		no lineage; 10 of 270 lines verbatim in candle (4%)
+fuel-inference/tests/lora_per_session_plan.rs	own		written here for ROADMAP row 152; tiny-model fixture follows fuel-inference/src/multi_session.rs tests
 fuel-inference/tests/prefix_reuse_chain_vs_whole.rs	own		no lineage; 0 of 91 lines verbatim in candle (0%)
 fuel-inference/tests/scheduler_bridge.rs	own		no lineage; 0 of 48 lines verbatim in candle (0%)
 fuel-ir/Cargo.toml	own		no lineage; 4 of 36 lines verbatim in candle (11%)
