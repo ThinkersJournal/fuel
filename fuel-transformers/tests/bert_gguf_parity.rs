@@ -14,14 +14,14 @@
 //! [CLS] and [SEP] outputs coincide.
 //!
 //! all-MiniLM-L6-v2 F16 (`FUEL_MINILM_GGUF=<path>` or `ollama pull all-minilm`,
-//! 6 cases, CPU, 2026-12-08): lowest agreement 0.9999996; highest sabotage
+//! 6 cases, CPU, 2026-12-08): lowest agreement 0.999999; highest sabotage
 //! 0.9764 (first token dropped), CLS for mean at most 0.649.
 //!
 //! mxbai-embed-large-v1 F16 (`FUEL_MXBAI_GGUF=<path>` or `ollama pull
-//! mxbai-embed-large`, 6 cases, CPU, 2026-12-08): lowest agreement 0.9999999;
+//! mxbai-embed-large`, 6 cases, CPU, 2026-12-08): lowest agreement 0.999999;
 //! highest sabotage 0.9901 (first token dropped), mean for CLS at most 0.9735.
 //! bge-large-en-v1.5 F16 (`FUEL_BGE_LARGE_GGUF=<path>` or `ollama pull
-//! bge-large`, same cases): lowest agreement 0.9999999; highest sabotage
+//! bge-large`, same cases): lowest agreement 0.999999; highest sabotage
 //! 0.9892 (first token dropped), mean for CLS at most 0.9789.
 //! The two large tests are slow unoptimized: about 19 minutes together here.
 
