@@ -16,6 +16,11 @@
 //! all-MiniLM-L6-v2 F16 (`FUEL_MINILM_GGUF=<path>` or `ollama pull all-minilm`,
 //! 6 cases, CPU, 2026-12-08): lowest agreement 0.9999996; highest sabotage
 //! 0.9764 (first token dropped), CLS for mean at most 0.649.
+//!
+//! mxbai-embed-large-v1 F16 (`FUEL_MXBAI_GGUF=<path>` or `ollama pull
+//! mxbai-embed-large`, 6 cases, CPU, 2026-12-08): lowest agreement 0.9999999;
+//! highest sabotage 0.9901 (first token dropped), mean for CLS at most 0.9735.
+//! Slow in the unoptimized test profile: about 18 minutes on this box.
 
 use std::path::PathBuf;
 
@@ -155,30 +160,30 @@ fn bge_small_f16_weights_kept_as_f16_match_reference_embeddings() {
 /// all-MiniLM-L6-v2 F16 as Ollama ships it (`ollama pull all-minilm`).
 const MINILM_BLOB: &str = "sha256-797b70c4edf85907fe0a49eb85811256f65fa0f7bf52166b147fd16be2be4662";
 
-fn minilm_path() -> Option<PathBuf> {
-    if let Some(p) = std::env::var_os("FUEL_MINILM_GGUF") {
+/// A GGUF from `env`, else from Ollama's blob store, else a declared `Hub` skip.
+fn ollama_gguf(env: &str, blob: &str, absent: &'static str) -> Option<PathBuf> {
+    if let Some(p) = std::env::var_os(env) {
         return Some(PathBuf::from(p));
     }
     let home = std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME"));
-    let blob = home.map(|h| {
-        PathBuf::from(h)
-            .join(".ollama/models/blobs")
-            .join(MINILM_BLOB)
-    });
-    if let Some(blob) = blob.filter(|b| b.exists()) {
-        return Some(blob);
+    let found = home.map(|h| PathBuf::from(h).join(".ollama/models/blobs").join(blob));
+    if let Some(found) = found.filter(|b| b.exists()) {
+        return Some(found);
     }
-    skip(
-        Hardware::Hub,
-        Missing::device("all-MiniLM GGUF absent: set FUEL_MINILM_GGUF or `ollama pull all-minilm`"),
-    );
+    skip(Hardware::Hub, Missing::device(absent));
     None
 }
 
 /// A second `bert` file, with MEAN pooling declared by the file and 6 blocks.
 #[test]
 fn all_minilm_f16_gguf_mean_pooling_matches_reference_embeddings() {
-    let Some(path) = minilm_path() else { return };
+    let Some(path) = ollama_gguf(
+        "FUEL_MINILM_GGUF",
+        MINILM_BLOB,
+        "all-MiniLM GGUF absent: set FUEL_MINILM_GGUF or `ollama pull all-minilm`",
+    ) else {
+        return;
+    };
     let fixture: serde_json::Value =
         serde_json::from_str(include_str!("fixtures/all_minilm_f16_ollama.json")).unwrap();
     let cases = fixture["cases"].as_array().unwrap();
@@ -211,6 +216,55 @@ fn all_minilm_f16_gguf_mean_pooling_matches_reference_embeddings() {
         assert!(single >= MIN_COS, "{}: cos {single}", case["text"]);
         assert!(padded >= MIN_COS, "{}: padded cos {padded}", case["text"]);
         assert!(first < MIN_COS, "CLS pooling passes: {first}");
+        assert!(shifted < MIN_COS, "dropped first token passes: {shifted}");
+    }
+}
+
+/// mxbai-embed-large-v1 F16 as Ollama ships it (`ollama pull mxbai-embed-large`).
+const MXBAI_BLOB: &str = "sha256-819c2adf5ce6df2b6bd2ae4ca90d2a69f060afeb438d0c171db57daa02e39c3d";
+
+/// A third `bert` file: 24 blocks of width 1024, CLS pooling declared by the file.
+#[test]
+fn mxbai_large_f16_gguf_cls_pooling_matches_reference_embeddings() {
+    let Some(path) = ollama_gguf(
+        "FUEL_MXBAI_GGUF",
+        MXBAI_BLOB,
+        "mxbai GGUF absent: set FUEL_MXBAI_GGUF or `ollama pull mxbai-embed-large`",
+    ) else {
+        return;
+    };
+    let fixture: serde_json::Value =
+        serde_json::from_str(include_str!("fixtures/mxbai_large_f16_ollama.json")).unwrap();
+    let cases = fixture["cases"].as_array().unwrap();
+    assert_eq!(cases.len(), 6);
+    let ids: Vec<Vec<u32>> = cases
+        .iter()
+        .map(|c| serde_json::from_value(c["ids"].clone()).unwrap())
+        .collect();
+    let rows: Vec<&[u32]> = ids.iter().map(Vec::as_slice).collect();
+
+    let mut model = BertGguf::from_gguf(path).expect("load GGUF");
+    assert_eq!(model.pooling, Pooling::Cls, "pooling comes from the file");
+    let batch = model.embed_batch(&rows).unwrap();
+
+    for ((case, ids), batched) in cases.iter().zip(&ids).zip(&batch) {
+        let want: Vec<f32> = serde_json::from_value(case["embedding"].clone()).unwrap();
+        let single = cos(&model.embed(ids).unwrap(), &want);
+        let padded = cos(batched, &want);
+
+        // Retained sabotages: each must fall below the threshold.
+        model.pooling = Pooling::Mean;
+        let mean = cos(&model.embed(ids).unwrap(), &want);
+        model.pooling = Pooling::Cls;
+        let shifted = cos(&model.embed(&ids[1..]).unwrap(), &want);
+
+        println!(
+            "{} single={single:.7} padded={padded:.7} mean={mean:.7} shifted={shifted:.7}",
+            case["text"]
+        );
+        assert!(single >= MIN_COS, "{}: cos {single}", case["text"]);
+        assert!(padded >= MIN_COS, "{}: padded cos {padded}", case["text"]);
+        assert!(mean < MIN_COS, "mean pooling passes: {mean}");
         assert!(shifted < MIN_COS, "dropped first token passes: {shifted}");
     }
 }
