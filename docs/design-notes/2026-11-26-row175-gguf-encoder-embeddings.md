@@ -69,3 +69,6 @@ Ollama's `mxbai-embed-large:latest` (blob sha256 `819c2adf...e39c3d`, Apache-2.0
 Ollama's `bge-large:latest` (blob sha256 `92b37e50...d411df`, MIT): arch `bert`, 24 blocks, width 1024, `pooling_type = 2` (CLS), same vocabulary. Loads with no code change. Same 6 sentences, single and padded: lowest cosine 0.999999. Sabotages: mean for CLS at most 0.9789; first token dropped at most 0.9892.
 
 — lane: fuel
+
+## Fifth bert file, measured (2026-12-08, CPU f32, snowflake-arctic-embed-l F16)
+Ollama's `snowflake-arctic-embed:latest` (blob sha256 `fb3b66c7...ec5`, Apache-2.0): arch `bert`, 24 blocks, width 1024, `pooling_type = 2` (CLS), vocabulary identical to mxbai's. Loads with no code change. Same 6 sentences, single and padded: lowest cosine 0.999999. Sabotages: mean for CLS at most 0.9966; first token dropped at most 0.9883. The reference vectors are for the text as given, with no query prefix.
