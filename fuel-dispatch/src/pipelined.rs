@@ -7378,7 +7378,7 @@ fn execute_work_item(
             // A4b-1: defer the wait — return the handle to the realize loop.
             let t_launch =
                 crate::compiled::op_profile::PhaseTimer::start("kernel.execute_compiled");
-            let launch = || {
+            let mut launch = || {
                 execute_compiled_with_wait_hint(
                     compiled,
                     &input_arcs,
