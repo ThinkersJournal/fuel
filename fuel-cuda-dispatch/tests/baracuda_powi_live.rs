@@ -83,7 +83,7 @@ fn run_powi<T: bytemuck::Pod>(
     let out_arc = Arc::new(RwLock::new(out));
     let kernel = pick_alt(table, OpKind::PowIElementwise, &[dt, dt], expected);
     kernel(
-        &[src_arc.clone()],
+        std::slice::from_ref(&src_arc),
         &mut [out_arc.clone()],
         &[],
         &OpParams::PowI { exp },

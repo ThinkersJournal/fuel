@@ -54,7 +54,7 @@ fn reduce_to(
     elem: usize,
     label: &'static str,
 ) -> Result<CudaStorageBytes> {
-    if src.len_bytes() % elem != 0 {
+    if !src.len_bytes().is_multiple_of(elem) {
         return Err(fuel_ir::Error::Msg(format!(
             "{label}: src.len_bytes={} not a multiple of element size {elem}",
             src.len_bytes(),
@@ -84,7 +84,7 @@ fn reduce_to(
     }
 
     let out_buf = device.alloc_zeros::<u8>(dst_bytes)?;
-    let stream = device.stream().as_raw() as *mut std::ffi::c_void;
+    let stream = device.stream().as_raw();
 
     // SAFETY: `input_shape`, `input_stride`, `output_shape` are HOST
     // pointers per baracuda's documented ABI (the launcher reads them

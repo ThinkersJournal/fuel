@@ -16,8 +16,12 @@
 use std::sync::{Arc, RwLock};
 
 use fuel_ir::DType;
+use fuel_ir::{Error, Layout, Result};
+// Named by the test modules only, through `use super::*`.
+#[cfg(test)]
 use fuel_ir::dispatch::OpKind;
-use fuel_ir::{Error, Layout, Result, probe::BackendId};
+#[cfg(test)]
+use fuel_ir::probe::BackendId;
 
 use fuel_dispatch::kernel::{KernelBindingTable, OpParams};
 use fuel_memory::Storage;
@@ -1031,7 +1035,9 @@ pub mod qmatmul {
         };
         let w_f32 = fuel_quantized::dequant_ggml_bytes(&w_host, dt, "qmatmul_f32 host fallback")?;
         let act_f32: Vec<f32> = act_host
-            .chunks_exact(4)
+            .as_chunks::<4>()
+            .0
+            .iter()
             .map(|c| f32::from_ne_bytes([c[0], c[1], c[2], c[3]]))
             .collect();
         let (need_w, need_act) = (n.checked_mul(k), rows.checked_mul(k));
@@ -7139,7 +7145,7 @@ mod cast_contract_tests {
     }
 
     /// GROUP 6 (born-red gate). The MatMul facades gemm_dense (f32/f64/f16/bf16)
-    /// + gemm_int (i8->gemm_s8_rrr, u8->gemm_u8_rrr) - 6 combos at the SHARED
+    /// and gemm_int (i8->gemm_s8_rrr, u8->gemm_u8_rrr) - 6 combos at the SHARED
     /// OpKind::MatMul - are registered FROM their FKC contracts via
     /// `register_cuda_gemm_{dense,int}_from_contract` - the SOLE path (hand-written
     /// regs DELETED). Asserts the EXACT production wrapper is bound at each dtype
@@ -7381,8 +7387,8 @@ mod cast_contract_tests {
                 "{op:?} {key:?}: family must be contract-sourced (kernel_source=\"baracuda\"); got {:?}",
                 entry.kernel_source,
             );
-            assert_eq!(
-                entry.caps.strided_input, false,
+            assert!(
+                !entry.caps.strided_input,
                 "{op:?} {key:?}: caps preserved (strided_input == false)",
             );
             checked += 1;
@@ -7471,7 +7477,7 @@ mod cast_contract_tests {
             // identity) AND still returns INFEASIBLE for unsupported shapes.
             assert_eq!(
                 entry.cost as usize,
-                fuel_dispatch::cost::cost_flash_decoding_cuda as usize,
+                fuel_dispatch::cost::cost_flash_decoding_cuda as *const () as usize,
                 "FlashAttn {key:?}: the contract-pinned cost_flash_decoding_cuda must survive \
                  fill_unset (Task-F trampoline) — else fill_unset clobbered the gate",
             );
@@ -7495,7 +7501,7 @@ mod cast_contract_tests {
                 softcap: None,
             };
             assert_eq!(
-                (entry.cost)(&[out.clone()], &[dt], &bad_sq, &caps).flops,
+                (entry.cost)(std::slice::from_ref(&out), &[dt], &bad_sq, &caps).flops,
                 u64::MAX,
                 "FlashAttn {key:?}: seq_q!=1 must be INFEASIBLE (gate preserved)",
             );
@@ -7516,7 +7522,7 @@ mod cast_contract_tests {
                 softcap: None,
             };
             assert_eq!(
-                (entry.cost)(&[out.clone()], &[dt], &bad_d, &caps).flops,
+                (entry.cost)(std::slice::from_ref(&out), &[dt], &bad_d, &caps).flops,
                 u64::MAX,
                 "FlashAttn {key:?}: head_dim>128 must be INFEASIBLE (gate preserved)",
             );

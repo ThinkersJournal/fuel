@@ -24,7 +24,7 @@
 use std::sync::Arc;
 
 use baracuda_kernels_sys as sys;
-use fuel_ir::{DType, Layout, Result};
+use fuel_ir::{Layout, Result};
 
 use crate::byte_storage::CudaStorageBytes;
 use crate::error::CudaError;
@@ -37,10 +37,10 @@ use super::status::check;
 /// the same shape; baracuda always writes the output contig) and
 /// `stride_aux` — the rank-N stride for an `[outer_count]` aux buffer
 /// where the normalized (last) axis carries stride 0.
-fn shape_and_strides_from_layout(
-    layout: &Layout,
-    op_label: &'static str,
-) -> Result<(Vec<i32>, Vec<i64>, Vec<i64>, Vec<i64>)> {
+/// `(shape, stride_x, stride_y, stride_aux)`.
+type NormStrides = (Vec<i32>, Vec<i64>, Vec<i64>, Vec<i64>);
+
+fn shape_and_strides_from_layout(layout: &Layout, op_label: &'static str) -> Result<NormStrides> {
     let dims = layout.shape().dims();
     let rank = dims.len();
     if rank == 0 {
@@ -198,7 +198,7 @@ fn rms_norm_last_dim_run_into(
     }
     let rms_bytes = (outer_count * dtype_size_bytes).max(1);
     let scratch = Workspace::alloc(&device, 0)?;
-    let stream = device.stream().as_raw() as *mut std::ffi::c_void;
+    let stream = device.stream().as_raw();
 
     let (shape_i32, stride_x, stride_y, stride_rms) =
         shape_and_strides_from_layout(src_layout, op_label)?;
@@ -274,7 +274,7 @@ fn layer_norm_last_dim_run(
     let mean_buf = device.alloc_zeros::<u8>(outer_count * dtype_size_bytes)?;
     let inv_std_buf = device.alloc_zeros::<u8>(outer_count * dtype_size_bytes)?;
     let scratch = Workspace::alloc(&device, 0)?;
-    let stream = device.stream().as_raw() as *mut std::ffi::c_void;
+    let stream = device.stream().as_raw();
 
     let (shape_i32, stride_x, stride_y, stride_save) =
         shape_and_strides_from_layout(src_layout, op_label)?;

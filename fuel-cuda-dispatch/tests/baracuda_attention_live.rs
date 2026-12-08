@@ -76,7 +76,7 @@ fn baracuda_rope_f32_at_seq_position_zero_is_identity() {
         fuel_cuda_dispatch::baracuda_dispatch::attention::rope_f32,
     );
     kernel(
-        &[src_arc.clone()],
+        std::slice::from_ref(&src_arc),
         &mut [out_arc.clone()],
         &[],
         &OpParams::Rope {
@@ -123,7 +123,7 @@ fn baracuda_rope_f32_at_seq_position_one_rotates_pair() {
         fuel_cuda_dispatch::baracuda_dispatch::attention::rope_f32,
     );
     kernel(
-        &[src_arc.clone()],
+        std::slice::from_ref(&src_arc),
         &mut [out_arc.clone()],
         &[],
         &OpParams::Rope {

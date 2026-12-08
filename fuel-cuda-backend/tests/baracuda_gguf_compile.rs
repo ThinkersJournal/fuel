@@ -12,6 +12,8 @@
 
 use fuel_cuda_backend::baracuda::gguf;
 
+// The long `fn` types are the point: each one pins a wrapper signature.
+#[allow(clippy::type_complexity)]
 #[test]
 fn gguf_function_signatures_compile() {
     // Every shipped wrapper is named below — if any disappear

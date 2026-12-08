@@ -5,6 +5,9 @@ use fuel_ir::{DType, Layout};
 /// failures, plus Fuel-local variants for missing kernels / dtype
 /// mismatches / non-contiguous matmul.
 #[derive(thiserror::Error, Debug)]
+// The size comes from the wrapped baracuda error types; boxing one would change
+// this public enum's variants.
+#[allow(clippy::large_enum_variant)]
 pub enum CudaError {
     #[error(transparent)]
     Cuda(#[from] baracuda_driver::Error),

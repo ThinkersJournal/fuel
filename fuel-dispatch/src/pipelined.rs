@@ -1537,23 +1537,21 @@ impl PipelinedExecutor {
                     // pure OpKind -> bool predicate with no OpParams access),
                     // so reject N>2 explicitly here, BEFORE the warm pass —
                     // see op_kind_is_capture_writeinto's doc comment.
-                    if op == OpKind::Concat {
-                        if let OpParams::Concat {
+                    if op == OpKind::Concat
+                        && let OpParams::Concat {
                             input_dim_sizes, ..
                         } = &compiled.op_params
-                        {
-                            if input_dim_sizes.len() != 2 {
-                                return Err(Error::Msg(format!(
-                                    "capture_decode: Concat node {:?} has {} inputs; only \
+                        && input_dim_sizes.len() != 2
+                    {
+                        return Err(Error::Msg(format!(
+                            "capture_decode: Concat node {:?} has {} inputs; only \
                                      2-input concat (the rope rotate-half shape) has a \
                                      write-into CUDA path today — N-ary (N>2) concat would \
                                      allocate mid-capture.",
-                                    item.node_id,
-                                    input_dim_sizes.len(),
-                                ))
-                                .bt());
-                            }
-                        }
+                            item.node_id,
+                            input_dim_sizes.len(),
+                        ))
+                        .bt());
                     }
                 }
                 // View / adopt / slot kinds: no alloc, no launch — capture-safe.

@@ -2,15 +2,13 @@
 //! Implementation of Backend traits for CUDA device
 //!
 
-use crate::builder_arg as barg;
 use fuel_ir::dtype::WithDType;
 use fuel_ir::op::{BinaryOpT, CmpOp, ReduceOp, UnaryOpT};
 use fuel_ir::quantized::GgmlDType;
 use fuel_ir::{DType, HostBuffer, Layout, Result};
 
-use crate::device::{LaunchArgs, LaunchConfig};
 use baracuda_driver::{DeviceBuffer as CudaSlice, DevicePtr};
-use baracuda_types::{DeviceRepr, KernelArg as PushKernelArg, ValidAsZeroBits};
+use baracuda_types::{DeviceRepr, ValidAsZeroBits};
 use half::{bf16, f16};
 
 use crate::device::CudaDevice;
@@ -70,51 +68,8 @@ pub(crate) fn dims_strides_usize(l: &Layout) -> Vec<usize> {
     v
 }
 
-/// Like `dims_strides_usize` but for two layouts sharing one dims slice (binary-op style):
-/// `[dims, lhs.stride(), rhs.stride()]`.
-pub(crate) fn dims_strides_strides_usize(dims: &[usize], a: &Layout, b: &Layout) -> Vec<usize> {
-    let sa = a.stride_unsigned();
-    let sb = b.stride_unsigned();
-    let mut v = Vec::with_capacity(dims.len() + sa.len() + sb.len());
-    v.extend_from_slice(dims);
-    v.extend_from_slice(&sa);
-    v.extend_from_slice(&sb);
-    v
-}
-
 // `conv_dims_strides_usize` retired in Phase 5b alongside the PTX
 // Conv*/ConvTranspose* structs that consumed its packed-strides arg.
-
-fn push_scalar_arg<'a>(
-    scalar: &'a fuel_ir::scalar::Scalar,
-    builder: &mut crate::device::LaunchArgs<'a>,
-) {
-    use fuel_ir::scalar::Scalar;
-    match scalar {
-        Scalar::U8(v) => builder.arg(v),
-        Scalar::I8(v) => builder.arg(v),
-        Scalar::U32(v) => builder.arg(v),
-        Scalar::I16(v) => builder.arg(v),
-        Scalar::I32(v) => builder.arg(v),
-        Scalar::I64(v) => builder.arg(v),
-        Scalar::F32(v) => builder.arg(v),
-        Scalar::F64(v) => builder.arg(v),
-        Scalar::F16(v) => builder.arg(v),
-        Scalar::BF16(v) => builder.arg(v),
-        Scalar::F8E4M3(v) => builder.arg(v),
-        Scalar::F8E5M2(v) => builder.arg(v),
-        // OCP-MX E8M0 block scale: pass the raw byte, as `U8` does. The
-        // kernel decodes `2^(X-127)` itself, so no host-side conversion.
-        Scalar::F8E8M0(v) => builder.arg(v),
-        // GAP-168(c): pass the `bool` directly rather than widening to `u8`.
-        // Rust guarantees `bool` is one byte holding exactly 0 or 1, which is
-        // the CUDA C++ `bool` ABI, and `bool: DeviceRepr` in baracuda-types.
-        // Widening is impossible here rather than merely undesirable: `builder`
-        // borrows the scalar for `'a`, so a `u8` materialized inside this arm is
-        // dropped at the end of the statement and fails to borrow-check.
-        Scalar::Bool(v) => builder.arg(v),
-    };
-}
 
 impl SlicePtrOrNull<usize> {
     pub fn params_from_layout(dev: &CudaDevice, l: &Layout) -> Result<Self> {
@@ -187,7 +142,7 @@ impl Map1 for Affine {
         if el == 0 {
             return Ok(out);
         }
-        let stream = dev.stream().as_raw() as *mut std::ffi::c_void;
+        let stream = dev.stream().as_raw();
         let x_ptr = src_slice.as_raw().0 as *const std::ffi::c_void;
         let y_ptr = out.as_raw().0 as *mut std::ffi::c_void;
         let contig = layout.is_contiguous();
@@ -380,7 +335,7 @@ fn unary_scalar_baracuda<T: DeviceRepr + WithDType + ValidAsZeroBits>(
     if el == 0 {
         return Ok(out);
     }
-    let stream = dev.stream().as_raw() as *mut std::ffi::c_void;
+    let stream = dev.stream().as_raw();
     let x_ptr = src_slice.as_raw().0 as *const std::ffi::c_void;
     let y_ptr = out.as_raw().0 as *mut std::ffi::c_void;
     let status = if layout.is_contiguous() {
@@ -678,7 +633,7 @@ impl Map1Any for FastReduce<'_> {
         let in_stride_i64: Vec<i64> = layout.stride().iter().map(|&s| s as i64).collect();
         let out_shape_i32: Vec<i32> = out_dims.iter().map(|&d| d as i32).collect();
         let src_slice = src.slice(layout.start_offset()..src.len());
-        let stream = dev.stream().as_raw() as *mut std::ffi::c_void;
+        let stream = dev.stream().as_raw();
 
         match self.1 {
             ReduceOp::Sum | ReduceOp::Min | ReduceOp::Max => {
@@ -982,7 +937,7 @@ pub fn unary_baracuda<T: DeviceRepr + WithDType + ValidAsZeroBits>(
     if el == 0 {
         return Ok(out);
     }
-    let stream = dev.stream().as_raw() as *mut std::ffi::c_void;
+    let stream = dev.stream().as_raw();
     let x_ptr = src_slice.as_raw().0 as *const std::ffi::c_void;
     let y_ptr = out.as_raw().0 as *mut std::ffi::c_void;
     let status = if layout.is_contiguous() {
@@ -1043,7 +998,7 @@ pub struct SliceGuard<'a>(std::marker::PhantomData<&'a ()>);
 
 fn slice_ptr<T: DeviceRepr>(v: &CudaSlice<T>, lo: usize) -> (u64, SliceGuard<'_>) {
     // Base pointer + byte-offset by `lo` elements.
-    let base = v.as_raw().0 as u64;
+    let base = v.as_raw().0;
     let offset_bytes = (lo * std::mem::size_of::<T>()) as u64;
     (base + offset_bytes, SliceGuard(std::marker::PhantomData))
 }
@@ -1073,7 +1028,7 @@ fn idx_ptr_for_baracuda(
             let view = s.slice(ids_l.start_offset()..s.len());
             let el = ids_l.shape().elem_count();
             let i32_buf = unsafe { dev.alloc::<i32>(el)? };
-            let stream = dev.stream().as_raw() as *mut std::ffi::c_void;
+            let stream = dev.stream().as_raw();
             let status = unsafe {
                 sys::baracuda_kernels_cast_u8_i32_run(
                     el as i64,
@@ -1240,7 +1195,7 @@ impl Map1 for IndexSelect<'_> {
             ))
             .bt()
         })?;
-        let stream = dev.stream().as_raw() as *mut std::ffi::c_void;
+        let stream = dev.stream().as_raw();
         let status = unsafe {
             run(
                 dst_el as i64,
@@ -1357,7 +1312,7 @@ impl Map1 for Gather<'_> {
             ))
             .bt()
         })?;
-        let stream = dev.stream().as_raw() as *mut std::ffi::c_void;
+        let stream = dev.stream().as_raw();
         let status = unsafe {
             run(
                 dst_el as i64,
@@ -1475,7 +1430,7 @@ impl Map2InPlace for IndexAdd<'_> {
             ))
             .bt()
         })?;
-        let stream = dev.stream().as_raw() as *mut std::ffi::c_void;
+        let stream = dev.stream().as_raw();
         let status = unsafe {
             run(
                 src_numel as i64,
@@ -1615,7 +1570,7 @@ fn run_scatter_like<T: DeviceRepr + WithDType + ValidAsZeroBits>(
         ))
         .bt()
     })?;
-    let stream = dev.stream().as_raw() as *mut std::ffi::c_void;
+    let stream = dev.stream().as_raw();
     let status = unsafe {
         run(
             upd_numel as i64,
@@ -1718,7 +1673,7 @@ fn baracuda_conv2d_fw<T: DeviceRepr + WithDType + ValidAsZeroBits>(
     let (out_h, out_w) = (params.out_h(), params.out_w());
     let dst_el = params.c_out * out_h * out_w * params.b_size;
     let out = unsafe { dev.alloc::<T>(dst_el)? };
-    let stream = dev.stream().as_raw() as *mut std::ffi::c_void;
+    let stream = dev.stream().as_raw();
     let out_ptr = out.as_raw().0 as *mut std::ffi::c_void;
     let (
         batch,
@@ -1888,7 +1843,7 @@ fn baracuda_conv1d_fw<T: DeviceRepr + WithDType + ValidAsZeroBits>(
     let l_out = params.l_out();
     let dst_el = params.c_out * l_out * params.b_size;
     let out = unsafe { dev.alloc::<T>(dst_el)? };
-    let stream = dev.stream().as_raw() as *mut std::ffi::c_void;
+    let stream = dev.stream().as_raw();
     let out_ptr = out.as_raw().0 as *mut std::ffi::c_void;
     let (batch, c_in, c_out, l_in, l_filt, stride_l, pad_l, dilation_l, groups) = (
         params.b_size as i32,
@@ -2039,7 +1994,7 @@ fn baracuda_conv_transpose2d_fw<T: DeviceRepr + WithDType + ValidAsZeroBits>(
     let (out_h, out_w) = (params.out_h(), params.out_w());
     let dst_el = params.c_out * out_h * out_w * params.b_size;
     let out = unsafe { dev.alloc::<T>(dst_el)? };
-    let stream = dev.stream().as_raw() as *mut std::ffi::c_void;
+    let stream = dev.stream().as_raw();
     let inp_ptr = inp.as_raw().0 as *const std::ffi::c_void;
     let k_ptr = k.as_raw().0 as *const std::ffi::c_void;
     let out_ptr = out.as_raw().0 as *mut std::ffi::c_void;
@@ -2218,7 +2173,7 @@ fn baracuda_conv_transpose1d_fw<T: DeviceRepr + WithDType + ValidAsZeroBits>(
     let l_out = params.l_out();
     let dst_el = params.c_out * l_out * params.b_size;
     let out = unsafe { dev.alloc::<T>(dst_el)? };
-    let stream = dev.stream().as_raw() as *mut std::ffi::c_void;
+    let stream = dev.stream().as_raw();
     let inp_ptr = inp.as_raw().0 as *const std::ffi::c_void;
     let k_ptr = k.as_raw().0 as *const std::ffi::c_void;
     let out_ptr = out.as_raw().0 as *mut std::ffi::c_void;
@@ -2474,7 +2429,7 @@ fn pool2d_baracuda<T: DeviceRepr + WithDType + ValidAsZeroBits>(
     let dst_el = batch * channels * h_out * w_out;
     // SAFETY: output written by the cuDNN kernel below.
     let out = unsafe { dev.alloc::<T>(dst_el)? };
-    let stream = dev.stream().as_raw() as *mut std::ffi::c_void;
+    let stream = dev.stream().as_raw();
     let x_ptr = inp.as_raw().0 as *const std::ffi::c_void;
     let y_ptr = out.as_raw().0 as *mut std::ffi::c_void;
     let (b, c, hi, wi, ho, wo) = (
@@ -2572,7 +2527,7 @@ fn upsample_nearest2d_baracuda<T: DeviceRepr + WithDType + ValidAsZeroBits>(
     // SAFETY: filled by the kernel below.
     let out = unsafe { dev.alloc::<T>(dst_el)? };
     let scratch = crate::baracuda::scratch::Workspace::alloc(dev, 0)?;
-    let stream = dev.stream().as_raw() as *mut std::ffi::c_void;
+    let stream = dev.stream().as_raw();
     let x_ptr = inp.as_raw().0 as *const std::ffi::c_void;
     let y_ptr = out.as_raw().0 as *mut std::ffi::c_void;
     let (n, c, ih, iw, oh, ow) = (
@@ -2708,7 +2663,7 @@ fn upsample_bilinear2d_baracuda<T: DeviceRepr + WithDType + ValidAsZeroBits>(
     // SAFETY: filled by the kernel below.
     let out = unsafe { dev.alloc::<T>(dst_el)? };
     let scratch = crate::baracuda::scratch::Workspace::alloc(dev, 0)?;
-    let stream = dev.stream().as_raw() as *mut std::ffi::c_void;
+    let stream = dev.stream().as_raw();
     let x_ptr = inp.as_raw().0 as *const std::ffi::c_void;
     let y_ptr = out.as_raw().0 as *mut std::ffi::c_void;
     let (n, c, ih, iw, oh, ow) = (
@@ -3006,7 +2961,7 @@ impl Map2 for WhereCond<'_> {
         let t_slice = t.slice(layout_t.start_offset()..t.len());
         let f_slice = f.slice(layout_f.start_offset()..f.len());
         let out = unsafe { dev.alloc::<T>(el)? };
-        let stream = dev.stream().as_raw() as *mut std::ffi::c_void;
+        let stream = dev.stream().as_raw();
         let status = unsafe {
             run(
                 el as i64,
@@ -3122,7 +3077,7 @@ fn binary_baracuda_raw(
     if el == 0 {
         return Ok(());
     }
-    let stream = dev.stream().as_raw() as *mut std::ffi::c_void;
+    let stream = dev.stream().as_raw();
     let both_contig = lhs_l.is_contiguous() && rhs_l.is_contiguous();
     let status = if both_contig {
         // SAFETY: device-resident a/b/y pointers; ws null/0.
@@ -3510,7 +3465,7 @@ fn cast_baracuda(
         ))
         .bt()
     })?;
-    let stream = dev.stream().as_raw() as *mut std::ffi::c_void;
+    let stream = dev.stream().as_raw();
     // SAFETY: device-resident pointers; workspace null/0.
     let status = unsafe {
         run(
@@ -3628,7 +3583,7 @@ fn matmul_q_gguf_baracuda(
     let workspace = dev.alloc_zeros::<u8>(workspace_bytes)?;
     let out = dev.alloc_zeros::<f32>(nrows)?;
 
-    let stream = dev.stream().as_raw() as *mut std::ffi::c_void;
+    let stream = dev.stream().as_raw();
     let ids_ptr = sorted_token_ids_dev.as_raw().0 as *const i32;
     let off_ptr = expert_offsets_dev.as_raw().0 as *const i32;
     let dst_ptr = out.as_raw().0 as *mut std::ffi::c_void;
@@ -3982,7 +3937,7 @@ impl CudaStorage {
         }
         let shape_i32: Vec<i32> = dims.iter().map(|&d| d as i32).collect();
         let stride_y: Vec<i64> = layout.stride().iter().map(|&s| s as i64).collect();
-        let stream = dev.stream().as_raw() as *mut std::ffi::c_void;
+        let stream = dev.stream().as_raw();
         let src_o = layout.start_offset();
 
         macro_rules! launch {
@@ -4440,7 +4395,7 @@ impl CudaStorage {
         use baracuda_kernels_sys as sys;
         let dims = layout.shape().dims();
         if dims.is_empty() {
-            return fuel_ir::bail!("softmax_last_dim: empty shape");
+            fuel_ir::bail!("softmax_last_dim: empty shape");
         }
         let device = self.device().clone();
         let rank = dims.len();
@@ -4454,7 +4409,7 @@ impl CudaStorage {
             }
             s
         };
-        let stream = device.stream().as_raw() as *mut std::ffi::c_void;
+        let stream = device.stream().as_raw();
         macro_rules! launch {
             ($variant:ident, $ty:ty, $run:ident, $label:expr) => {{
                 if let CudaStorageSlice::$variant(s) = &self.slice {
@@ -4507,7 +4462,7 @@ impl CudaStorage {
     /// Q4_0 matmul: `out = a @ dequant_q4_0(w_q_bytes)`.
     /// - `a`: F32 activations, shape `[..., m, k]`, contiguous.
     /// - `w_q_bytes`: Q4_0-packed weights stored as U32 chunks. Logical
-    ///    weight shape is `[n, k]`; blob size is `n * (k/32) * 18` bytes.
+    ///   weight shape is `[n, k]`; blob size is `n * (k/32) * 18` bytes.
     /// - Output: F32, shape `[..., m, n]`.
     ///
     /// **First-cut limitation:** only `m = 1` (the decode path) is
@@ -4528,24 +4483,24 @@ impl CudaStorage {
         a_layout: &Layout,
     ) -> Result<Self> {
         if self.dtype() != DType::F32 {
-            return fuel_ir::bail!(
+            fuel_ir::bail!(
                 "CudaStorage::matmul_q4_0: A must be F32, got {:?}",
                 self.dtype()
             );
         }
         if !a_layout.is_contiguous() {
-            return fuel_ir::bail!("CudaStorage::matmul_q4_0: requires contiguous A");
+            fuel_ir::bail!("CudaStorage::matmul_q4_0: requires contiguous A");
         }
         let a_dims = a_layout.shape().dims();
         let rank = a_dims.len();
         if rank < 2 {
-            return fuel_ir::bail!("CudaStorage::matmul_q4_0: A must be rank >= 2");
+            fuel_ir::bail!("CudaStorage::matmul_q4_0: A must be rank >= 2");
         }
         let m = a_dims[rank - 2];
         let batch: usize = a_dims[..rank - 2].iter().product::<usize>().max(1);
         let total_rows = batch * m;
         if total_rows != 1 {
-            return fuel_ir::bail!(
+            fuel_ir::bail!(
                 "CudaStorage::matmul_q4_0: only M=1 supported on CUDA today; \
                  got total_rows={total_rows}. Route prefill to Vulkan."
             );
@@ -4559,7 +4514,7 @@ impl CudaStorage {
     /// Q4_K_M matmul: `out = a @ dequant_q4_km(w_q_bytes)`.
     /// - `a`: F32 activations, shape `[..., m, k]`, contiguous.
     /// - `w_q_bytes`: Q4_K-packed weights stored as U32. Each
-    ///    256-element super-block is 144 bytes.
+    ///   256-element super-block is 144 bytes.
     /// - Output: F32, shape `[..., m, n]`.
     ///
     /// First-cut limitation: M=1 only (decode). `k` must be a
@@ -4576,24 +4531,24 @@ impl CudaStorage {
         a_layout: &Layout,
     ) -> Result<Self> {
         if self.dtype() != DType::F32 {
-            return fuel_ir::bail!(
+            fuel_ir::bail!(
                 "CudaStorage::matmul_q4_km: A must be F32, got {:?}",
                 self.dtype()
             );
         }
         if !a_layout.is_contiguous() {
-            return fuel_ir::bail!("CudaStorage::matmul_q4_km: requires contiguous A");
+            fuel_ir::bail!("CudaStorage::matmul_q4_km: requires contiguous A");
         }
         let a_dims = a_layout.shape().dims();
         let rank = a_dims.len();
         if rank < 2 {
-            return fuel_ir::bail!("CudaStorage::matmul_q4_km: A must be rank >= 2");
+            fuel_ir::bail!("CudaStorage::matmul_q4_km: A must be rank >= 2");
         }
         let m = a_dims[rank - 2];
         let batch: usize = a_dims[..rank - 2].iter().product::<usize>().max(1);
         let total_rows = batch * m;
         if total_rows != 1 {
-            return fuel_ir::bail!(
+            fuel_ir::bail!(
                 "CudaStorage::matmul_q4_km: only M=1 supported on CUDA today; \
                  got total_rows={total_rows}. Route prefill to Vulkan."
             );
@@ -4614,7 +4569,7 @@ impl CudaStorage {
         let dims = layout.shape().dims();
         let rank = dims.len();
         if rank == 0 {
-            return fuel_ir::bail!("rms_norm_last_dim: empty shape");
+            fuel_ir::bail!("rms_norm_last_dim: empty shape");
         }
         let last_dim = dims[rank - 1];
         let numel = layout.shape().elem_count();
@@ -4640,7 +4595,7 @@ impl CudaStorage {
             s
         };
         let axes_mask: i32 = 1 << (rank as i32 - 1);
-        let stream = device.stream().as_raw() as *mut std::ffi::c_void;
+        let stream = device.stream().as_raw();
         macro_rules! launch {
             ($variant:ident, $ty:ty, $run:ident, $label:expr) => {{
                 if let CudaStorageSlice::$variant(s) = &self.slice {
@@ -4709,7 +4664,7 @@ impl CudaStorage {
     ) -> Result<Self> {
         use baracuda_kernels_sys as sys;
         if self.dtype() != gain.dtype() {
-            return fuel_ir::bail!(
+            fuel_ir::bail!(
                 "rms_norm_with_gain: dtype mismatch x={:?} gain={:?}",
                 self.dtype(),
                 gain.dtype()
@@ -4718,7 +4673,7 @@ impl CudaStorage {
         let dims = layout.shape().dims();
         let rank = dims.len();
         if rank == 0 {
-            return fuel_ir::bail!("rms_norm_with_gain: empty shape");
+            fuel_ir::bail!("rms_norm_with_gain: empty shape");
         }
         let last_dim = dims[rank - 1];
         let numel = layout.shape().elem_count();
@@ -4744,7 +4699,7 @@ impl CudaStorage {
             s
         };
         let axes_mask: i32 = 1 << (rank as i32 - 1);
-        let stream = device.stream().as_raw() as *mut std::ffi::c_void;
+        let stream = device.stream().as_raw();
         macro_rules! launch {
             ($variant:ident, $ty:ty, $run:ident, $label:expr) => {{
                 if let (CudaStorageSlice::$variant(s), CudaStorageSlice::$variant(g)) =
@@ -4826,7 +4781,7 @@ impl CudaStorage {
     ) -> Result<Self> {
         use baracuda_kernels_sys as sys;
         if self.dtype() != gain.dtype() || self.dtype() != bias.dtype() {
-            return fuel_ir::bail!(
+            fuel_ir::bail!(
                 "layer_norm: dtype mismatch x={:?} gain={:?} bias={:?}",
                 self.dtype(),
                 gain.dtype(),
@@ -4836,7 +4791,7 @@ impl CudaStorage {
         let dims = layout.shape().dims();
         let rank = dims.len();
         if rank == 0 {
-            return fuel_ir::bail!("layer_norm: empty shape");
+            fuel_ir::bail!("layer_norm: empty shape");
         }
         let last_dim = dims[rank - 1];
         let numel = layout.shape().elem_count();
@@ -4862,7 +4817,7 @@ impl CudaStorage {
             s
         };
         let axes_mask: i32 = 1 << (rank as i32 - 1);
-        let stream = device.stream().as_raw() as *mut std::ffi::c_void;
+        let stream = device.stream().as_raw();
         macro_rules! launch {
             ($variant:ident, $ty:ty, $run:ident, $label:expr) => {{
                 if let (
@@ -4951,7 +4906,7 @@ impl CudaStorage {
     pub fn rope(&self, cos: &Self, sin: &Self, x_layout: &Layout) -> Result<Self> {
         use baracuda_kernels_sys as sys;
         if cos.dtype() != DType::F32 || sin.dtype() != DType::F32 {
-            return fuel_ir::bail!(
+            fuel_ir::bail!(
                 "CudaStorage::rope: cos/sin tables must be F32 (baracuda ABI), got cos={:?} sin={:?}",
                 cos.dtype(),
                 sin.dtype(),
@@ -4960,15 +4915,15 @@ impl CudaStorage {
         let dims = x_layout.shape().dims();
         let rank = dims.len();
         if rank < 2 {
-            return fuel_ir::bail!("CudaStorage::rope requires rank >= 2, got {dims:?}");
+            fuel_ir::bail!("CudaStorage::rope requires rank >= 2, got {dims:?}");
         }
         if !x_layout.is_contiguous() {
-            return fuel_ir::bail!("CudaStorage::rope first-cut requires contiguous x_layout");
+            fuel_ir::bail!("CudaStorage::rope first-cut requires contiguous x_layout");
         }
         let seq = dims[rank - 2];
         let head_dim = dims[rank - 1];
-        if head_dim % 2 != 0 {
-            return fuel_ir::bail!("CudaStorage::rope head_dim must be even, got {head_dim}");
+        if !head_dim.is_multiple_of(2) {
+            fuel_ir::bail!("CudaStorage::rope head_dim must be even, got {head_dim}");
         }
         let outer: usize = dims[..rank - 2].iter().product::<usize>().max(1);
         let bh = outer as i32;
@@ -4988,7 +4943,7 @@ impl CudaStorage {
         };
         let cos_ptr = cos_src.as_raw().0 as *const std::ffi::c_void;
         let sin_ptr = sin_src.as_raw().0 as *const std::ffi::c_void;
-        let stream = device.stream().as_raw() as *mut std::ffi::c_void;
+        let stream = device.stream().as_raw();
 
         macro_rules! launch {
             ($variant:ident, $ty:ty, $run:ident, $label:expr) => {{
@@ -5066,7 +5021,7 @@ impl CudaStorage {
     ) -> Result<Self> {
         use baracuda_kernels_sys as sys;
         if cos.dtype() != DType::F32 || sin.dtype() != DType::F32 {
-            return fuel_ir::bail!(
+            fuel_ir::bail!(
                 "rope_interleaved: cos/sin must be F32 (baracuda ABI), got cos={:?} sin={:?}",
                 cos.dtype(),
                 sin.dtype(),
@@ -5084,7 +5039,7 @@ impl CudaStorage {
         };
         let cos_ptr = cos_src.as_raw().0 as *const std::ffi::c_void;
         let sin_ptr = sin_src.as_raw().0 as *const std::ffi::c_void;
-        let stream = device.stream().as_raw() as *mut std::ffi::c_void;
+        let stream = device.stream().as_raw();
         macro_rules! launch {
             ($variant:ident, $ty:ty, $run:ident, $label:expr) => {{
                 if let CudaStorageSlice::$variant(s) = &self.slice {
@@ -5161,7 +5116,7 @@ impl CudaStorage {
     ) -> Result<Self> {
         use baracuda_kernels_sys as sys;
         if cos.dtype() != DType::F32 || sin.dtype() != DType::F32 {
-            return fuel_ir::bail!(
+            fuel_ir::bail!(
                 "rope_thd: cos/sin must be F32 (baracuda ABI), got cos={:?} sin={:?}",
                 cos.dtype(),
                 sin.dtype(),
@@ -5179,7 +5134,7 @@ impl CudaStorage {
         };
         let cos_ptr = cos_src.as_raw().0 as *const std::ffi::c_void;
         let sin_ptr = sin_src.as_raw().0 as *const std::ffi::c_void;
-        let stream = device.stream().as_raw() as *mut std::ffi::c_void;
+        let stream = device.stream().as_raw();
         macro_rules! launch {
             ($variant:ident, $ty:ty, $run:ident, $label:expr) => {{
                 if let CudaStorageSlice::$variant(s) = &self.slice {
@@ -5885,7 +5840,7 @@ fn copy_strided_baracuda(
         8 => baracuda_kernels_sys::baracuda_kernels_contiguize_b8_run,
         other => fuel_ir::bail!("copy_strided_src: unsupported byte width {other}"),
     };
-    let stream = dev.stream().as_raw() as *mut std::ffi::c_void;
+    let stream = dev.stream().as_raw();
     // SAFETY: device-resident src/dst pointers; shape/stride arrays are
     // host pointers per baracuda's contiguize ABI; offset=0 because
     // slice_src_and_dst already shifted src to start_offset.

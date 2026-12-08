@@ -51,13 +51,10 @@ binary_wrapper!(
     add_f32,
     fuel_cuda_backend::baracuda::binary::binary_add_f32_into
 );
+#[cfg(feature = "jit")]
 binary_wrapper!(
     add_f64,
     fuel_cuda_backend::baracuda::binary::binary_add_f64_into
-);
-binary_wrapper!(
-    mul_f32,
-    fuel_cuda_backend::baracuda::binary::binary_mul_f32_into
 );
 
 /// A `BindingEntry` for tests whose runner ignores the entry (the retained "the measurement sees a

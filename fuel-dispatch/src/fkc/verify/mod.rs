@@ -38,7 +38,7 @@
 //!
 //! ## Status — Task 4.6 (this slice)
 //!
-//! Adds [`harness::run_fkc_verify_harness`] (`#[cfg(feature = "cuda")]`):
+//! Adds [`harness::run_fkc_verify_harness`] (CUDA test builds):
 //! the rope-apply CUDA acceptance harness. Imports
 //! `fuel-dispatch/kernel-contracts/cuda/rope-apply.fkc.md` (baracuda's
 //! `rope_apply_<dt>_run` — shipped, never wired into any dispatch path
@@ -83,7 +83,8 @@ mod accuracy_qmatmul;
 mod accuracy_reduce;
 mod bit_stability;
 mod exact_ref;
-#[cfg(feature = "cuda")]
+// Called only by its own live test.
+#[cfg(all(test, feature = "cuda"))]
 mod harness;
 mod invoker_cpu;
 #[cfg(feature = "cuda")]
@@ -95,7 +96,7 @@ mod probe_recipes;
 pub(crate) mod seed_cpu_ledger;
 #[cfg(all(feature = "cuda", feature = "dev-tools"))]
 pub(crate) mod seed_cuda_accuracy;
-#[cfg(feature = "cuda")]
+#[cfg(all(feature = "cuda", any(feature = "dev-tools", test)))]
 pub(crate) mod seed_cuda_ledger;
 #[cfg(feature = "vulkan")]
 pub(crate) mod seed_vulkan_ledger;
@@ -153,9 +154,9 @@ pub use ulp::{
 };
 // The per-op transcendental classification — the SINGLE source `jit_ingest`'s
 // advisory ULP band shares with the region-level check above so the two never
-// drift. Gated like `jit_ingest`'s consumer of it (cuda, or jit under test): an
-// un-gated re-export would warn as unused elsewhere.
-#[cfg(any(feature = "cuda", all(feature = "jit", test)))]
+// drift. Gated like `jit_ingest`'s consumer of it (jit with cuda, or jit under
+// test): an un-gated re-export would warn as unused elsewhere.
+#[cfg(all(feature = "jit", any(feature = "cuda", test)))]
 pub(crate) use ulp::is_transcendental;
 // `CpuInvoker`: the CPU reference invoker `seed_cuda_ledger` diffs CUDA against
 // (cuda, via `super::`). `seed_cpu_ledger` reaches it by submodule path.
@@ -172,8 +173,6 @@ pub use invoker_cpu::CpuInvoker;
 // reuse the exact dtype-aware float→bytes encode without duplicating it.
 // (`harness`/`seed_cuda_ledger` each carry their own private `to_bytes`.)
 #[cfg(feature = "cuda")]
-pub use harness::run_fkc_verify_harness;
-#[cfg(feature = "cuda")]
 pub use invoker_cuda::CudaInvoker;
 #[cfg(feature = "vulkan")]
 #[allow(
@@ -181,10 +180,8 @@ pub use invoker_cuda::CudaInvoker;
     reason = "GAP-236 (unpublished verify API): fkc::verify's modules are private, so nothing outside this crate can reach it. Does NOT retire itself -- the expiry lives in GAP-236 and in Unpopped's handback precondition guard, which fires on their side when the API is named."
 )]
 pub use invoker_vulkan::VulkanInvoker;
-#[cfg(any(feature = "cuda", all(feature = "jit", test)))]
+#[cfg(all(feature = "jit", any(feature = "cuda", test)))]
 pub(crate) use seed_cpu_ledger::to_bytes;
-#[cfg(feature = "cuda")]
-pub use seed_cuda_ledger::{CudaSeedAttempt, run_cuda_verification};
 
 /// The embedded (compile-time) verification ledger. Thin wrapper so callers
 /// outside this module can reach it as `verify::embedded()` without

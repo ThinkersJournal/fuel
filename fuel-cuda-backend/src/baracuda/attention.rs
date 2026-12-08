@@ -133,7 +133,7 @@ fn rope_run(
     op_label: &'static str,
     dtype_size_bytes: usize,
 ) -> Result<CudaStorageBytes> {
-    if head_dim % 2 != 0 {
+    if !head_dim.is_multiple_of(2) {
         return Err(Error::Msg(format!(
             "{op_label}: head_dim must be even (got {head_dim})",
         ))
@@ -187,7 +187,7 @@ fn rope_run_into(
     op_label: &'static str,
     dtype_size_bytes: usize,
 ) -> Result<()> {
-    if head_dim % 2 != 0 {
+    if !head_dim.is_multiple_of(2) {
         return Err(Error::Msg(format!(
             "{op_label}: head_dim must be even (got {head_dim})",
         ))
@@ -208,7 +208,7 @@ fn rope_run_into(
         .bt());
     }
     let scratch = Workspace::alloc(&device, 0)?;
-    let stream = device.stream().as_raw() as *mut std::ffi::c_void;
+    let stream = device.stream().as_raw();
     let x_ptr = src.buffer().as_raw().0 as *const std::ffi::c_void;
     let y_ptr = out.buffer().as_raw().0 as *mut std::ffi::c_void;
 
@@ -360,7 +360,7 @@ fn flash_sdpa_run(
     let lse_bytes = batch * heads * q_len * std::mem::size_of::<f32>();
     let lse_buf = device.alloc_zeros::<u8>(lse_bytes)?;
     let scratch = Workspace::alloc(&device, 0)?;
-    let stream = device.stream().as_raw() as *mut std::ffi::c_void;
+    let stream = device.stream().as_raw();
 
     let q_ptr = q.buffer().as_raw().0 as *const std::ffi::c_void;
     let k_ptr = k.buffer().as_raw().0 as *const std::ffi::c_void;
@@ -555,7 +555,7 @@ fn rope_apply_run_into(
     op_label: &'static str,
     dtype_size_bytes: usize,
 ) -> Result<()> {
-    if head_dim % 2 != 0 {
+    if !head_dim.is_multiple_of(2) {
         return Err(Error::Msg(format!(
             "{op_label}: head_dim must be even (got {head_dim})",
         ))
@@ -615,7 +615,7 @@ fn rope_apply_run_into(
     let stride_b: i32 = 0; // single shared cos/sin table across every outer row
 
     let scratch = Workspace::alloc(&device, 0)?;
-    let stream = device.stream().as_raw() as *mut std::ffi::c_void;
+    let stream = device.stream().as_raw();
     let x_ptr = x.buffer().as_raw().0 as *const std::ffi::c_void;
     let cos_ptr = cos.buffer().as_raw().0 as *const std::ffi::c_void;
     let sin_ptr = sin.buffer().as_raw().0 as *const std::ffi::c_void;
@@ -936,7 +936,7 @@ fn sdpa_arbmask_run(
     let lse_bytes = batch * heads * q_len * std::mem::size_of::<f32>();
     let lse_buf = device.alloc_zeros::<u8>(lse_bytes)?;
     let scratch = Workspace::alloc(&device, 0)?;
-    let stream = device.stream().as_raw() as *mut std::ffi::c_void;
+    let stream = device.stream().as_raw();
 
     let q_ptr = q.buffer().as_raw().0 as *const std::ffi::c_void;
     let k_ptr = k.buffer().as_raw().0 as *const std::ffi::c_void;
@@ -1240,7 +1240,7 @@ fn flash_decoding_run(
         ))
         .bt());
     }
-    if hkv == 0 || hq % hkv != 0 {
+    if hkv == 0 || !hq.is_multiple_of(hkv) {
         return Err(Error::Msg(format!(
             "{op_label}: Hq={hq} must be a positive multiple of Hkv={hkv} (GQA)",
         ))
@@ -1291,7 +1291,7 @@ fn flash_decoding_run(
     // SAFETY: pure host-side size query.
     let ws_need = unsafe { ws_bytes(batch_i, heads_i, sk_i, d_i) };
 
-    let stream = device.stream().as_raw() as *mut std::ffi::c_void;
+    let stream = device.stream().as_raw();
     let q_ptr = q.buffer().as_raw().0 as *const std::ffi::c_void;
     let k_ptr = k.buffer().as_raw().0 as *const std::ffi::c_void;
     let v_ptr = v.buffer().as_raw().0 as *const std::ffi::c_void;
@@ -1423,7 +1423,9 @@ mod fused_rope_tests {
     }
 
     fn bytes_to_f32s(b: &[u8]) -> Vec<f32> {
-        b.chunks_exact(4)
+        b.as_chunks::<4>()
+            .0
+            .iter()
             .map(|c| f32::from_le_bytes([c[0], c[1], c[2], c[3]]))
             .collect()
     }

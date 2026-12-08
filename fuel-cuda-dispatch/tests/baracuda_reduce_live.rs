@@ -73,7 +73,7 @@ fn run_reduce_f32(
     let kernel = pick_alt(&table, op, &[DType::F32, DType::F32], expected);
     let layout = Layout::contiguous(Shape::from_dims(in_shape));
     kernel(
-        &[src_arc.clone()],
+        std::slice::from_ref(&src_arc),
         &mut [out_arc.clone()],
         &[layout],
         &OpParams::Reduce {

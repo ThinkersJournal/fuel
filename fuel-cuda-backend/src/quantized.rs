@@ -1,11 +1,9 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
-use crate::WrapErr;
-use crate::{CudaDevice, CudaStorage, Result, builder_arg as barg};
+use crate::{CudaDevice, CudaStorage, Result};
 use fuel_backend_contract::dyn_backend::DynBackendStorage;
 use fuel_backend_contract::quantized::{DynQuantizedStorage, QuantizedDeviceKernels};
 use fuel_ir::quantized::GgmlDType;
 use fuel_quantized::GgmlType;
-use half::f16;
 use std::any::Any;
 use std::borrow::Cow;
 
@@ -40,10 +38,6 @@ pub const MATRIX_ROW_PADDING: usize = 512;
 
 fn ceil_div(p: usize, q: usize) -> usize {
     p.div_ceil(q)
-}
-
-fn pad(p: usize, q: usize) -> usize {
-    ceil_div(p, q) * q
 }
 
 // `quantize_q8_1` PTX wrapper retired in Phase 4 — baracuda alpha.37's
@@ -93,7 +87,7 @@ fn dequantize_f32(
     dtype.check_dequant_count("dequantize_f32", elem_count, data.len)?;
     let run = pick_dequant(dtype)?;
     let dst = unsafe { dev.alloc::<f32>(elem_count)? };
-    let stream = dev.stream().as_raw() as *mut std::ffi::c_void;
+    let stream = dev.stream().as_raw();
     let x_ptr = data.inner.as_raw().0 as *const std::ffi::c_void;
     let y_ptr = dst.as_raw().0 as *mut std::ffi::c_void;
     // SAFETY: device-resident pointers + live stream; workspace null/0
@@ -256,7 +250,7 @@ fn baracuda_batched_mmvq(
     let out_elems = m_total * n_rows;
     let dst = dev.alloc_zeros::<f32>(out_elems)?;
 
-    let stream = dev.stream().as_raw() as *mut std::ffi::c_void;
+    let stream = dev.stream().as_raw();
     let w_ptr = weights.inner.as_raw().0 as *const std::ffi::c_void;
     let a_ptr = activations.as_raw().0 as *const std::ffi::c_void;
     let ids_ptr = sorted_token_ids_dev.as_raw().0 as *const i32;
