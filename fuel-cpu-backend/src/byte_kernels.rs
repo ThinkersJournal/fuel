@@ -10454,7 +10454,7 @@ where
         if !first_set[out_flat] {
             output[out_flat] = v;
             first_set[out_flat] = true;
-        } else if v > output[out_flat] {
+        } else if v > output[out_flat] || v.partial_cmp(&v).is_none() {
             output[out_flat] = v;
         }
     }
@@ -12434,6 +12434,40 @@ mod tests {
             }
         };
     }
+    /// The backward kernel's max is the forward max: a group whose max is NaN
+    /// selects no element, wherever in the group the NaN sits.
+    #[test]
+    fn reduce_max_to_backward_uses_the_forward_max_on_nan() {
+        macro_rules! check {
+            ($kernel:ident, $conv:expr, $back:expr) => {{
+                let x = [1.0, f64::NAN, 5.0, f64::NAN, 1.0, 5.0, 5.0, 2.0, 5.0].map($conv);
+                let up = [1.0_f64, 1.0, 1.0].map($conv);
+                let input = CpuStorageBytes::from_slice(&x);
+                let upstream = CpuStorageBytes::from_slice(&up);
+                let mut out = CpuStorageBytes::from_slice(&x);
+                $kernel(&input, &upstream, &mut out, &[3, 3], &[3, 1]).unwrap();
+                let got: Vec<f64> = out.as_slice().unwrap().iter().map(|&v| $back(v)).collect();
+                assert_eq!(got, [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.5, 0.0, 0.5]);
+            }};
+        }
+        check!(
+            reduce_max_to_backward_f32,
+            |a| a as f32,
+            |a: f32| f64::from(a)
+        );
+        check!(reduce_max_to_backward_f64, |a| a, |a: f64| a);
+        check!(
+            reduce_max_to_backward_bf16,
+            half::bf16::from_f64,
+            half::bf16::to_f64
+        );
+        check!(
+            reduce_max_to_backward_f16,
+            half::f16::from_f64,
+            half::f16::to_f64
+        );
+    }
+
     reduce_nan_tests!(
         red_nan_f32,
         f32,
