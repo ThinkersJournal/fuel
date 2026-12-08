@@ -3,6 +3,11 @@ This documents the main changes to the `fuel` workspace.
 
 > **0.42.0 is not a `main` version.** It is reserved for a seam-only crates.io release (`fuel-kernel-seam-types` and `fuel-kernel-seam` on `unpopped-vocab` ^0.43.2) cut from the branch `seam-vocab-043`. Versions on `main` go 0.41.x, then 0.43.0 (the vocabulary bump); do not stamp 0.42.0 on `main`.
 
+## v0.84.3 - 2026-12-08 (PM-allocated; not breaking: GGUF loader, scripts and tests; written by pm-assist from the PR body)
+
+- Row 173: `BertGguf` reads `tokenizer.ggml.token_type_count` instead of assuming 2, so the bge-m3 GGUF loads; its parity test returns early where the model file is absent (GAP-425).
+- `scripts/gpu-run*.ps1` and their tests recopied from gpu-run v5 (holder metadata in `%ProgramData%\gpu-run`).
+
 ## v0.84.2 - 2026-12-08 (PM-allocated; not breaking: CPU kernel update, parity tests and docs; written by pm-assist from the PR body)
 
 - CPU: the reduce-max-to backward kernel takes the same maximum as the forward kernel (f32, f64, f16, bf16).
