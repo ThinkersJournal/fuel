@@ -66,3 +66,33 @@ jobs:
           $ErrorActionPreference = 'Stop'
           cargo test -j 4 --locked --release -p fuel-transformers --test qwen3_5_gdn_mixer --test qwen3_5_gdn_recurrence --test qwen3_5_attention --test qwen3_5_forward -- --nocapture
           if ($LASTEXITCODE -ne 0) { throw "cargo test exit $LASTEXITCODE" }
+
+  # --test-threads=1: two tests opening one cached file at once failed on Windows with os error 32
+  # (GAP-425).
+  gguf-embedding-parity:
+    name: bge-small and nomic GGUF parity (self-hosted)
+    runs-on: [self-hosted, Windows, X64, gpu, fuel]
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Fetch the GGUF files into a job-local HF cache
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $hf = Join-Path $env:RUNNER_TEMP 'hf'
+          "HF_HOME=$hf" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding ascii
+          python -m pip install --quiet huggingface_hub
+          if ($LASTEXITCODE -ne 0) { throw "pip install huggingface_hub failed ($LASTEXITCODE)" }
+          $env:HF_HOME = $hf
+          python -c "from huggingface_hub import hf_hub_download as d; d('CompendiumLabs/bge-small-en-v1.5-gguf', 'bge-small-en-v1.5-f16.gguf'); d('nomic-ai/nomic-embed-text-v1.5-GGUF', 'nomic-embed-text-v1.5.f16.gguf')"
+          if ($LASTEXITCODE -ne 0) { throw "GGUF download failed ($LASTEXITCODE)" }
+
+      - name: cargo test (bge-small and nomic parity; a missing file fails)
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Continue'
+          cargo test -j 4 --locked --release -p fuel-transformers --test bert_gguf_parity -- bge_small --test-threads=1 --nocapture
+          if ($LASTEXITCODE -ne 0) { throw "cargo test (bge-small) exit $LASTEXITCODE" }
+          cargo test -j 4 --locked --release -p fuel-transformers --test nomic_gguf_parity -- --test-threads=1 --nocapture
+          if ($LASTEXITCODE -ne 0) { throw "cargo test (nomic) exit $LASTEXITCODE" }
