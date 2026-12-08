@@ -59,7 +59,10 @@ DivElementwise [BF16, BF16, BF16] Vulkan src=vulkan-slang generic=true rev=275a1
 DivElementwise [F16, F16, F16] Vulkan src=vulkan-slang generic=true rev=275a14da093bdfe0
 DivElementwise [F32, F32, F32] Vulkan src=vulkan-slang generic=true rev=275a14da093bdfe0
 DivElementwise [F64, F64, F64] Vulkan src=vulkan-slang generic=true rev=275a14da093bdfe0
+EqualElementwise [BF16, BF16, Bool] Vulkan src=vulkan-glsl generic=false rev=dc730a2026f32244
+EqualElementwise [F16, F16, Bool] Vulkan src=vulkan-glsl generic=false rev=f22809a0cfd48bce
 EqualElementwise [F32, F32, Bool] Vulkan src=vulkan-glsl generic=false rev=1f7e20bd0df3a494
+EqualElementwise [F64, F64, Bool] Vulkan src=vulkan-glsl generic=false rev=64967bb9fc05c0ee
 ExpElementwise [BF16, BF16] Vulkan src=vulkan-slang generic=false rev=6859c1784a5fb6ed
 ExpElementwise [F16, F16] Vulkan src=vulkan-slang generic=true rev=e266c9c1e075a0b2
 ExpElementwise [F32, F32] Vulkan src=vulkan-slang generic=true rev=e266c9c1e075a0b2
@@ -93,8 +96,14 @@ GeluTanhElementwise [BF16, BF16] Vulkan src=vulkan-slang generic=false rev=597c9
 GeluTanhElementwise [F16, F16] Vulkan src=vulkan-slang generic=true rev=5551e61efd4bfab0
 GeluTanhElementwise [F32, F32] Vulkan src=vulkan-slang generic=true rev=5551e61efd4bfab0
 GeluTanhElementwise [F64, F64] Vulkan src=vulkan-slang generic=true rev=5551e61efd4bfab0
+GreaterElementwise [BF16, BF16, Bool] Vulkan src=vulkan-glsl generic=false rev=449b8df59dfb78b0
+GreaterElementwise [F16, F16, Bool] Vulkan src=vulkan-glsl generic=false rev=20e1aede3d47a6a8
 GreaterElementwise [F32, F32, Bool] Vulkan src=vulkan-glsl generic=false rev=4db9db1c3bae7446
+GreaterElementwise [F64, F64, Bool] Vulkan src=vulkan-glsl generic=false rev=5d11b59f43dee2e0
+GreaterEqualElementwise [BF16, BF16, Bool] Vulkan src=vulkan-glsl generic=false rev=a55a4bb59c6a0d50
+GreaterEqualElementwise [F16, F16, Bool] Vulkan src=vulkan-glsl generic=false rev=70109aa42fe2c08a
 GreaterEqualElementwise [F32, F32, Bool] Vulkan src=vulkan-glsl generic=false rev=2f9f27c577034ec0
+GreaterEqualElementwise [F64, F64, Bool] Vulkan src=vulkan-glsl generic=false rev=c1f808609a1dc674
 IndexAdd [BF16, U32, BF16, BF16] Vulkan src=vulkan-slang generic=false rev=2e94a9d51dacf3b1
 IndexAdd [F16, U32, F16, F16] Vulkan src=vulkan-slang generic=false rev=2e94a9d51dacf3b1
 IndexAdd [F32, U32, F32, F32] Vulkan src=vulkan-slang generic=false rev=2e94a9d51dacf3b1
@@ -111,8 +120,14 @@ LayerNormLastDimBackward [BF16, BF16, BF16] Vulkan src=vulkan-slang generic=fals
 LayerNormLastDimBackward [F16, F16, F16] Vulkan src=vulkan-slang generic=false rev=5d74385b65b37c39
 LayerNormLastDimBackward [F32, F32, F32] Vulkan src=vulkan-slang generic=false rev=5d74385b65b37c39
 LayerNormLastDimBackward [F64, F64, F64] Vulkan src=vulkan-slang generic=false rev=5d74385b65b37c39
+LessElementwise [BF16, BF16, Bool] Vulkan src=vulkan-glsl generic=false rev=9f4d084629dc054b
+LessElementwise [F16, F16, Bool] Vulkan src=vulkan-glsl generic=false rev=d55f4203d251c627
 LessElementwise [F32, F32, Bool] Vulkan src=vulkan-glsl generic=false rev=b1d13aba4b3e9bdd
+LessElementwise [F64, F64, Bool] Vulkan src=vulkan-glsl generic=false rev=68e401667783fbb9
+LessEqualElementwise [BF16, BF16, Bool] Vulkan src=vulkan-glsl generic=false rev=70dcc02bb88c2efd
+LessEqualElementwise [F16, F16, Bool] Vulkan src=vulkan-glsl generic=false rev=47c492c8323d489f
 LessEqualElementwise [F32, F32, Bool] Vulkan src=vulkan-glsl generic=false rev=67ff4576630545bd
+LessEqualElementwise [F64, F64, Bool] Vulkan src=vulkan-glsl generic=false rev=28e29572b4bc8c6b
 LogElementwise [BF16, BF16] Vulkan src=vulkan-slang generic=false rev=9509a0a071e5de70
 LogElementwise [F16, F16] Vulkan src=vulkan-slang generic=true rev=ce99e1b231b3cc71
 LogElementwise [F32, F32] Vulkan src=vulkan-slang generic=true rev=ce99e1b231b3cc71
@@ -157,7 +172,10 @@ NegElementwise [BF16, BF16] Vulkan src=vulkan-slang generic=false rev=444713fdd0
 NegElementwise [F16, F16] Vulkan src=vulkan-slang generic=true rev=023775f8049f9495
 NegElementwise [F32, F32] Vulkan src=vulkan-slang generic=true rev=023775f8049f9495
 NegElementwise [F64, F64] Vulkan src=vulkan-slang generic=true rev=023775f8049f9495
+NotEqualElementwise [BF16, BF16, Bool] Vulkan src=vulkan-glsl generic=false rev=f59feb569b3b581d
+NotEqualElementwise [F16, F16, Bool] Vulkan src=vulkan-glsl generic=false rev=14334201b87c902f
 NotEqualElementwise [F32, F32, Bool] Vulkan src=vulkan-glsl generic=false rev=ef8ad8b17693eab1
+NotEqualElementwise [F64, F64, Bool] Vulkan src=vulkan-glsl generic=false rev=4a1d4fadc1a3f40d
 Pad [BF16, BF16] Vulkan src=vulkan-slang generic=false rev=a13f0e1188eb1bec
 Pad [F16, F16] Vulkan src=vulkan-slang generic=false rev=a13f0e1188eb1bec
 Pad [F32, F32] Vulkan src=vulkan-slang generic=false rev=a13f0e1188eb1bec

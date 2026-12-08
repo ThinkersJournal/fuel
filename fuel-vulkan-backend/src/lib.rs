@@ -10703,11 +10703,53 @@ impl VulkanBackend {
         b: &VulkanStorageBytes,
         out: &mut VulkanStorageBytes,
     ) -> fuel_ir::Result<()> {
+        let kernel = (
+            &self.pipelines.compare_f32_pipeline,
+            &self.pipelines.compare_f32_layout,
+        );
+        self.compare_words(kernel, (4, 0), op_id, op_name, a, b, out)
+    }
+
+    /// [`Self::compare_f32_bytes`] for f16, bf16 and f64 operands.
+    pub fn compare_float_bytes(
+        &self,
+        dtype: fuel_ir::DType,
+        op_id: u32,
+        op_name: &'static str,
+        a: &VulkanStorageBytes,
+        b: &VulkanStorageBytes,
+        out: &mut VulkanStorageBytes,
+    ) -> fuel_ir::Result<()> {
+        // (bytes per element, `kind` in compare_float.glsl)
+        let element = match dtype {
+            fuel_ir::DType::F16 => (2, 0),
+            fuel_ir::DType::BF16 => (2, 1),
+            fuel_ir::DType::F64 => (8, 2),
+            other => fuel_ir::bail!("{op_name}: no comparison for {other:?}"),
+        };
+        let kernel = (
+            &self.pipelines.compare_float_pipeline,
+            &self.pipelines.compare_float_layout,
+        );
+        self.compare_words(kernel, element, op_id, op_name, a, b, out)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn compare_words(
+        &self,
+        (pipeline, layout): (&ComputePipeline, &PipelineLayout),
+        (width, kind): (usize, u32),
+        op_id: u32,
+        op_name: &'static str,
+        a: &VulkanStorageBytes,
+        b: &VulkanStorageBytes,
+        out: &mut VulkanStorageBytes,
+    ) -> fuel_ir::Result<()> {
         let n = out.len_bytes();
-        if a.len_bytes() != n * 4 || b.len_bytes() != n * 4 {
+        if a.len_bytes() != n * width || b.len_bytes() != n * width {
             fuel_ir::bail!(
                 "{op_name}: {n} outputs need {} bytes per input, got {} and {}",
-                n * 4,
+                n * width,
                 a.len_bytes(),
                 b.len_bytes(),
             );
@@ -10725,21 +10767,24 @@ impl VulkanBackend {
         struct Params {
             n: u32,
             op_id: u32,
-            _pad: [u32; 2],
+            kind: u32,
+            _pad: u32,
         }
         let count =
             u32::try_from(n).map_err(|_| fuel_ir::Error::Msg(format!("{op_name}: too large")))?;
         let (pbuf, pmem) = self.upload_params(&Params {
             n: count,
             op_id,
-            _pad: [0; 2],
+            kind,
+            _pad: 0,
         })?;
         let desc = self
             .pipelines
             .allocate_desc(&self.pipelines.layout_3s1u)
             .map_err(vk_err)?;
-        desc.write_buffer(0, DescriptorType::STORAGE_BUFFER, a_buf, 0, (n * 4) as u64);
-        desc.write_buffer(1, DescriptorType::STORAGE_BUFFER, b_buf, 0, (n * 4) as u64);
+        let input_range = (n * width).next_multiple_of(4) as u64;
+        desc.write_buffer(0, DescriptorType::STORAGE_BUFFER, a_buf, 0, input_range);
+        desc.write_buffer(1, DescriptorType::STORAGE_BUFFER, b_buf, 0, input_range);
         desc.write_buffer(
             2,
             DescriptorType::STORAGE_BUFFER,
@@ -10752,8 +10797,8 @@ impl VulkanBackend {
         let wb = [out_buf.raw()];
         self.record_dispatch_batched(
             op_name,
-            &self.pipelines.compare_f32_pipeline,
-            &self.pipelines.compare_f32_layout,
+            pipeline,
+            layout,
             desc,
             (Self::workgroups(n.div_ceil(4)), 1, 1),
             vec![(pbuf, pmem)],
