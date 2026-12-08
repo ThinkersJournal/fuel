@@ -1682,7 +1682,6 @@ fuel-transformers/tests/bert_gguf_parity.rs	own		no lineage; 0 of 85 lines verba
 fuel-transformers/tests/common/gguf_synth.rs	own		no lineage; 3 of 86 lines verbatim in candle (3%)
 fuel-transformers/tests/config_parser_membership.rs	own		no lineage; 0 of 248 lines verbatim in candle (0%)
 fuel-transformers/tests/fixtures/all_minilm_f16_ollama.json	own		no lineage; 0 of 1 lines verbatim in candle (0%)
-fuel-transformers/tests/fixtures/bge_large_f16_ollama.json	own		no lineage; 0 of 1 lines verbatim in candle (0%)
 fuel-transformers/tests/fixtures/bge_small_f16_ollama.json	own		no lineage; 0 of 1 lines verbatim in candle (0%)
 fuel-transformers/tests/fixtures/mxbai_large_f16_ollama.json	own		no lineage; 0 of 1 lines verbatim in candle (0%)
 fuel-transformers/tests/fixtures/nomic_v15_f16_ollama.json	own		no lineage; 0 of 1 lines verbatim in candle (0%)
