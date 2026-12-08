@@ -42916,5 +42916,145 @@
       "output_seeded": false,
       "repeat_calls": 16
     }
+  },
+  {
+    "kernel_ref": "vulkan-slang",
+    "backend": "Vulkan",
+    "dtypes": [
+      "F32",
+      "F32"
+    ],
+    "kernel_revision_hash": 2483563990055458593,
+    "claim": "max_absolute",
+    "result": "pass",
+    "verified_at": "epoch:1796715398",
+    "protocol_version": 1,
+    "evidence": {
+      "adapter": "NVIDIA GeForce RTX 4070 Laptop GPU",
+      "bound": 1e-05,
+      "cases": [
+        {
+          "abs": 1.9951767904480278e-07,
+          "case": "rows=1 cols=1024",
+          "rel": 1.2017671195000925e-07
+        },
+        {
+          "abs": 2.1717107978602712e-07,
+          "case": "rows=16 cols=1024",
+          "rel": 1.6395038390358557e-07
+        },
+        {
+          "abs": 2.760194506290503e-07,
+          "case": "rows=21 cols=1024",
+          "rel": 1.659920918205439e-07
+        },
+        {
+          "abs": 1.274231542502946e-07,
+          "case": "rows=1 cols=3072",
+          "rel": 1.0719675818987444e-07
+        },
+        {
+          "abs": 1.8838493676121004e-07,
+          "case": "rows=8 cols=128",
+          "rel": 1.214986411648756e-07
+        },
+        {
+          "abs": 2.4928960873360495e-07,
+          "case": "rows=16 cols=128",
+          "rel": 1.3886421655782764e-07
+        },
+        {
+          "abs": 3.4909526425153103e-07,
+          "case": "rows=448 cols=128",
+          "rel": 2.0159531681711805e-07
+        },
+        {
+          "abs": 1.6253649492981026e-07,
+          "case": "rows=1 cols=4096",
+          "rel": 1.2421139296382322e-07
+        },
+        {
+          "abs": 2.2741790672853313e-07,
+          "case": "rows=32 cols=64",
+          "rel": 1.7114295590948904e-07
+        }
+      ],
+      "harness": "board-240/seed_vulkan_matmul_accuracy",
+      "input_range": "uniform [-2, 2)",
+      "measured_worst": 3.4909526425153103e-07,
+      "metric": "abs = |out-ref|; rel = |out-ref| / max(|ref|, 1.0)",
+      "op": "LayerNormLastDim",
+      "reference": "f64 host (x - mean) / sqrt(var + eps)"
+    }
+  },
+  {
+    "kernel_ref": "vulkan-slang",
+    "backend": "Vulkan",
+    "dtypes": [
+      "F32",
+      "F32"
+    ],
+    "kernel_revision_hash": 2483563990055458593,
+    "claim": "max_relative",
+    "result": "pass",
+    "verified_at": "epoch:1796715398",
+    "protocol_version": 1,
+    "evidence": {
+      "adapter": "NVIDIA GeForce RTX 4070 Laptop GPU",
+      "bound": 1e-05,
+      "cases": [
+        {
+          "abs": 1.9951767904480278e-07,
+          "case": "rows=1 cols=1024",
+          "rel": 1.2017671195000925e-07
+        },
+        {
+          "abs": 2.1717107978602712e-07,
+          "case": "rows=16 cols=1024",
+          "rel": 1.6395038390358557e-07
+        },
+        {
+          "abs": 2.760194506290503e-07,
+          "case": "rows=21 cols=1024",
+          "rel": 1.659920918205439e-07
+        },
+        {
+          "abs": 1.274231542502946e-07,
+          "case": "rows=1 cols=3072",
+          "rel": 1.0719675818987444e-07
+        },
+        {
+          "abs": 1.8838493676121004e-07,
+          "case": "rows=8 cols=128",
+          "rel": 1.214986411648756e-07
+        },
+        {
+          "abs": 2.4928960873360495e-07,
+          "case": "rows=16 cols=128",
+          "rel": 1.3886421655782764e-07
+        },
+        {
+          "abs": 3.4909526425153103e-07,
+          "case": "rows=448 cols=128",
+          "rel": 2.0159531681711805e-07
+        },
+        {
+          "abs": 1.6253649492981026e-07,
+          "case": "rows=1 cols=4096",
+          "rel": 1.2421139296382322e-07
+        },
+        {
+          "abs": 2.2741790672853313e-07,
+          "case": "rows=32 cols=64",
+          "rel": 1.7114295590948904e-07
+        }
+      ],
+      "harness": "board-240/seed_vulkan_matmul_accuracy",
+      "input_range": "uniform [-2, 2)",
+      "measured_worst": 2.0159531681711805e-07,
+      "metric": "abs = |out-ref|; rel = |out-ref| / max(|ref|, 1.0)",
+      "op": "LayerNormLastDim",
+      "reference": "f64 host (x - mean) / sqrt(var + eps)"
+    }
   }
 ]

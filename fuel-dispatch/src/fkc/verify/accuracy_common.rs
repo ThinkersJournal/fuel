@@ -231,6 +231,21 @@ pub(crate) fn reference_rms_norm(x: &[f32], rows: usize, cols: usize, eps: f64) 
     out
 }
 
+/// `f64` host reference of layer norm without affine: `(x - mean) / sqrt(var + eps)` per row.
+pub(crate) fn reference_layer_norm(x: &[f32], rows: usize, cols: usize, eps: f64) -> Vec<f64> {
+    let mut out = vec![0f64; rows * cols];
+    for r in 0..rows {
+        let row = &x[r * cols..(r + 1) * cols];
+        let mean = row.iter().map(|&v| v as f64).sum::<f64>() / cols as f64;
+        let var = row.iter().map(|&v| (v as f64 - mean).powi(2)).sum::<f64>() / cols as f64;
+        let inv = 1.0 / (var + eps).sqrt();
+        for c in 0..cols {
+            out[r * cols + c] = (row[c] as f64 - mean) * inv;
+        }
+    }
+    out
+}
+
 /// `f64` host reference of softmax along the last dim.
 pub(crate) fn reference_softmax(x: &[f32], rows: usize, cols: usize) -> Vec<f64> {
     let mut out = vec![0f64; rows * cols];
@@ -351,6 +366,40 @@ pub(crate) fn measure_rms_norm(
     ))
 }
 
+pub(crate) fn measure_layer_norm(
+    run: &Runner,
+    entry: &BindingEntry,
+    claim: Claim,
+) -> Result<OpAccuracy, VerifyError> {
+    let dt = [DType::F32, DType::F32];
+    let mut cases = Vec::new();
+    for (idx, &(rows, cols)) in NORM_SHAPES.iter().enumerate() {
+        let x = scaled(rows * cols, 0x3800 + idx as u64, 2.0);
+        let params = OpParams::NormLastDim {
+            outer_count: rows,
+            last_dim: cols,
+            eps: NORM_EPS,
+        };
+        let got = run(
+            entry,
+            params,
+            &[f32_tensor(vec![rows, cols], &x)],
+            vec![rows, cols],
+        )?;
+        let want = reference_layer_norm(&x, rows, cols, NORM_EPS);
+        cases.push(case(format!("rows={rows} cols={cols}"), &got, &want));
+    }
+    Ok(OpAccuracy::new(
+        OpKind::LayerNormLastDim,
+        &dt,
+        claim,
+        entry,
+        cases,
+        "f64 host (x - mean) / sqrt(var + eps)",
+        "uniform [-2, 2)",
+    ))
+}
+
 pub(crate) fn measure_softmax(
     run: &Runner,
     entry: &BindingEntry,
@@ -461,6 +510,13 @@ mod tests {
         let r = reference_rms_norm(&[3.0, 4.0], 1, 2, 0.0);
         let inv = 1.0 / 12.5f64.sqrt();
         assert!((r[0] - 3.0 * inv).abs() < 1e-12 && (r[1] - 4.0 * inv).abs() < 1e-12);
+    }
+
+    #[test]
+    fn reference_layer_norm_matches_a_hand_computed_row() {
+        // row [2, 4]: mean 3, var 1; eps 0 -> [-1, 1]
+        let r = reference_layer_norm(&[2.0, 4.0], 1, 2, 0.0);
+        assert_eq!(r, vec![-1.0, 1.0]);
     }
 
     #[test]

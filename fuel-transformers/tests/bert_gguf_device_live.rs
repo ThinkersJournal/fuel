@@ -144,7 +144,14 @@ fn assert_parity_on(which: Model, path: PathBuf, dev: &fuel_tensor::Device, back
         matmuls(backend) > 0,
         "no MatMul ran on {backend}: {launches:?}"
     );
-    // GAP(GAP-424): LayerNormLastDim still runs on the CPU; MatMul must not.
+    // GAP(GAP-424): LayerNormLastDim has an accuracy claim on Vulkan, not yet on CUDA.
+    if backend == "Vulkan" {
+        let norms_on_cpu = launches
+            .iter()
+            .any(|r| r.1.contains("Cpu") && r.0.contains("LayerNorm"));
+        assert!(!norms_on_cpu, "LayerNorm ran on the CPU: {launches:?}");
+    }
+    // MatMul must not run on the CPU either.
     assert_eq!(
         matmuls("Cpu"),
         0,
