@@ -3,6 +3,12 @@ This documents the main changes to the `fuel` workspace.
 
 > **0.42.0 is not a `main` version.** It is reserved for a seam-only crates.io release (`fuel-kernel-seam-types` and `fuel-kernel-seam` on `unpopped-vocab` ^0.43.2) cut from the branch `seam-vocab-043`. Versions on `main` go 0.41.x, then 0.43.0 (the vocabulary bump); do not stamp 0.42.0 on `main`.
 
+## v0.84.1 - 2026-12-08 (PM-allocated; not breaking: test support, parity tests and docs; written by pm-assist from the PR body)
+
+- `fuel-test-support`: the GPU-lock guard reads the `gpu-run` lockfile from `%ProgramData%\gpu-run` or `%TEMP%`; a file naming our process id wins over a leftover in the other place. No public API change.
+- Row 173: `BertGguf` CPU parity tests against Ollama for all-MiniLM-L6-v2 and mxbai-embed-large-v1 (F16); they skip where the model files are absent. No loader change.
+- Docs: ROADMAP row 177 header and the GAP-415 design note status.
+
 ## v0.84.0 - 2026-12-08 (PM-allocated; **BREAKING**: CUDA index_select and gather dispatch wrappers return InvalidIndex; written by pm-assist from the PR body)
 
 - **BREAKING:** the CUDA `index_select` and `gather` dispatch wrappers return `InvalidIndex` for an out-of-range index, so a direct dispatch-table call behaves as a graph realize does (GAP-415, ROADMAP row 177). Direct calls check at once and drain the device stream; under the executor the check runs where it did before. The check is skipped inside a graph capture.
