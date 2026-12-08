@@ -57,7 +57,9 @@ use fuel::Device;
 use fuel::inference_context::{
     DecodeSession, InferenceContext, KvCache, PagedDecodePlan, PagedDecodeSession,
 };
-use fuel::kv_block_pool::{KvBlockPool, KvGeometry, PoolCapacity, PrefixId, SessionHandle};
+use fuel::kv_block_pool::{
+    BlockHash, KvBlockPool, KvGeometry, PoolCapacity, PrefixId, SessionHandle, chain_block_hash,
+};
 use fuel::kv_block_pool_device::{DeviceEvicted, DeviceKvPool};
 use fuel::lazy::{SamplingStrategy, sample_logits};
 use fuel::sampling::{SamplingParams, sample_with_params};
@@ -1552,6 +1554,8 @@ pub struct PagedSessionScheduler<'m, M: PagedDecodeModel> {
     /// Order in which `step` / `step_batched` visit ready sessions (default
     /// [`PagedSchedulePolicy::AdmissionOrder`]). See [`set_policy`](Self::set_policy).
     policy: PagedSchedulePolicy,
+    /// Row 150: the tag of the session each registered prefix came from.
+    prefix_tags: HashMap<PrefixId, ReuseTag>,
 }
 
 /// The order in which a [`PagedSessionScheduler`] visits the sessions that are
@@ -1624,6 +1628,75 @@ pub struct PagedSessionInfo {
     pub remaining: usize,
 }
 
+/// Which weights computed a session's K/V (ROADMAP row 150). The scheduler does not apply
+/// adapters; it records the tag the consumer states and keeps K/V from one tag out of another.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct AdapterId(pub u64);
+
+/// What a session's cached K/V may be reused by: the adapter (`None` is the base model) and an
+/// opaque caller salt (a tenant secret, say). The default is the base model with no salt.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ReuseTag {
+    /// The adapter the K/V is computed with.
+    pub adapter: Option<AdapterId>,
+    /// Folded into every block key; [`chain_block_hash`] is not cryptographic.
+    pub salt: Vec<u8>,
+}
+
+impl ReuseTag {
+    /// Chained keys of the leading full blocks of `tokens`, the tag folded into every one.
+    fn block_hashes(&self, tokens: &[u32], block_size: usize) -> Vec<BlockHash> {
+        let mut extra = Vec::with_capacity(9 + self.salt.len());
+        extra.push(u8::from(self.adapter.is_some()));
+        extra.extend_from_slice(&self.adapter.map_or(0, |a| a.0).to_le_bytes());
+        extra.extend_from_slice(&self.salt);
+        let mut parent = None;
+        tokens
+            .chunks_exact(block_size)
+            .map(|block| {
+                let hash = chain_block_hash(parent, block, &extra);
+                parent = Some(hash);
+                hash
+            })
+            .collect()
+    }
+}
+
+/// Why [`PagedSessionScheduler::add_session_sharing_prefix_tagged`] refused. The pool is left as it was.
+#[derive(Debug)]
+pub enum PrefixAdmitError {
+    /// The prefix was computed under another adapter or salt.
+    TagMismatch {
+        /// The refused prefix.
+        prefix: PrefixId,
+        /// The adapter that computed the prefix.
+        prefix_adapter: Option<AdapterId>,
+        /// The adapter the new session asked for.
+        session_adapter: Option<AdapterId>,
+    },
+    /// Any other admission failure.
+    Admit(Error),
+}
+
+impl std::fmt::Display for PrefixAdmitError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::TagMismatch {
+                prefix,
+                prefix_adapter,
+                session_adapter,
+            } => write!(
+                f,
+                "prefix {prefix:?} belongs to adapter {prefix_adapter:?} (or another salt); \
+                 refused for a session on adapter {session_adapter:?}"
+            ),
+            Self::Admit(e) => write!(f, "{e}"),
+        }
+    }
+}
+
+impl std::error::Error for PrefixAdmitError {}
+
 /// One session of a [`PagedSessionScheduler`]. Its KV is the pool blocks reached
 /// through `handle`; it holds no tensor state of its own (contrast
 /// [`SessionState`], which owns a contiguous `KvCache`). Per-session RNG is the
@@ -1683,6 +1756,11 @@ struct PagedSession {
     /// [`PagedSessionInfo`]. The scheduler orders by it only under
     /// [`PagedSchedulePolicy::Priority`].
     priority: i32,
+    /// Row 150: what this session's K/V may be reused by.
+    tag: ReuseTag,
+    /// Set when the leading K/V came from a registered prefix, whose tokens the scheduler has
+    /// not compared with this prompt: such a session is not committed to the content index.
+    caller_matched_prefix: bool,
 }
 
 impl<'m, M: PagedDecodeModel> PagedSessionScheduler<'m, M> {
@@ -1713,6 +1791,7 @@ impl<'m, M: PagedDecodeModel> PagedSessionScheduler<'m, M> {
             pool,
             sessions: Vec::new(),
             next_id: 0,
+            prefix_tags: HashMap::new(),
             plan: PagedDecodePlan::PlanOnce,
             counters: PagedCounters::default(),
             policy: PagedSchedulePolicy::default(),
@@ -1932,6 +2011,8 @@ impl<'m, M: PagedDecodeModel> PagedSessionScheduler<'m, M> {
             prefill_start: 0,
             captured_logits: None,
             priority: 0,
+            tag: ReuseTag::default(),
+            caller_matched_prefix: false,
         });
         self.next_id += 1;
         self.counters.admitted += 1;
@@ -1970,21 +2051,26 @@ impl<'m, M: PagedDecodeModel> PagedSessionScheduler<'m, M> {
         donor: SessionId,
         prefix_blocks: usize,
     ) -> fuel::Result<PrefixId> {
-        let handle = self
+        let (handle, tag) = self
             .sessions
             .iter()
             .find(|s| s.id == donor)
-            .map(|s| s.handle)
+            .map(|s| (s.handle, s.tag.clone()))
             .ok_or_else(|| {
                 Error::Msg(format!(
                     "PagedSessionScheduler::register_prefix: unknown session {donor:?}"
                 ))
                 .bt()
             })?;
-        self.pool
+        let prefix = self
+            .pool
             .core_mut()
             .register_prefix(handle, prefix_blocks)
-            .map_err(|e| Error::Msg(format!("PagedSessionScheduler::register_prefix: {e:?}")).bt())
+            .map_err(|e| {
+                Error::Msg(format!("PagedSessionScheduler::register_prefix: {e:?}")).bt()
+            })?;
+        self.prefix_tags.insert(prefix, tag);
+        Ok(prefix)
     }
 
     /// Release a registered prefix ([`KvBlockPool::release_prefix`]): drop the
@@ -1992,10 +2078,11 @@ impl<'m, M: PagedDecodeModel> PagedSessionScheduler<'m, M> {
     /// blocks no live sharer still references. Live sharers keep the prefix alive
     /// independently. `Err` for an unregistered id.
     pub fn release_prefix(&mut self, prefix: PrefixId) -> fuel::Result<()> {
-        self.pool
-            .core_mut()
-            .release_prefix(prefix)
-            .map_err(|e| Error::Msg(format!("PagedSessionScheduler::release_prefix: {e:?}")).bt())
+        self.pool.core_mut().release_prefix(prefix).map_err(|e| {
+            Error::Msg(format!("PagedSessionScheduler::release_prefix: {e:?}")).bt()
+        })?;
+        self.prefix_tags.remove(&prefix);
+        Ok(())
     }
 
     /// Admit a session that REUSES a registered KV prefix (rung-1 prefix sharing) —
@@ -2016,6 +2103,55 @@ impl<'m, M: PagedDecodeModel> PagedSessionScheduler<'m, M> {
     /// the logits that sample the first generated token.
     pub fn add_session_sharing_prefix(
         &mut self,
+        prefix: PrefixId,
+        prompt: &[u32],
+        strategy: SamplingStrategy,
+        eos_ids: Option<Vec<u32>>,
+        max_new: usize,
+    ) -> fuel::Result<SessionId> {
+        self.add_session_sharing_prefix_tagged(
+            &ReuseTag::default(),
+            prefix,
+            prompt,
+            strategy,
+            eos_ids,
+            max_new,
+        )
+        .map_err(|e| match e {
+            PrefixAdmitError::Admit(e) => e,
+            refused => Error::wrap(refused),
+        })
+    }
+
+    /// [`add_session_sharing_prefix`](Self::add_session_sharing_prefix) for a session tagged
+    /// `tag` (row 150). Refuses with [`PrefixAdmitError::TagMismatch`], before the pool is
+    /// touched, unless the prefix was computed under the same adapter and salt. The plain method
+    /// is this one with the base tag.
+    pub fn add_session_sharing_prefix_tagged(
+        &mut self,
+        tag: &ReuseTag,
+        prefix: PrefixId,
+        prompt: &[u32],
+        strategy: SamplingStrategy,
+        eos_ids: Option<Vec<u32>>,
+        max_new: usize,
+    ) -> Result<SessionId, PrefixAdmitError> {
+        if let Some(owner) = self.prefix_tags.get(&prefix)
+            && owner != tag
+        {
+            return Err(PrefixAdmitError::TagMismatch {
+                prefix,
+                prefix_adapter: owner.adapter,
+                session_adapter: tag.adapter,
+            });
+        }
+        self.splice_and_admit(tag, prefix, prompt, strategy, eos_ids, max_new)
+            .map_err(PrefixAdmitError::Admit)
+    }
+
+    fn splice_and_admit(
+        &mut self,
+        tag: &ReuseTag,
         prefix: PrefixId,
         prompt: &[u32],
         strategy: SamplingStrategy,
@@ -2084,6 +2220,8 @@ impl<'m, M: PagedDecodeModel> PagedSessionScheduler<'m, M> {
             prefill_start: shared_tokens,
             captured_logits: None,
             priority: 0,
+            tag: tag.clone(),
+            caller_matched_prefix: true,
         });
         self.next_id += 1;
         self.counters.admitted += 1;
@@ -2108,6 +2246,104 @@ impl<'m, M: PagedDecodeModel> PagedSessionScheduler<'m, M> {
             s.params = Some(params);
         }
         Ok(id)
+    }
+
+    /// Admit a session tagged `tag`, reusing the longest run of cached full blocks whose content
+    /// (and tag) matches the start of `prompt` (row 150). At least one prompt token is always
+    /// left to prefill, to produce the first logits. Blocks enter the index only through
+    /// [`commit_session_blocks`](Self::commit_session_blocks).
+    pub fn add_session_reusing_cached(
+        &mut self,
+        tag: &ReuseTag,
+        prompt: &[u32],
+        strategy: SamplingStrategy,
+        eos_ids: Option<Vec<u32>>,
+        max_new: usize,
+    ) -> fuel::Result<SessionId> {
+        let id = self.add_session(prompt, strategy, eos_ids, max_new)?;
+        let block_size = self.pool.geometry().block_size;
+        let hashes = tag.block_hashes(&prompt[..prompt.len() - 1], block_size);
+        let Some(session) = self.sessions.last_mut() else {
+            return Ok(id);
+        };
+        session.tag = tag.clone();
+        match self
+            .pool
+            .core_mut()
+            .splice_cached_chain(session.handle, &hashes)
+        {
+            Ok(covered) => session.prefill_start = covered,
+            Err(e) => {
+                // Unreachable for a just-opened handle; undone all the same.
+                let handle = session.handle;
+                self.sessions.pop();
+                self.pool.core_mut().discard(handle);
+                self.counters.admitted -= 1;
+                return Err(Error::Msg(format!(
+                    "PagedSessionScheduler::add_session_reusing_cached: {e:?}"
+                ))
+                .bt());
+            }
+        }
+        Ok(id)
+    }
+
+    /// Put session `id`'s full blocks, prompt and generated, into the content index so they stay
+    /// reusable after the session is reaped (call it before
+    /// [`reap_finished`](Self::reap_finished)). Returns the number of blocks newly cached. When to
+    /// call it, and when to release a cached block, is the consumer's policy. `Err` for an unknown
+    /// or suspended session, and for one admitted from a registered prefix, whose leading tokens
+    /// were matched by the caller and not by the scheduler.
+    pub fn commit_session_blocks(&mut self, id: SessionId) -> fuel::Result<usize> {
+        let refuse = |why: String| {
+            Error::Msg(format!(
+                "PagedSessionScheduler::commit_session_blocks: {why}"
+            ))
+            .bt()
+        };
+        let block_size = self.pool.geometry().block_size;
+        let session = self
+            .sessions
+            .iter()
+            .find(|s| s.id == id)
+            .ok_or_else(|| refuse(format!("unknown session {id:?}")))?;
+        if session.suspended.is_some() {
+            return Err(refuse(format!("session {id:?} is suspended")));
+        }
+        if session.caller_matched_prefix {
+            return Err(refuse(format!(
+                "session {id:?} was admitted from a registered prefix"
+            )));
+        }
+        let handle = session.handle;
+        let filled = self.pool.core().filled_tokens(handle).unwrap_or(0);
+        let filled = filled.min(session.tokens.len());
+        let hashes = session
+            .tag
+            .block_hashes(&session.tokens[..filled], block_size);
+        let mut added = 0;
+        for (i, hash) in hashes.into_iter().enumerate() {
+            let new = self
+                .pool
+                .core_mut()
+                .commit_block(handle, i, hash)
+                .map_err(|e| refuse(format!("{e:?}")))?;
+            added += usize::from(new);
+        }
+        Ok(added)
+    }
+
+    /// Cached blocks no live session reads, least recently used first
+    /// ([`KvBlockPool::evictable_cached`]).
+    pub fn kv_evictable_cached(&self) -> Vec<BlockHash> {
+        self.pool.core().evictable_cached()
+    }
+
+    /// Drop one cached block ([`KvBlockPool::release_cached`]).
+    pub fn kv_release_cached(&mut self, hash: BlockHash) -> fuel::Result<()> {
+        self.pool.core_mut().release_cached(hash).map_err(|e| {
+            Error::Msg(format!("PagedSessionScheduler::kv_release_cached: {e:?}")).bt()
+        })
     }
 
     /// Advance one quantum: prefill any `Prefill` sessions (feed the whole prompt
@@ -3841,6 +4077,108 @@ mod tests {
         s.capture_logits(id).unwrap();
         s.run_to_completion();
         s.take_captured_logits(id).unwrap()
+    }
+
+    fn adapter_tag(n: u64) -> ReuseTag {
+        ReuseTag {
+            adapter: Some(AdapterId(n)),
+            salt: Vec::new(),
+        }
+    }
+
+    /// Row 150: a base prefix is refused for an adapter session, and the refusal takes no block.
+    /// The sibling below is the same donor and prompt with a matching tag, which splices.
+    #[test]
+    fn a_base_prefix_is_refused_for_an_adapter_session() {
+        let model = tiny_model(9999);
+        let budget = KvBudget {
+            block_size: 4,
+            num_blocks: 64,
+        };
+        let mut sched =
+            PagedSessionScheduler::new(&model, budget, DType::F32, &Device::cpu()).unwrap();
+        let prefix = [1u32, 2, 3, 4, 5, 6, 7, 8];
+        let full = [1u32, 2, 3, 4, 5, 6, 7, 8, 9];
+        let donor = sched
+            .add_session(&prefix, SamplingStrategy::Greedy, None, 1)
+            .unwrap();
+        sched.step();
+        let pid = sched.register_prefix(donor, 2).unwrap();
+        let free = sched.kv_free_blocks();
+        let refused = sched.add_session_sharing_prefix_tagged(
+            &adapter_tag(7),
+            pid,
+            &full,
+            SamplingStrategy::Greedy,
+            None,
+            2,
+        );
+        assert!(
+            matches!(
+                refused,
+                Err(PrefixAdmitError::TagMismatch {
+                    prefix_adapter: None,
+                    session_adapter: Some(AdapterId(7)),
+                    ..
+                })
+            ),
+            "{refused:?}"
+        );
+        assert_eq!(sched.kv_free_blocks(), free);
+        assert_eq!(sched.session_count(), 1);
+        sched
+            .add_session_sharing_prefix_tagged(
+                &ReuseTag::default(),
+                pid,
+                &full,
+                SamplingStrategy::Greedy,
+                None,
+                2,
+            )
+            .expect("the same tag splices");
+    }
+
+    /// Row 150: a finished donor's blocks, once committed, are reused by content after the donor
+    /// is reaped, with per-step logits identical to a from-scratch run; another adapter or salt
+    /// reuses none of them.
+    #[test]
+    fn committed_blocks_are_reused_by_content_and_tag() {
+        let model = tiny_model(9999);
+        let budget = KvBudget {
+            block_size: 4,
+            num_blocks: 64,
+        };
+        let shared = [1u32, 2, 3, 4, 5, 6, 7, 8];
+        let full = [1u32, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11];
+        let reference = from_scratch_logits(&model, budget, &full, 4);
+        let mut sched =
+            PagedSessionScheduler::new(&model, budget, DType::F32, &Device::cpu()).unwrap();
+        let donor = sched
+            .add_session_reusing_cached(&adapter_tag(1), &shared, SamplingStrategy::Greedy, None, 1)
+            .unwrap();
+        sched.step();
+        assert_eq!(sched.commit_session_blocks(donor).unwrap(), 2);
+        sched.reap_finished();
+
+        let covered = |sched: &mut PagedSessionScheduler<'_, LlamaModel>, tag: &ReuseTag| {
+            let id = sched
+                .add_session_reusing_cached(tag, &full, SamplingStrategy::Greedy, None, 4)
+                .unwrap();
+            (id, sched.sessions.last().unwrap().prefill_start)
+        };
+        assert_eq!(covered(&mut sched, &ReuseTag::default()).1, 0);
+        assert_eq!(covered(&mut sched, &adapter_tag(2)).1, 0);
+        let salted = ReuseTag {
+            salt: b"other tenant".to_vec(),
+            ..adapter_tag(1)
+        };
+        assert_eq!(covered(&mut sched, &salted).1, 0);
+        let (id, reused) = covered(&mut sched, &adapter_tag(1));
+        assert_eq!(reused, shared.len());
+        sched.capture_logits(id).unwrap();
+        sched.run_to_completion();
+        let logits = sched.take_captured_logits(id).unwrap();
+        assert_eq!(logits_maxdiff(&logits, &reference), 0.0);
     }
 
     /// TASK 4 — the SCHEDULER-level prefix-sharing correctness anchor (the twin
