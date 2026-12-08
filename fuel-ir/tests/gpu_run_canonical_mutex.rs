@@ -10,11 +10,11 @@
 //!
 //! This test pins three things:
 //!
-//! 1. `scripts/gpu-run-mutex.ps1` and `scripts/test-gpu-run-interleave.ps1` hash to the lines in
+//! 1. `scripts/gpu-run-mutex.ps1` and its three `scripts/test-gpu-run-*.ps1` tests hash to the lines in
 //!    `scripts/gpu-run-canonical.SHA256SUMS` (copied from the canonical `SHA256SUMS`). `gpu-run.ps1`
 //!    itself is NOT in that list: it legitimately differs from the canonical copy (Fuel's
 //!    `FUEL_REQUIRE_*` documentation), so it is checked structurally instead.
-//! 2. `gpu-run.ps1` dot-sources the helper, carries the stale-lockfile re-read, is version 4, and has
+//! 2. `gpu-run.ps1` dot-sources the helper, carries the stale-lockfile re-read, is version 5, and has
 //!    no inline mutex creation (`inline_mutex_creation`).
 //! 3. Both checks can fail: a flipped byte changes the hash and a synthetic old-style script is
 //!    flagged (the sabotage siblings below).
@@ -166,8 +166,8 @@ fn canonical_helper_files_match_their_recorded_sha256() {
     let sums = recorded_sums();
     assert_eq!(
         sums.len(),
-        3,
-        "CONTROL: the sums file lists the helper, its interleave test and its ACL test, got {sums:?}"
+        4,
+        "CONTROL: the sums file lists the helper and its interleave, ACL and state-dir tests, got {sums:?}"
     );
     for (want, name) in &sums {
         let bytes = std::fs::read(scripts_dir().join(name))
@@ -210,8 +210,8 @@ fn gpu_run_takes_the_canonical_mutex_helper() {
          while another holds it. Use New-GpuRunMutex from the canonical helper."
     );
     assert!(
-        script.contains("$GpuRunVersion = 4"),
-        "gpu-run.ps1 must be version 4 (the open-first mutex)"
+        script.contains("$GpuRunVersion = 5"),
+        "gpu-run.ps1 must be version 5 (holder metadata in %ProgramData%)"
     );
     assert!(
         script.contains("Re-read the lockfile NOW"),

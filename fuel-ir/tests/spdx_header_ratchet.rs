@@ -266,31 +266,12 @@ const NON_SOURCE_PATHS_WITHOUT_EXTENSION: &[(&str, &str)] = &[
 // EXEMPTIONS — split by the property each was exempted FOR
 // ---------------------------------------------------------------------------
 
-/// Byte-for-byte copies of a canonical file from our OWN other project (Baracuda, baracuda#355;
-/// `C:/Projects/tools/gpu-run`), carrying no identifier because the canonical bytes carry none.
-///
-/// **They must stay unstamped HERE**: the files are pinned by SHA-256 in
-/// `fuel-ir/tests/gpu_run_canonical_mutex.rs`, so adding a line changes the bytes and breaks the
-/// "byte for byte" contract with the other repos that take the same file. This is not the Candle
-/// question (the author is this project's owner), so these are not in [`INHERITED_WITHOUT_NOTICE`].
-///
-/// RETIREMENT CONDITION: when the canonical copy gains an identifier at its source, re-take the file and
-/// delete the entry; [`every_canonical_copy_exemption_still_lacks_a_stamp`] reds the moment a listed file
-/// carries one, which is the prompt.
-const CANONICAL_COPIES_WITHOUT_STAMP: &[(&str, &str)] = &[
-    (
-        "scripts/gpu-run-mutex.ps1",
-        "canonical GPU-lock helper (Baracuda#355), byte for byte, SHA-256 pinned",
-    ),
-    (
-        "scripts/test-gpu-run-interleave.ps1",
-        "canonical GPU-lock interleave test (Baracuda#355), byte for byte, SHA-256 pinned",
-    ),
-    (
-        "scripts/test-gpu-run-mutex-acl.ps1",
-        "canonical GPU-lock ACL test (Baracuda#358), byte for byte, SHA-256 pinned",
-    ),
-];
+/// Byte-for-byte copies of a canonical file from our OWN other project (Baracuda,
+/// `C:/Projects/tools/gpu-run`) whose canonical bytes carry no identifier, so they cannot be stamped
+/// here without breaking the SHA-256 pin. Empty since gpu-run v5: the canonical files are stamped at
+/// source. An entry added later retires when its file gains an identifier
+/// ([`every_canonical_copy_exemption_still_lacks_a_stamp`] reds).
+const CANONICAL_COPIES_WITHOUT_STAMP: &[(&str, &str)] = &[];
 
 /// Inherited from Candle before the `815abd04` fork rename, carrying NO
 /// third-party notice of their own.
