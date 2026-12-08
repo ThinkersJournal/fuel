@@ -43976,5 +43976,476 @@
       "op": "LayerNormLastDim",
       "reference": "f64 host (x - mean) / sqrt(var + eps) over the narrowed inputs"
     }
+  },
+  {
+    "kernel_ref": "baracuda",
+    "backend": "Cuda",
+    "dtypes": [
+      "F16",
+      "F16"
+    ],
+    "kernel_revision_hash": 174437416408615925,
+    "claim": "bit_stable_on_same_hardware",
+    "result": "pass",
+    "verified_at": "epoch:1796736942",
+    "protocol_version": 1,
+    "evidence": {
+      "harness": "capturedrun-4b/seed_cuda_ledger",
+      "repeat_calls": 16
+    }
+  },
+  {
+    "kernel_ref": "baracuda",
+    "backend": "Cuda",
+    "dtypes": [
+      "BF16",
+      "BF16"
+    ],
+    "kernel_revision_hash": 15709886487521004145,
+    "claim": "bit_stable_on_same_hardware",
+    "result": "pass",
+    "verified_at": "epoch:1796736942",
+    "protocol_version": 1,
+    "evidence": {
+      "harness": "capturedrun-4b/seed_cuda_ledger",
+      "repeat_calls": 16
+    }
+  },
+  {
+    "kernel_ref": "baracuda",
+    "backend": "Cuda",
+    "dtypes": [
+      "F64",
+      "F64"
+    ],
+    "kernel_revision_hash": 16564004277415658158,
+    "claim": "bit_stable_on_same_hardware",
+    "result": "pass",
+    "verified_at": "epoch:1796736942",
+    "protocol_version": 1,
+    "evidence": {
+      "harness": "capturedrun-4b/seed_cuda_ledger",
+      "repeat_calls": 16
+    }
+  },
+  {
+    "kernel_ref": "baracuda",
+    "backend": "Cuda",
+    "dtypes": [
+      "F16",
+      "F16"
+    ],
+    "kernel_revision_hash": 174437416408615925,
+    "claim": "max_absolute",
+    "result": "pass",
+    "verified_at": "epoch:1796737114",
+    "protocol_version": 1,
+    "evidence": {
+      "adapter": "NVIDIA GeForce RTX 4070 Laptop GPU",
+      "bound": 0.001,
+      "cases": [
+        {
+          "abs": 0.00048550168630079327,
+          "case": "rows=1 cols=1024",
+          "rel": 0.0004607106488784548
+        },
+        {
+          "abs": 0.0004882957110041719,
+          "case": "rows=16 cols=1024",
+          "rel": 0.00048057203798484137
+        },
+        {
+          "abs": 0.00048816910215965237,
+          "case": "rows=21 cols=1024",
+          "rel": 0.00048511182473788696
+        },
+        {
+          "abs": 0.00048826944938373806,
+          "case": "rows=1 cols=3072",
+          "rel": 0.00048100807845220215
+        },
+        {
+          "abs": 0.00048726743613958234,
+          "case": "rows=8 cols=128",
+          "rel": 0.00048466474770219263
+        },
+        {
+          "abs": 0.0004879570943669975,
+          "case": "rows=16 cols=128",
+          "rel": 0.00046770650915622225
+        },
+        {
+          "abs": 0.0008876985003465343,
+          "case": "rows=448 cols=128",
+          "rel": 0.0004817362493974158
+        },
+        {
+          "abs": 0.0004881959865539187,
+          "case": "rows=1 cols=4096",
+          "rel": 0.0004738475443333338
+        },
+        {
+          "abs": 0.0009207253432301776,
+          "case": "rows=32 cols=64",
+          "rel": 0.0004830690884682323
+        }
+      ],
+      "harness": "row-39/seed_cuda_accuracy",
+      "input_range": "uniform [-2, 2)",
+      "measured_worst": 0.0009207253432301776,
+      "metric": "abs = |out-ref|; rel = |out-ref| / max(|ref|, 1.0)",
+      "op": "LayerNormLastDim",
+      "reference": "f64 host (x - mean) / sqrt(var + eps) over the narrowed inputs"
+    }
+  },
+  {
+    "kernel_ref": "baracuda",
+    "backend": "Cuda",
+    "dtypes": [
+      "F16",
+      "F16"
+    ],
+    "kernel_revision_hash": 174437416408615925,
+    "claim": "max_relative",
+    "result": "pass",
+    "verified_at": "epoch:1796737114",
+    "protocol_version": 1,
+    "evidence": {
+      "adapter": "NVIDIA GeForce RTX 4070 Laptop GPU",
+      "bound": 0.001,
+      "cases": [
+        {
+          "abs": 0.00048550168630079327,
+          "case": "rows=1 cols=1024",
+          "rel": 0.0004607106488784548
+        },
+        {
+          "abs": 0.0004882957110041719,
+          "case": "rows=16 cols=1024",
+          "rel": 0.00048057203798484137
+        },
+        {
+          "abs": 0.00048816910215965237,
+          "case": "rows=21 cols=1024",
+          "rel": 0.00048511182473788696
+        },
+        {
+          "abs": 0.00048826944938373806,
+          "case": "rows=1 cols=3072",
+          "rel": 0.00048100807845220215
+        },
+        {
+          "abs": 0.00048726743613958234,
+          "case": "rows=8 cols=128",
+          "rel": 0.00048466474770219263
+        },
+        {
+          "abs": 0.0004879570943669975,
+          "case": "rows=16 cols=128",
+          "rel": 0.00046770650915622225
+        },
+        {
+          "abs": 0.0008876985003465343,
+          "case": "rows=448 cols=128",
+          "rel": 0.0004817362493974158
+        },
+        {
+          "abs": 0.0004881959865539187,
+          "case": "rows=1 cols=4096",
+          "rel": 0.0004738475443333338
+        },
+        {
+          "abs": 0.0009207253432301776,
+          "case": "rows=32 cols=64",
+          "rel": 0.0004830690884682323
+        }
+      ],
+      "harness": "row-39/seed_cuda_accuracy",
+      "input_range": "uniform [-2, 2)",
+      "measured_worst": 0.00048511182473788696,
+      "metric": "abs = |out-ref|; rel = |out-ref| / max(|ref|, 1.0)",
+      "op": "LayerNormLastDim",
+      "reference": "f64 host (x - mean) / sqrt(var + eps) over the narrowed inputs"
+    }
+  },
+  {
+    "kernel_ref": "baracuda",
+    "backend": "Cuda",
+    "dtypes": [
+      "BF16",
+      "BF16"
+    ],
+    "kernel_revision_hash": 15709886487521004145,
+    "claim": "max_absolute",
+    "result": "pass",
+    "verified_at": "epoch:1796737114",
+    "protocol_version": 1,
+    "evidence": {
+      "adapter": "NVIDIA GeForce RTX 4070 Laptop GPU",
+      "bound": 0.01,
+      "cases": [
+        {
+          "abs": 0.0038989734813255073,
+          "case": "rows=1 cols=1024",
+          "rel": 0.0037534501742351603
+        },
+        {
+          "abs": 0.003902454963333968,
+          "case": "rows=16 cols=1024",
+          "rel": 0.0038096688426247634
+        },
+        {
+          "abs": 0.0039057322023550167,
+          "case": "rows=21 cols=1024",
+          "rel": 0.003783460361657251
+        },
+        {
+          "abs": 0.003901257765569488,
+          "case": "rows=1 cols=3072",
+          "rel": 0.0036236119408114575
+        },
+        {
+          "abs": 0.003872648190037742,
+          "case": "rows=8 cols=128",
+          "rel": 0.0036243602767011933
+        },
+        {
+          "abs": 0.0039054658607737824,
+          "case": "rows=16 cols=128",
+          "rel": 0.0037836123795570047
+        },
+        {
+          "abs": 0.00712205174975411,
+          "case": "rows=448 cols=128",
+          "rel": 0.0038889869234268342
+        },
+        {
+          "abs": 0.003895892795327205,
+          "case": "rows=1 cols=4096",
+          "rel": 0.0036568233145599935
+        },
+        {
+          "abs": 0.004197944089294747,
+          "case": "rows=32 cols=64",
+          "rel": 0.003883946053668025
+        }
+      ],
+      "harness": "row-39/seed_cuda_accuracy",
+      "input_range": "uniform [-2, 2)",
+      "measured_worst": 0.00712205174975411,
+      "metric": "abs = |out-ref|; rel = |out-ref| / max(|ref|, 1.0)",
+      "op": "LayerNormLastDim",
+      "reference": "f64 host (x - mean) / sqrt(var + eps) over the narrowed inputs"
+    }
+  },
+  {
+    "kernel_ref": "baracuda",
+    "backend": "Cuda",
+    "dtypes": [
+      "BF16",
+      "BF16"
+    ],
+    "kernel_revision_hash": 15709886487521004145,
+    "claim": "max_relative",
+    "result": "pass",
+    "verified_at": "epoch:1796737114",
+    "protocol_version": 1,
+    "evidence": {
+      "adapter": "NVIDIA GeForce RTX 4070 Laptop GPU",
+      "bound": 0.01,
+      "cases": [
+        {
+          "abs": 0.0038989734813255073,
+          "case": "rows=1 cols=1024",
+          "rel": 0.0037534501742351603
+        },
+        {
+          "abs": 0.003902454963333968,
+          "case": "rows=16 cols=1024",
+          "rel": 0.0038096688426247634
+        },
+        {
+          "abs": 0.0039057322023550167,
+          "case": "rows=21 cols=1024",
+          "rel": 0.003783460361657251
+        },
+        {
+          "abs": 0.003901257765569488,
+          "case": "rows=1 cols=3072",
+          "rel": 0.0036236119408114575
+        },
+        {
+          "abs": 0.003872648190037742,
+          "case": "rows=8 cols=128",
+          "rel": 0.0036243602767011933
+        },
+        {
+          "abs": 0.0039054658607737824,
+          "case": "rows=16 cols=128",
+          "rel": 0.0037836123795570047
+        },
+        {
+          "abs": 0.00712205174975411,
+          "case": "rows=448 cols=128",
+          "rel": 0.0038889869234268342
+        },
+        {
+          "abs": 0.003895892795327205,
+          "case": "rows=1 cols=4096",
+          "rel": 0.0036568233145599935
+        },
+        {
+          "abs": 0.004197944089294747,
+          "case": "rows=32 cols=64",
+          "rel": 0.003883946053668025
+        }
+      ],
+      "harness": "row-39/seed_cuda_accuracy",
+      "input_range": "uniform [-2, 2)",
+      "measured_worst": 0.0038889869234268342,
+      "metric": "abs = |out-ref|; rel = |out-ref| / max(|ref|, 1.0)",
+      "op": "LayerNormLastDim",
+      "reference": "f64 host (x - mean) / sqrt(var + eps) over the narrowed inputs"
+    }
+  },
+  {
+    "kernel_ref": "baracuda",
+    "backend": "Cuda",
+    "dtypes": [
+      "F64",
+      "F64"
+    ],
+    "kernel_revision_hash": 16564004277415658158,
+    "claim": "max_absolute",
+    "result": "pass",
+    "verified_at": "epoch:1796737114",
+    "protocol_version": 1,
+    "evidence": {
+      "adapter": "NVIDIA GeForce RTX 4070 Laptop GPU",
+      "bound": 1e-05,
+      "cases": [
+        {
+          "abs": 1.5765166949677223e-13,
+          "case": "rows=1 cols=1024",
+          "rel": 9.254124150237393e-14
+        },
+        {
+          "abs": 1.8784973576657649e-13,
+          "case": "rows=16 cols=1024",
+          "rel": 1.0219594655955467e-13
+        },
+        {
+          "abs": 1.836308882730009e-13,
+          "case": "rows=21 cols=1024",
+          "rel": 1.0169149742041662e-13
+        },
+        {
+          "abs": 1.6364687382974807e-13,
+          "case": "rows=1 cols=3072",
+          "rel": 9.381905823307538e-14
+        },
+        {
+          "abs": 1.91402449445377e-13,
+          "case": "rows=8 cols=128",
+          "rel": 1.0425376609021743e-13
+        },
+        {
+          "abs": 2.2648549702353193e-13,
+          "case": "rows=16 cols=128",
+          "rel": 1.1549902108147997e-13
+        },
+        {
+          "abs": 2.3669954885008337e-13,
+          "case": "rows=448 cols=128",
+          "rel": 1.2077763139445435e-13
+        },
+        {
+          "abs": 1.6697754290362354e-13,
+          "case": "rows=1 cols=4096",
+          "rel": 9.556776328786695e-14
+        },
+        {
+          "abs": 2.566835632933362e-13,
+          "case": "rows=32 cols=64",
+          "rel": 1.2235659820090406e-13
+        }
+      ],
+      "harness": "row-39/seed_cuda_accuracy",
+      "input_range": "uniform [-2, 2)",
+      "measured_worst": 2.566835632933362e-13,
+      "metric": "abs = |out-ref|; rel = |out-ref| / max(|ref|, 1.0)",
+      "op": "LayerNormLastDim",
+      "reference": "f64 host (x - mean) / sqrt(var + eps) over the narrowed inputs"
+    }
+  },
+  {
+    "kernel_ref": "baracuda",
+    "backend": "Cuda",
+    "dtypes": [
+      "F64",
+      "F64"
+    ],
+    "kernel_revision_hash": 16564004277415658158,
+    "claim": "max_relative",
+    "result": "pass",
+    "verified_at": "epoch:1796737114",
+    "protocol_version": 1,
+    "evidence": {
+      "adapter": "NVIDIA GeForce RTX 4070 Laptop GPU",
+      "bound": 1e-05,
+      "cases": [
+        {
+          "abs": 1.5765166949677223e-13,
+          "case": "rows=1 cols=1024",
+          "rel": 9.254124150237393e-14
+        },
+        {
+          "abs": 1.8784973576657649e-13,
+          "case": "rows=16 cols=1024",
+          "rel": 1.0219594655955467e-13
+        },
+        {
+          "abs": 1.836308882730009e-13,
+          "case": "rows=21 cols=1024",
+          "rel": 1.0169149742041662e-13
+        },
+        {
+          "abs": 1.6364687382974807e-13,
+          "case": "rows=1 cols=3072",
+          "rel": 9.381905823307538e-14
+        },
+        {
+          "abs": 1.91402449445377e-13,
+          "case": "rows=8 cols=128",
+          "rel": 1.0425376609021743e-13
+        },
+        {
+          "abs": 2.2648549702353193e-13,
+          "case": "rows=16 cols=128",
+          "rel": 1.1549902108147997e-13
+        },
+        {
+          "abs": 2.3669954885008337e-13,
+          "case": "rows=448 cols=128",
+          "rel": 1.2077763139445435e-13
+        },
+        {
+          "abs": 1.6697754290362354e-13,
+          "case": "rows=1 cols=4096",
+          "rel": 9.556776328786695e-14
+        },
+        {
+          "abs": 2.566835632933362e-13,
+          "case": "rows=32 cols=64",
+          "rel": 1.2235659820090406e-13
+        }
+      ],
+      "harness": "row-39/seed_cuda_accuracy",
+      "input_range": "uniform [-2, 2)",
+      "measured_worst": 1.2235659820090406e-13,
+      "metric": "abs = |out-ref|; rel = |out-ref| / max(|ref|, 1.0)",
+      "op": "LayerNormLastDim",
+      "reference": "f64 host (x - mean) / sqrt(var + eps) over the narrowed inputs"
+    }
   }
 ]

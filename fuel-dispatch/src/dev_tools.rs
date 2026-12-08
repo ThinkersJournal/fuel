@@ -56,6 +56,22 @@ pub fn cuda_accuracy_claim_rows() -> Vec<(
         .collect()
 }
 
+/// The CUDA f16, bf16 and f64 LayerNorm claims `(kernel, max_relative, max_absolute)`; `None` where the
+/// contract declares no absolute bound.
+#[cfg(feature = "cuda")]
+pub fn cuda_layer_norm_typed_claims() -> [(&'static str, f64, Option<f64>); 3] {
+    use verify::seed_cuda_accuracy as s;
+    [
+        ("layer_f16", s::LAYER_NORM_F16_CLAIM.max_relative, None),
+        ("layer_bf16", s::LAYER_NORM_BF16_CLAIM.max_relative, None),
+        (
+            "layer_f64",
+            s::LAYER_NORM_F64_CLAIM.max_relative,
+            Some(s::LAYER_NORM_F64_CLAIM.max_absolute),
+        ),
+    ]
+}
+
 /// The CUDA f32 `qmatmul` claim `(max_relative, max_absolute)` (see [`cuda_accuracy_claim_rows`]).
 #[cfg(feature = "cuda")]
 pub fn cuda_qmatmul_f32_claim() -> (f64, f64) {
