@@ -5922,47 +5922,12 @@ struct IndexReads {}
 
 #[cfg(not(feature = "cuda"))]
 impl IndexReads {
+    fn defer<T>(&mut self, launch: impl FnOnce() -> T) -> T {
+        launch()
+    }
+
     fn check(&mut self) -> Result<()> {
         Ok(())
-    }
-}
-
-/// Note the index operand of a just-launched CUDA `index_select` or `gather`.
-#[cfg(feature = "cuda")]
-fn note_index_read(
-    reads: &mut IndexReads,
-    params: &OpParams,
-    inputs: &[Arc<RwLock<Storage>>],
-) -> Result<()> {
-    let (op, numel, bound) = match params {
-        OpParams::IndexSelect {
-            source_dim_size,
-            n_indices,
-            ..
-        } => ("index_select", *n_indices, *source_dim_size),
-        OpParams::Gather {
-            source_shape,
-            output_shape,
-            dim,
-        } => {
-            let bound = source_shape.get(*dim).copied().ok_or_else(|| {
-                Error::Msg(format!("gather: dim {dim} is outside {source_shape:?}")).bt()
-            })?;
-            ("gather", output_shape.iter().product(), bound)
-        }
-        _ => return Ok(()),
-    };
-    let index = inputs
-        .get(1)
-        .ok_or_else(|| Error::Msg(format!("{op}: no index operand")).bt())?;
-    let guard = index.read().map_err(|_| poisoned("index storage"))?;
-    match &guard.inner {
-        fuel_memory::BackendStorage::Cuda(c) => reads.note(op, c, numel, bound),
-        other => Err(Error::Msg(format!(
-            "{op}: CUDA kernel with a {:?} index operand",
-            other.backend_id()
-        ))
-        .bt()),
     }
 }
 
@@ -6189,9 +6154,7 @@ fn execute_work_item(
     // `Kernel` arm consults it; every other arm ignores it.
     mut persistent: Option<&mut PersistentOutputs>,
     // GAP-415: where an index-reading CUDA kernel notes its index operand.
-    #[cfg_attr(not(feature = "cuda"), allow(unused_variables))] index_reads: Option<
-        &mut IndexReads,
-    >,
+    index_reads: Option<&mut IndexReads>,
 ) -> Result<CompletionHandle> {
     match &item.kind {
         WorkItemKind::ConstAdopt => {
@@ -7415,20 +7378,21 @@ fn execute_work_item(
             // A4b-1: defer the wait — return the handle to the realize loop.
             let t_launch =
                 crate::compiled::op_profile::PhaseTimer::start("kernel.execute_compiled");
-            let handle = execute_compiled_with_wait_hint(
-                compiled,
-                &input_arcs,
-                &mut output_arcs,
-                &kernel_layouts,
-                will_be_waited,
-            )?;
+            let mut launch = || {
+                execute_compiled_with_wait_hint(
+                    compiled,
+                    &input_arcs,
+                    &mut output_arcs,
+                    &kernel_layouts,
+                    will_be_waited,
+                )
+            };
+            // GAP-415: inside the scope an index-reading kernel only notes its read.
+            let handle = match index_reads {
+                Some(reads) => reads.defer(launch),
+                None => launch(),
+            }?;
             drop(t_launch);
-            #[cfg(feature = "cuda")]
-            if item.target_backend == BackendId::Cuda
-                && let Some(reads) = index_reads
-            {
-                note_index_read(reads, &compiled.op_params, &input_arcs)?;
-            }
 
             let arc = output_arcs.into_iter().next().expect("one output");
 

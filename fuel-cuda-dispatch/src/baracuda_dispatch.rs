@@ -196,6 +196,8 @@ macro_rules! cuda_rope_baracuda_wrapper {
     };
 }
 
+use fuel_cuda_backend::index_read_check::check_launched;
+
 /// Generate a CUDA index_select dispatch wrapper. Two inputs
 /// `(src, indices)`; pulls the shape params from
 /// `OpParams::IndexSelect`.
@@ -258,7 +260,8 @@ macro_rules! cuda_index_select_baracuda_wrapper {
                 n_indices,
                 inner_count,
                 out_cuda,
-            )
+            )?;
+            check_launched("index_select", idx_cuda, n_indices, source_dim_size)
         }
     };
 }
@@ -315,7 +318,11 @@ macro_rules! cuda_gather_baracuda_wrapper {
             let mut out_guard = write_storage(&outputs[0])?;
             let src_cuda = cuda_input(&src_guard)?;
             let idx_cuda = cuda_input(&idx_guard)?;
+            let bound = source_shape.get(dim).copied().ok_or_else(|| {
+                Error::Msg(format!("gather: dim {dim} is outside {source_shape:?}")).bt()
+            })?;
             let result = $baracuda_fn(src_cuda, idx_cuda, &source_shape, &output_shape, dim)?;
+            check_launched("gather", idx_cuda, output_shape.iter().product(), bound)?;
             let out_cuda = cuda_output(&mut out_guard)?;
             *out_cuda = result;
             Ok(())
@@ -495,11 +502,9 @@ macro_rules! cuda_masked_fill_baracuda_wrapper {
 
 /// CUDA `index_select` / `gather` / `masked_fill` / `scatter_add` dispatch wrappers.
 ///
-/// **Precondition for `index_select` and `gather`:** a direct dispatch-table call takes
-/// indices that are already in range. The graph path checks them
-/// (`Error::InvalidIndex`). To check a direct call, run
-/// `fuel_cuda_backend::index_read_check::IndexReadChecks` over the index buffer: `note`
-/// it, then `check` before reading the result.
+/// `index_select` and `gather` return `Error::InvalidIndex` for an out-of-range index. A
+/// direct call drains the device stream after the launch. Under the executor the read is
+/// noted and checked at the run's own drain points; inside a graph capture it is skipped.
 pub mod indexing {
     use super::*;
     use fuel_cuda_backend::baracuda::indexing as bk;

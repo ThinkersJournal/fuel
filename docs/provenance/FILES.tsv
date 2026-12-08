@@ -2022,6 +2022,7 @@ scripts/provenance.py	own		judged: names candle only to describe the fork
 scripts/qwen35_reference/attn_ref.py	own		no lineage; 0 of 25 lines verbatim in candle (0%)
 scripts/qwen35_reference/forward_ref.py	own		no lineage; 0 of 32 lines verbatim in candle (0%)
 scripts/qwen35_reference/mixer_ref.py	own		no lineage; 0 of 25 lines verbatim in candle (0%)
+scripts/release-preflight.sh	own		no lineage; written by the releaseant lane (2026-12-07), not derived from candle
 scripts/rename_dyn_impl.py	own		no lineage; 0 of 132 lines verbatim in candle (0%)
 scripts/round1-notes/lazy_metavoice.txt	own		no lineage; 0 of 4 lines verbatim in candle (0%)
 scripts/round1-notes/lazy_mimi_conv_transpose.txt	own		no lineage; 0 of 5 lines verbatim in candle (0%)

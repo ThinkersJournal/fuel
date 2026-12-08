@@ -273,7 +273,7 @@ const LEDGER: &[Row] = &[
         clause: "KISS-OPS-6.11-0015",
         disposition: Record,
         test: None,
-        reason: "docs/gaps.md registry row (GAP-415). Cited to identify the index_select out-of-range typed-decline clause that the Vulkan and Metal backends violate (they clamp).",
+        reason: "GAP-415. Cited by the CUDA direct-call test of the index_select out-of-range typed decline.",
         exists_at: None,
     },
     Row {

@@ -27,9 +27,37 @@
 //!     (topology-invariant, only kernel arguments change), with a
 //!     re-instantiation fallback if CUDA refuses the in-place update.
 
+use std::cell::Cell;
+
 use baracuda_driver::{CaptureMode, Graph, GraphExec, Stream};
 
 use crate::{CudaDevice, Error, Result, WrapErr};
+
+thread_local! {
+    static CAPTURING: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Whether this thread is inside a capture scope opened by this module. Code that would
+/// allocate or synchronize asks first.
+pub fn thread_is_capturing() -> bool {
+    CAPTURING.get()
+}
+
+/// Marks the thread as capturing until dropped.
+struct CaptureMark;
+
+impl CaptureMark {
+    fn set() -> Self {
+        CAPTURING.set(true);
+        CaptureMark
+    }
+}
+
+impl Drop for CaptureMark {
+    fn drop(&mut self) {
+        CAPTURING.set(false);
+    }
+}
 
 /// A captured, instantiated run: a span of kernel launches recorded into
 /// a CUDA graph and instantiated into an executable that replays with far
@@ -131,6 +159,7 @@ impl CudaDevice {
         let graph = self
             .stream()
             .capture(CaptureMode::ThreadLocal, |s| {
+                let _mark = CaptureMark::set();
                 if let Err(e) = launch(s) {
                     user_err = Some(e);
                 }
