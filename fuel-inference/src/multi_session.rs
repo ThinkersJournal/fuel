@@ -234,6 +234,18 @@ pub trait PagedDecodeModel: DecodeModel {
         plan: PagedDecodePlan,
         decode_session: &mut Option<PagedDecodeSession>,
     ) -> fuel::Result<Vec<f32>>;
+
+    /// Feed a run of prompt tokens to one session in a single pass and return the
+    /// last token's logits. `None` (the default) means this model has no batched
+    /// prefill; it must then have left `pool` untouched.
+    fn forward_paged_prefill(
+        &self,
+        _tokens: &[u32],
+        _pool: &mut DeviceKvPool,
+        _session: SessionHandle,
+    ) -> Option<fuel::Result<Vec<f32>>> {
+        None
+    }
 }
 
 impl DecodeModel for LlamaModel {
@@ -429,6 +441,16 @@ impl DecodeModel for fuel::lazy_quantized_qwen3::QuantizedQwen3Model {
 }
 
 impl PagedDecodeModel for LlamaModel {
+    fn forward_paged_prefill(
+        &self,
+        tokens: &[u32],
+        pool: &mut DeviceKvPool,
+        session: SessionHandle,
+    ) -> Option<fuel::Result<Vec<f32>>> {
+        Some(LlamaModel::forward_paged_prefill(
+            self, tokens, pool, session,
+        ))
+    }
     fn forward_paged_step(
         &self,
         token: u32,
@@ -472,6 +494,16 @@ impl PagedDecodeModel for LlamaModel {
 /// `self.inner` would run unscaled RoPE: slightly wrong long-context attention,
 /// not an error.
 impl PagedDecodeModel for fuel::lazy_llama_full::Llama3Model {
+    fn forward_paged_prefill(
+        &self,
+        tokens: &[u32],
+        pool: &mut DeviceKvPool,
+        session: SessionHandle,
+    ) -> Option<fuel::Result<Vec<f32>>> {
+        Some(fuel::lazy_llama_full::Llama3Model::forward_paged_prefill(
+            self, tokens, pool, session,
+        ))
+    }
     fn forward_paged_step(
         &self,
         token: u32,
@@ -512,6 +544,14 @@ impl PagedDecodeModel for fuel::lazy_llama_full::Llama3Model {
 /// `QuantizedLlama3Model` delegates the paged surface to its scaling-aware
 /// inner `Llama3Model` (never `inner.inner`, which would drop the scaling).
 impl PagedDecodeModel for fuel::lazy_quantized_llama::QuantizedLlama3Model {
+    fn forward_paged_prefill(
+        &self,
+        tokens: &[u32],
+        pool: &mut DeviceKvPool,
+        session: SessionHandle,
+    ) -> Option<fuel::Result<Vec<f32>>> {
+        PagedDecodeModel::forward_paged_prefill(self.inner(), tokens, pool, session)
+    }
     fn forward_paged_step(
         &self,
         token: u32,
@@ -1550,6 +1590,9 @@ pub struct PagedSessionScheduler<'m, M: PagedDecodeModel> {
     /// re-realize every token). Correctness is identical either way; the flag only
     /// trades a one-time build for per-token planner savings.
     plan: PagedDecodePlan,
+    /// Prompt tokens per prefill pass; below 2, one token at a time. See
+    /// [`set_prefill_chunk`](Self::set_prefill_chunk).
+    prefill_chunk: usize,
     /// Monotonic lifetime counters behind [`stats`](Self::stats).
     counters: PagedCounters,
     /// Order in which `step` / `step_batched` visit ready sessions (default
@@ -1801,6 +1844,7 @@ impl<'m, M: PagedDecodeModel> PagedSessionScheduler<'m, M> {
             prefix_tags: HashMap::new(),
             adapters: HashMap::new(),
             plan: PagedDecodePlan::PlanOnce,
+            prefill_chunk: 0,
             counters: PagedCounters::default(),
             policy: PagedSchedulePolicy::default(),
         })
@@ -1834,6 +1878,14 @@ impl<'m, M: PagedDecodeModel> PagedSessionScheduler<'m, M> {
     /// Current decode planning mode.
     pub fn plan(&self) -> PagedDecodePlan {
         self.plan
+    }
+
+    /// Feed prompts `tokens` at a time in one model pass each, on models with a
+    /// batched prefill ([`PagedDecodeModel::forward_paged_prefill`]); others keep
+    /// one token per pass. Off by default (0 or 1): its speed is not measured.
+    /// Each batched pass builds and optimizes its own graph.
+    pub fn set_prefill_chunk(&mut self, tokens: usize) {
+        self.prefill_chunk = tokens;
     }
 
     /// How many times session `id`'s held plan-once decode graph has been REBOUND
@@ -2580,8 +2632,9 @@ impl<'m, M: PagedDecodeModel> PagedSessionScheduler<'m, M> {
         report
     }
 
-    /// Serial prefill pass: feed each `Prefill` (non-suspended) session's whole
-    /// prompt token-by-token, then sample its first token. Errors isolate.
+    /// Prefill pass: feed each `Prefill` (non-suspended) session's whole prompt,
+    /// one token at a time or in `prefill_chunk` runs, then sample its first
+    /// token. Errors isolate.
     fn prefill_pass(&mut self, report: &mut StepReport) {
         let ready = self.in_policy_order(
             (0..self.sessions.len())
@@ -2611,15 +2664,25 @@ impl<'m, M: PagedDecodeModel> PagedSessionScheduler<'m, M> {
             let plan = self.plan;
             let view = self.sessions[idx].view.clone();
             let model = view.as_deref().unwrap_or(self.model);
-            for &tok in &prompt[start..] {
-                match model.forward_paged_step_persistent(
-                    tok,
-                    &mut self.pool,
-                    handle,
-                    cap,
-                    plan,
-                    &mut self.sessions[idx].decode_session,
-                ) {
+            for chunk in prompt[start..].chunks(self.prefill_chunk.max(1)) {
+                let batched = (chunk.len() > 1)
+                    .then(|| model.forward_paged_prefill(chunk, &mut self.pool, handle))
+                    .flatten();
+                let fed = batched.unwrap_or_else(|| {
+                    let mut logits = Vec::new();
+                    for &tok in chunk {
+                        logits = model.forward_paged_step_persistent(
+                            tok,
+                            &mut self.pool,
+                            handle,
+                            cap,
+                            plan,
+                            &mut self.sessions[idx].decode_session,
+                        )?;
+                    }
+                    Ok(logits)
+                });
+                match fed {
                     Ok(l) => last_logits = Some(l),
                     Err(e) => {
                         failure = Some(e.to_string());
@@ -3944,6 +4007,41 @@ mod tests {
     }
 
     // --- PagedSessionScheduler (PS3) -------------------------------------
+
+    /// Row 174(a): a chunked prefill leaves the same logits, at the first token and
+    /// after decoding on, as one token per pass. The held decode plan tells the two
+    /// routes apart: only token-by-token prefill has built one by the first sample.
+    #[test]
+    fn chunked_prefill_matches_token_by_token_in_the_scheduler() {
+        let model = tiny_model(4242);
+        let prompt: Vec<u32> = (1..=9).collect();
+        let run = |chunk: usize, max_new: usize| {
+            let mut s =
+                PagedSessionScheduler::new(&model, paged_budget(), DType::F32, &Device::cpu())
+                    .unwrap();
+            s.set_prefill_chunk(chunk);
+            let id = s
+                .add_session(&prompt, SamplingStrategy::Greedy, None, max_new)
+                .unwrap();
+            s.capture_logits(id).unwrap();
+            s.step();
+            let held_plan = s.session_realize_count(id).is_some();
+            s.run_to_completion();
+            (s.take_captured_logits(id).unwrap(), held_plan)
+        };
+        for max_new in [1, 4] {
+            let (want, _) = run(0, max_new);
+            assert_eq!(want.len(), max_new);
+            // 4 leaves a one-token remainder; 16 takes the whole prompt in one pass.
+            for chunk in [4, 16] {
+                let (got, _) = run(chunk, max_new);
+                assert_eq!(got.len(), max_new, "chunk {chunk}");
+                assert!(logits_maxdiff(&got, &want) < 1e-5, "chunk {chunk}");
+            }
+        }
+        assert!(run(0, 1).1, "token-by-token prefill holds a plan");
+        assert!(!run(16, 1).1, "the batched route was not taken");
+    }
 
     fn paged_budget() -> KvBudget {
         KvBudget {
