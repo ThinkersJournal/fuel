@@ -60,9 +60,12 @@ Three real GGUF files, first 4,000,000 bytes each (header, metadata and tensor-i
 
 
 ## Second bert file, measured (2026-12-08, CPU f32, all-MiniLM-L6-v2 F16)
-Ollama's `all-minilm:latest` (blob sha256 `797b70c4...be4662`, Apache-2.0): arch `bert`, 6 blocks, width 384, `pooling_type = 1` (mean), vocabulary identical to bge-small's. `BertGguf` loads it with no code change. Against Ollama on the same blob (CPU), 6 sentences, single and padded: lowest cosine 0.999999. Sabotages: CLS for mean at most 0.649; first token dropped at most 0.976. Test `bert_gguf_parity.rs`. NOT done: CUDA/Vulkan, bge-large, bge-m3, arctic.
+Ollama's `all-minilm:latest` (blob sha256 `797b70c4...be4662`, Apache-2.0): arch `bert`, 6 blocks, width 384, `pooling_type = 1` (mean), vocabulary identical to bge-small's. `BertGguf` loads it with no code change. Against Ollama on the same blob (CPU), 6 sentences, single and padded: lowest cosine 0.999999. Sabotages: CLS for mean at most 0.649; first token dropped at most 0.976. Test `bert_gguf_parity.rs`. NOT done: CUDA/Vulkan, bge-m3, arctic.
 
 ## Third bert file, measured (2026-12-08, CPU f32, mxbai-embed-large-v1 F16)
 Ollama's `mxbai-embed-large:latest` (blob sha256 `819c2adf...e39c3d`, Apache-2.0): arch `bert`, 24 blocks, width 1024, `pooling_type = 2` (CLS), vocabulary identical to all-MiniLM's. `BertGguf` loads it with no code change. Against Ollama on the same blob (CPU), 6 sentences, single and padded: lowest cosine 0.999999. Sabotages: mean for CLS at most 0.9735; first token dropped at most 0.9901.
+
+## Fourth bert file, measured (2026-12-08, CPU f32, bge-large-en-v1.5 F16)
+Ollama's `bge-large:latest` (blob sha256 `92b37e50...d411df`, MIT): arch `bert`, 24 blocks, width 1024, `pooling_type = 2` (CLS), same vocabulary. Loads with no code change. Same 6 sentences, single and padded: lowest cosine 0.999999. Sabotages: mean for CLS at most 0.9789; first token dropped at most 0.9892.
 
 — lane: fuel
