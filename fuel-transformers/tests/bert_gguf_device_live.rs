@@ -3,9 +3,8 @@
 //! vectors as the CPU tests `bert_gguf_parity.rs` and `nomic_gguf_parity.rs`
 //! (ROADMAP row 173).
 //!
-//! `embed` realizes on the CPU only, so this builds the same graph with the
-//! model's `forward_batch`, realizes it on the device and applies the
-//! file's pooling here. Controls: MatMul launches on the device and none on the
+//! Each test realizes the model's `forward_batch` graph on the device and pools
+//! here, then checks `embed_batch_on` on the same device. Controls: MatMul launches on the device and none on the
 //! CPU arm; the wrong pooling falls below the threshold.
 //!
 //! Needs `ollama pull all-minilm` and `ollama pull nomic-embed-text` (or
@@ -78,6 +77,8 @@ fn pool(pooling: Pooling, states: &[f32], h: usize) -> Vec<f32> {
     }
 }
 
+type EmbedOn = dyn Fn(&[&[u32]], &fuel_tensor::Device) -> fuel_ir::Result<Vec<Vec<f32>>>;
+
 #[derive(Clone, Copy)]
 enum Model {
     Minilm,
@@ -101,16 +102,38 @@ fn assert_parity_on(which: Model, path: PathBuf, dev: &fuel_tensor::Device, back
     let rows: Vec<&[u32]> = ids.iter().map(Vec::as_slice).collect();
     let seq = rows.iter().map(|r| r.len()).max().unwrap();
 
-    let (fwd, pooling, h) = match which {
+    let (embed, fwd, pooling, h): (Box<EmbedOn>, _, _, _) = match which {
         Model::Minilm => {
             let model = BertGguf::from_gguf(path).expect("load GGUF");
             let fwd = model.model.forward_batch(&rows).expect("forward");
-            (fwd, model.pooling, model.model.config.hidden_size)
+            let (pooling, h) = (model.pooling, model.model.config.hidden_size);
+            (
+                Box::new(move |rows, dev| {
+                    let one = model.embed_on(rows[0], dev)?;
+                    let all = model.embed_batch_on(rows, dev)?;
+                    assert!(cos(&one, &all[0]) >= MIN_COS, "embed_on differs");
+                    Ok(all)
+                }),
+                fwd,
+                pooling,
+                h,
+            )
         }
         Model::Nomic => {
             let model = NomicBertGguf::from_gguf(path).expect("load GGUF");
             let fwd = model.model.forward_batch(&rows).expect("forward");
-            (fwd, model.pooling, model.model.config.n_embd)
+            let (pooling, h) = (model.pooling, model.model.config.n_embd);
+            (
+                Box::new(move |rows, dev| {
+                    let one = model.embed_on(rows[0], dev)?;
+                    let all = model.embed_batch_on(rows, dev)?;
+                    assert!(cos(&one, &all[0]) >= MIN_COS, "embed_on differs");
+                    Ok(all)
+                }),
+                fwd,
+                pooling,
+                h,
+            )
         }
     };
     assert_eq!(pooling, Pooling::Mean, "pooling comes from the file");
@@ -155,6 +178,27 @@ fn assert_parity_on(which: Model, path: PathBuf, dev: &fuel_tensor::Device, back
         0,
         "MatMul launches on the CPU: {launches:?}"
     );
+
+    // `embed_batch_on` runs the same graph on `dev` and applies the file's
+    // pooling and normalisation itself.
+    op_profile::set_enabled(true);
+    let _ = op_profile::take();
+    let got = embed(&rows, dev);
+    let launches = op_profile::take();
+    op_profile::set_enabled(false);
+    let got = got.expect("embed on the device");
+    assert!(
+        launches
+            .iter()
+            .any(|r| r.1.contains(backend) && r.0.contains("MatMul")),
+        "embed_batch_on ran no MatMul on {backend}: {launches:?}"
+    );
+    assert_eq!(got.len(), cases.len());
+    for (case, v) in cases.iter().zip(&got) {
+        let want: Vec<f32> = serde_json::from_value(case["embedding"].clone()).unwrap();
+        let c = cos(v, &want);
+        assert!(c >= MIN_COS, "{}: embed_batch_on cos {c}", case["text"]);
+    }
 
     for ((case, row), states) in cases.iter().zip(&rows).zip(hidden.chunks_exact(seq * h)) {
         let want: Vec<f32> = serde_json::from_value(case["embedding"].clone()).unwrap();

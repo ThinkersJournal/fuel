@@ -887,11 +887,36 @@ impl BertGguf {
             .ok_or_else(|| fuel_ir::error::Error::Msg("BertGguf::embed: no output".into()))
     }
 
+    /// [`Self::embed`] with the forward pass realized on `device`. Pooling and
+    /// normalisation run on the host.
+    pub fn embed_on(
+        &self,
+        token_ids: &[u32],
+        device: &fuel_tensor::Device,
+    ) -> fuel_ir::error::Result<Vec<f32>> {
+        let mut out = self.embed_batch_on(&[token_ids], device)?;
+        out.pop()
+            .ok_or_else(|| fuel_ir::error::Error::Msg("BertGguf::embed_on: no output".into()))
+    }
+
     /// [`Self::embed`] over several sequences in one padded forward pass.
     /// Pooling reads only each row's own positions.
     pub fn embed_batch(&self, batch: &[&[u32]]) -> fuel_ir::error::Result<Vec<Vec<f32>>> {
+        self.embed_batch_on(batch, &fuel_tensor::Device::cpu())
+    }
+
+    /// [`Self::embed_batch`] with the forward pass realized on `device`.
+    pub fn embed_batch_on(
+        &self,
+        batch: &[&[u32]],
+        device: &fuel_tensor::Device,
+    ) -> fuel_ir::error::Result<Vec<Vec<f32>>> {
         let h = self.model.config.hidden_size;
-        let hidden = self.model.forward_batch(batch)?.realize_f32();
+        let forward = self.model.forward_batch(batch)?;
+        let out = forward.graph_tensor();
+        let graph = out.graph().clone();
+        let hidden =
+            fuel_tensor::pipelined_bridge::realize_one_as::<f32>(&graph, out.id(), device)?;
         let seq = batch.iter().map(|row| row.len()).max().unwrap_or(0);
         if hidden.len() != batch.len() * seq * h {
             fuel_ir::bail!(
