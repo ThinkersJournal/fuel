@@ -147,6 +147,75 @@ pub mod binary {
     vk_binary_f32_wrapper!(minimum_f32, 5, "binary_minimum_f32");
 }
 
+macro_rules! vk_compare_f32_wrapper {
+    ($name:ident, $op_id:expr) => {
+        pub fn $name(
+            inputs: &[Arc<RwLock<Storage>>],
+            outputs: &mut [Arc<RwLock<Storage>>],
+            _layouts: &[Layout],
+            _params: &OpParams,
+        ) -> Result<()> {
+            run(
+                inputs,
+                outputs,
+                $op_id,
+                concat!("compare_", stringify!($name)),
+            )
+        }
+    };
+}
+
+/// Vulkan dispatch wrappers for the f32 comparisons (Bool output).
+pub mod compare {
+    use super::*;
+
+    fn run(
+        inputs: &[Arc<RwLock<Storage>>],
+        outputs: &mut [Arc<RwLock<Storage>>],
+        op_id: u32,
+        label: &'static str,
+    ) -> Result<()> {
+        if inputs.len() != 2 || outputs.len() != 1 {
+            return Err(Error::Msg(format!(
+                "vulkan_dispatch::{label}: expected 2 inputs + 1 output, got {} + {}",
+                inputs.len(),
+                outputs.len(),
+            ))
+            .bt());
+        }
+        let a_guard = read_storage(&inputs[0])?;
+        let b_guard = read_storage(&inputs[1])?;
+        let mut out_guard = write_storage(&outputs[0])?;
+        if a_guard.dtype != DType::F32
+            || b_guard.dtype != DType::F32
+            || out_guard.dtype != DType::Bool
+        {
+            return Err(Error::Msg(format!(
+                "vulkan_dispatch::{label}: expected [F32, F32] -> Bool, got [{:?}, {:?}] -> {:?}",
+                a_guard.dtype, b_guard.dtype, out_guard.dtype,
+            ))
+            .bt());
+        }
+        let a = vulkan_input(&a_guard)?;
+        let b = vulkan_input(&b_guard)?;
+        let backend = a.backend().ok_or_else(|| {
+            Error::Msg(format!(
+                "vulkan_dispatch::{label}: input[0] has no VulkanBackend handle."
+            ))
+            .bt()
+        })?;
+        let out = vulkan_output(&mut out_guard)?;
+        backend.compare_f32_bytes(op_id, label, a, b, out)
+    }
+
+    vk_compare_f32_wrapper!(eq_f32, 0);
+    vk_compare_f32_wrapper!(ne_f32, 1);
+    vk_compare_f32_wrapper!(lt_f32, 2);
+    vk_compare_f32_wrapper!(le_f32, 3);
+    vk_compare_f32_wrapper!(gt_f32, 4);
+    vk_compare_f32_wrapper!(ge_f32, 5);
+}
+
 // V.3.E — f16 binary fan-out via native float16_t.
 
 macro_rules! vk_binary_f16_wrapper {
