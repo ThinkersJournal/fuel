@@ -2,11 +2,14 @@
 //! The typed decline for out-of-range CUDA index READS (`index_select`, `gather`; GAP-415).
 //!
 //! The copy kernels skip an out-of-range index and cannot raise. The CUDA `index_select` and
-//! `gather` dispatch wrappers call [`check_launched`] after each launch: it enqueues a
-//! device-side count, drains the stream and reports the first offending index.
+//! `gather` dispatch wrappers call [`check_launched`] after each launch, which enqueues a
+//! device-side count. A direct call then drains the stream and reports the first offending
+//! index at once. Inside [`IndexReadChecks::defer`] (the executor) the read is only noted,
+//! and the owner calls [`IndexReadChecks::check`] before any result leaves the run.
 //!
 //! Inside a graph capture a sync is not allowed, so a captured replay is not checked.
 
+use std::cell::RefCell;
 use std::ffi::c_void;
 
 use baracuda_driver::DeviceBuffer;
@@ -18,8 +21,28 @@ use crate::baracuda::status::check as status_check;
 use crate::byte_storage::CudaStorageBytes;
 use crate::error::WrapErr;
 
+thread_local! {
+    /// The reads of the innermost open [`IndexReadChecks::defer`] scope on this thread.
+    static DEFERRED: RefCell<Option<IndexReadChecks>> = const { RefCell::new(None) };
+}
+
+/// Lends `into` to the thread until dropped, then restores the outer scope.
+struct Deferral<'a> {
+    into: &'a mut IndexReadChecks,
+    outer: Option<IndexReadChecks>,
+}
+
+impl Drop for Deferral<'_> {
+    fn drop(&mut self) {
+        if let Some(noted) = DEFERRED.replace(self.outer.take()) {
+            *self.into = noted;
+        }
+    }
+}
+
 /// Check one index read that has just been launched: the first `numel` U32 values of `index`
-/// against `bound`. Does nothing while this thread is capturing a run.
+/// against `bound`. Inside a deferral scope the read is only noted. Does nothing while this
+/// thread is capturing a run.
 pub fn check_launched(
     op: &'static str,
     index: &CudaStorageBytes,
@@ -29,9 +52,14 @@ pub fn check_launched(
     if crate::capture::thread_is_capturing() {
         return Ok(());
     }
-    let mut reads = IndexReadChecks::default();
-    reads.note(op, index, numel, bound)?;
-    reads.check()
+    DEFERRED.with_borrow_mut(|scope| match scope {
+        Some(reads) => reads.note(op, index, numel, bound),
+        None => {
+            let mut reads = IndexReadChecks::default();
+            reads.note(op, index, numel, bound)?;
+            reads.check()
+        }
+    })
 }
 
 struct Noted {
@@ -54,6 +82,17 @@ pub struct IndexReadChecks {
 }
 
 impl IndexReadChecks {
+    /// Run `launch` with every [`check_launched`] on this thread noting into `self` instead
+    /// of draining the stream.
+    pub fn defer<T>(&mut self, launch: impl FnOnce() -> T) -> T {
+        let noted = std::mem::take(self);
+        let _scope = Deferral {
+            outer: DEFERRED.replace(Some(noted)),
+            into: self,
+        };
+        launch()
+    }
+
     /// Enqueue a bounds count over the first `numel` U32 values of `index` against `bound`.
     pub fn note(
         &mut self,

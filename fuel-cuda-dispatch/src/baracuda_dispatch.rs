@@ -502,8 +502,9 @@ macro_rules! cuda_masked_fill_baracuda_wrapper {
 
 /// CUDA `index_select` / `gather` / `masked_fill` / `scatter_add` dispatch wrappers.
 ///
-/// `index_select` and `gather` return `Error::InvalidIndex` for an out-of-range index. The
-/// check drains the device stream after the launch; inside a graph capture it is skipped.
+/// `index_select` and `gather` return `Error::InvalidIndex` for an out-of-range index. A
+/// direct call drains the device stream after the launch. Under the executor the read is
+/// noted and checked at the run's own drain points; inside a graph capture it is skipped.
 pub mod indexing {
     use super::*;
     use fuel_cuda_backend::baracuda::indexing as bk;

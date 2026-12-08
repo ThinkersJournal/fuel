@@ -12,6 +12,7 @@
 
 use std::sync::{Arc, RwLock};
 
+use fuel_cuda_backend::index_read_check::IndexReadChecks;
 use fuel_cuda_backend::{CudaDevice, CudaStorageBytes};
 use fuel_cuda_dispatch::register_baracuda_cuda_kernels;
 use fuel_dispatch::{
@@ -401,6 +402,17 @@ fn cuda_direct_index_reads_decline_out_of_range() {
                     (e.kernel)(&[src.clone(), idx.clone()], &mut [out.clone()], &[], params)
                 };
                 call(&good).expect("in-range control");
+                // Deferred, as under the executor: the launch is Ok and the owner's
+                // `check` reports it.
+                let mut reads = IndexReadChecks::default();
+                reads
+                    .defer(|| call(&bad))
+                    .expect("a deferred read is only noted");
+                let late = reads.check().expect_err("the noted read must be reported");
+                assert!(
+                    late.to_string().contains("invalid index 4"),
+                    "{name}: {late}"
+                );
                 let err = call(&bad).expect_err("index 4 of 4 must be declined");
                 let want = format!("{name} invalid index 4 with dim size 4");
                 assert!(err.to_string().contains(&want), "{name}/{dt:?}: {err}");
