@@ -348,7 +348,7 @@ fn cuda_half_index_add_accumulates_duplicates_and_oob_is_measured() {
 }
 
 /// Direct dispatch-table `IndexSelect` and `Gather` calls on CUDA with an out-of-range index return
-/// `InvalidIndex` (GAP-415), as the graph path does. The in-range twin of each is the control, and the
+/// `InvalidIndex` (GAP-415; KISS-OPS-6.11-0015 for `index_select`), as the graph path does. The in-range twin of each is the control, and the
 /// same call inside a graph capture (where no sync is allowed) must still record.
 #[test]
 fn cuda_direct_index_reads_decline_out_of_range() {
