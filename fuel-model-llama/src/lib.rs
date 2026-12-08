@@ -1563,6 +1563,119 @@ impl LlamaModel {
         decode_session.realize_token(&dev, data, &sym_env)
     }
 
+    /// Feed a run of prompt tokens to ONE paged session in a single model pass
+    /// and return the logits `[vocab_size]` of the last token. Equal, up to the
+    /// attention reduction order, to calling [`Self::forward_paged_step`] once per
+    /// token. Each token is one batch row of `Op::PagedAttn` over the session's
+    /// block table, with `context_lens` ending at that token, which is what keeps
+    /// a token from reading later ones.
+    ///
+    /// Each call builds and optimizes its own graph, whose size grows with
+    /// `tokens.len()`; the speed has not been measured. Fails before the session
+    /// advances if the pool cannot hold the whole run.
+    ///
+    /// `rope_inv_freq`: as [`Self::forward_paged_step_inv_freq`].
+    pub fn forward_paged_prefill_inv_freq(
+        &self,
+        tokens: &[u32],
+        pool: &mut fuel_tensor::kv_block_pool_device::DeviceKvPool,
+        session: fuel_kv_pool::SessionHandle,
+        rope_inv_freq: Option<&[f64]>,
+    ) -> fuel_ir::error::Result<Vec<f32>> {
+        const WHO: &str = "forward_paged_prefill";
+        let fail = |what: String| fuel_ir::Error::Msg(format!("{WHO}: {what}")).bt();
+        self.check_paged_rope(WHO, rope_inv_freq)?;
+        self.check_paged_pool(WHO, pool)?;
+        let n = tokens.len();
+        if n == 0 {
+            return Err(fail("no tokens".to_string()));
+        }
+        let block_size = pool.geometry().block_size;
+        let start = pool
+            .core()
+            .filled_tokens(session)
+            .ok_or_else(|| fail("unknown session".to_string()))?;
+
+        // Count the blocks the whole run takes before changing anything.
+        let mut needed = (start + n).div_ceil(block_size) - start.div_ceil(block_size);
+        if !start.is_multiple_of(block_size) {
+            let frontier = pool
+                .core()
+                .resident_block(session, start / block_size)
+                .ok_or_else(|| fail("frontier block not resident".to_string()))?;
+            if pool.core().block_refcount(frontier) > 1 {
+                needed += 1; // copy-on-write splits the shared block
+            }
+        }
+        let free = pool.core().free_blocks();
+        if needed > free {
+            return Err(fail(format!("needs {needed} blocks, {free} free")));
+        }
+
+        pool.core_mut()
+            .append(session, n)
+            .map_err(|e| fail(format!("block append failed: {e:?}")))?;
+        let positions: Vec<usize> = (start..start + n).collect();
+        let mut writes = Vec::with_capacity(n);
+        for &pos in &positions {
+            let phys = pool.ensure_writable_block(session, pos / block_size)?;
+            writes.push((phys, pos % block_size));
+        }
+        let one = pool
+            .materialize_block_table(&[session])
+            .map_err(|e| fail(format!("block-table materialize failed: {e:?}")))?;
+        let table = fuel_tensor::kv_block_pool_device::PageTableHost {
+            block_table: one.block_table.repeat(n),
+            context_lens: positions.iter().map(|&p| p as u32 + 1).collect(),
+            batch: n,
+            max_blocks: one.max_blocks,
+        };
+        let mut rows = self.realize_paged_rows(
+            tokens,
+            &positions,
+            &writes,
+            &table,
+            pool,
+            rope_inv_freq,
+            n - 1,
+        )?;
+        rows.pop().ok_or_else(|| fail("no logits row".to_string()))
+    }
+
+    /// [`Self::forward_paged_prefill_inv_freq`] with default (unscaled) RoPE.
+    pub fn forward_paged_prefill(
+        &self,
+        tokens: &[u32],
+        pool: &mut fuel_tensor::kv_block_pool_device::DeviceKvPool,
+        session: fuel_kv_pool::SessionHandle,
+    ) -> fuel_ir::error::Result<Vec<f32>> {
+        self.forward_paged_prefill_inv_freq(tokens, pool, session, None)
+    }
+
+    /// The pool's dtype and layer count must fit this model.
+    fn check_paged_pool(
+        &self,
+        who: &str,
+        pool: &fuel_tensor::kv_block_pool_device::DeviceKvPool,
+    ) -> fuel_ir::error::Result<()> {
+        let act_dtype = pool.dtype();
+        if !matches!(act_dtype, DType::F32 | DType::BF16 | DType::F16) {
+            return Err(fuel_ir::Error::Msg(format!(
+                "{who}: unsupported pool dtype {act_dtype:?} (expected F32/BF16/F16)",
+            ))
+            .bt());
+        }
+        let n_layers = pool.geometry().n_layers;
+        if n_layers != self.config.n_layers {
+            return Err(fuel_ir::Error::Msg(format!(
+                "{who}: pool n_layers {n_layers} != model n_layers {}",
+                self.config.n_layers,
+            ))
+            .bt());
+        }
+        Ok(())
+    }
+
     /// Batched (`B = K`) sibling of [`Self::forward_paged_step`] — one decode
     /// step over K sessions in a single model pass (paged-storage PS4a, the
     /// throughput arm). Each session `i` contributes one `token` at its OWN
@@ -1593,7 +1706,6 @@ impl LlamaModel {
     ) -> fuel_ir::error::Result<Vec<Vec<f32>>> {
         self.check_paged_rope("forward_paged_step_batched", rope_inv_freq)?;
         let cfg = &self.config;
-        let weights = &self.weights;
         let k = tokens.len();
         if k == 0 || k != sessions.len() {
             return Err(fuel_ir::Error::Msg(format!(
@@ -1609,7 +1721,6 @@ impl LlamaModel {
                 "forward_paged_step_batched: unsupported pool dtype {act_dtype:?} (expected F32/BF16/F16)",
             )).bt());
         }
-        let dev = pool.device().clone();
         let geom = pool.geometry();
         if geom.n_layers != cfg.n_layers {
             return Err(fuel_ir::Error::Msg(format!(
@@ -1687,6 +1798,30 @@ impl LlamaModel {
             .bt()
         })?;
 
+        self.realize_paged_rows(tokens, &positions, &writes, &pt, pool, rope_inv_freq, 0)
+    }
+
+    /// Build and realize one paged forward of `tokens.len()` batch rows, one new
+    /// token per row: row `i` sits at `positions[i]`, writes its K/V to
+    /// `writes[i]` and attends through row `i` of `pt`. The caller has already
+    /// advanced the pool. Returns the logits of rows `first_row..`.
+    #[allow(clippy::too_many_arguments)]
+    fn realize_paged_rows(
+        &self,
+        tokens: &[u32],
+        positions: &[usize],
+        writes: &[(fuel_kv_pool::PhysBlockId, usize)],
+        pt: &fuel_tensor::kv_block_pool_device::PageTableHost,
+        pool: &fuel_tensor::kv_block_pool_device::DeviceKvPool,
+        rope_inv_freq: Option<&[f64]>,
+        first_row: usize,
+    ) -> fuel_ir::error::Result<Vec<Vec<f32>>> {
+        let cfg = &self.config;
+        let weights = &self.weights;
+        let k = tokens.len();
+        let act_dtype = pool.dtype();
+        let dev = pool.device().clone();
+
         // Embed K tokens → [K, 1, dim] (f32 table; cast to activation dtype).
         let embed = Tensor::from_f32(
             weights.token_embedding.clone(),
@@ -1704,8 +1839,8 @@ impl LlamaModel {
         // Per-row RoPE: one position per session -> [K,1,1,head_dim] tables.
         // block_table [K, max_blk], context_lens [K] (both already ragged).
         let (rope_cos, rope_sin) = match rope_inv_freq {
-            Some(inv) => h.rope_tables_const_batched_with_inv_freq(inv, &positions, cfg.head_dim),
-            None => h.rope_tables_const_batched(cfg.rope_base, &positions, cfg.head_dim),
+            Some(inv) => h.rope_tables_const_batched_with_inv_freq(inv, positions, cfg.head_dim),
+            None => h.rope_tables_const_batched(cfg.rope_base, positions, cfg.head_dim),
         };
         let scale = (1.0f64 / (cfg.head_dim as f64).sqrt()) as f32;
         let block_table = h.const_u32_like(pt.block_table.clone(), pt.block_table_shape())?;
@@ -1739,17 +1874,22 @@ impl LlamaModel {
                 &rope_sin,
                 &block_table,
                 &context_lens,
-                &writes,
+                writes,
                 scale,
             )?;
         }
 
+        // Only the rows asked for go through the output head.
+        let rows = k - first_row;
+        if first_row > 0 {
+            h = h.slice(0, first_row, rows)?;
+        }
         let h_norm = apply_affine_rms_norm(&h, &weights.final_norm_gain, cfg.dim, cfg.norm_eps);
         let logits = weights
             .output
             .apply_linear(&h_norm, cfg.dim, cfg.vocab_size)?; // [K, 1, vocab]
         let logits_flat = logits
-            .reshape(Shape::from_dims(&[k * cfg.vocab_size]))?
+            .reshape(Shape::from_dims(&[rows * cfg.vocab_size]))?
             .to_dtype(DType::F32)?; // f32 for the realize (no-op under an f32 pool)
         let flat = fuel_tensor::pipelined_bridge::realize_one_as_with_initial::<f32>(
             logits_flat.graph_tensor().graph(),
@@ -8110,6 +8250,84 @@ mod generate_tests {
             "bf16 PAGED decode on CUDA VERIFIED: argmax matches contiguous over {} steps",
             all.len()
         );
+    }
+
+    /// Row 174(a): a prompt chunk in one pass must leave the same logits AND the
+    /// same KV state as feeding the tokens one at a time. The chunk starts mid-block
+    /// and crosses block boundaries; the follow-up step reads what the chunk wrote.
+    #[test]
+    fn batched_paged_prefill_matches_token_by_token() {
+        let cfg = LlamaConfig {
+            vocab_size: 32,
+            dim: 16,
+            n_layers: 2,
+            n_heads: 4,
+            n_kv_heads: 2,
+            head_dim: 4,
+            ffn_dim: 32,
+            norm_eps: 1e-5,
+            rope_base: 10000.0,
+        };
+        let model = LlamaModel {
+            config: cfg.clone(),
+            weights: make_tiny_weights(&cfg),
+        };
+        let dev = fuel_tensor::Device::cpu();
+        let pool_of = |num_blocks| {
+            let geom = fuel_kv_pool::KvGeometry {
+                n_layers: cfg.n_layers,
+                num_blocks,
+                block_size: 4,
+                n_kv_heads: cfg.n_kv_heads,
+                head_dim: cfg.head_dim,
+                elem_size: 4,
+            };
+            fuel_tensor::kv_block_pool_device::DeviceKvPool::new(geom, DType::F32, &dev)
+                .expect("pool")
+        };
+        let head = [1u32, 2, 3];
+        let chunk = [4u32, 5, 6, 7, 1, 9, 2];
+        let close = |got: &[f32], want: &[f32], what: &str| {
+            assert_eq!(got.len(), want.len(), "{what}: width");
+            for (i, (g, w)) in got.iter().zip(want).enumerate() {
+                assert!((g - w).abs() < 1e-5, "{what} logit[{i}]: {g} vs {w}");
+            }
+        };
+
+        let mut serial = pool_of(32);
+        let s = serial.core_mut().open();
+        let mut want = Vec::new();
+        for &t in head.iter().chain(&chunk) {
+            want = model.forward_paged_step(t, &mut serial, s).expect("serial");
+        }
+        let want_next = model.forward_paged_step(8, &mut serial, s).expect("next");
+
+        let mut pool = pool_of(32);
+        let b = pool.core_mut().open();
+        for &t in &head {
+            model.forward_paged_step(t, &mut pool, b).expect("head");
+        }
+        let got = model
+            .forward_paged_prefill(&chunk, &mut pool, b)
+            .expect("batched prefill");
+        close(&got, &want, "chunk");
+        assert_eq!(pool.core().filled_tokens(b), Some(head.len() + chunk.len()));
+        let got_next = model.forward_paged_step(8, &mut pool, b).expect("next");
+        close(&got_next, &want_next, "step after chunk");
+
+        // A chunk that cannot fit is refused before the session advances.
+        let mut tiny = pool_of(2);
+        let t = tiny.core_mut().open();
+        model
+            .forward_paged_step(1, &mut tiny, t)
+            .expect("one token");
+        assert!(
+            model
+                .forward_paged_prefill(&[1u32; 8], &mut tiny, t)
+                .is_err()
+        );
+        assert_eq!(tiny.core().filled_tokens(t), Some(1));
+        assert!(model.forward_paged_prefill(&[], &mut tiny, t).is_err());
     }
 
     /// Ragged (non-uniform-position) batched paged decode: `K` sessions sitting
