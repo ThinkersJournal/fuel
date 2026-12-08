@@ -1678,6 +1678,7 @@ fuel-transformers/src/object_detection.rs	candle	candle-transformers/src/object_
 fuel-transformers/src/pipelines/mod.rs	candle-modified	candle-transformers/src/pipelines/mod.rs	rename/copy 35%; 0% of 1 lines verbatim
 fuel-transformers/src/pipelines/text_generation.rs	not-traced	candle-transformers/src/pipelines/text_generation.rs	same file name as candle candle-transformers/src/pipelines/text_generation.rs; a port or re-expression is presumed until judged
 fuel-transformers/src/utils.rs	own		no lineage; 1 of 22 lines verbatim in candle (5%)
+fuel-transformers/tests/bert_gguf_device_live.rs	own		no lineage; 0 of 142 lines verbatim in candle (0%)
 fuel-transformers/tests/bert_gguf_parity.rs	own		no lineage; 0 of 85 lines verbatim in candle (0%)
 fuel-transformers/tests/common/gguf_synth.rs	own		no lineage; 3 of 86 lines verbatim in candle (3%)
 fuel-transformers/tests/config_parser_membership.rs	own		no lineage; 0 of 248 lines verbatim in candle (0%)

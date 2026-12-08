@@ -464,8 +464,13 @@ fn optimize_graph_with_passes(
 /// here only after the recipe's placement was measured on the device. `PAGED_ATTN`: 25 -> 1
 /// host-placed nodes and 104.8 -> 50.7 ms/token at the mid Llama decode fixture (Fuel 1,
 /// 2026-11-12, n=1, ROADMAP row 149).
-const LOWER_WHEN_NO_DEVICE_KERNEL: &[fuel_graph::registry::FusedOpId] =
-    &[fuel_graph::registry::FusedOps::PAGED_ATTN];
+/// `ROPE`: nomic-embed-text on CUDA, 24 host Rope, 12 host MatMul and 11 host Affine launches -> none
+/// (Fuel 1, 2026-12-08, one padded batch of 6; speed not measured).
+const LOWER_WHEN_NO_DEVICE_KERNEL: &[fuel_graph::registry::FusedOpId] = &[
+    fuel_graph::registry::FusedOps::PAGED_ATTN,
+    // GAP-424: the CUDA `rope_<dt>` kernel is the one-input rotation, not this op.
+    fuel_graph::registry::FusedOps::ROPE,
+];
 
 /// Lower every reachable [`LOWER_WHEN_NO_DEVICE_KERNEL`] fused node whose pinned backend has no
 /// kernel (`bound(op, backend)` is false) to its primitive recipe, in place. A no-op unless the
@@ -2595,6 +2600,56 @@ mod tests {
             0,
             "no fused PAGED_ATTN stays reachable"
         );
+    }
+
+    /// GAP-424: CUDA has no kernel for the three-input ROPE, so a CUDA pin lowers it to the
+    /// primitive recipe instead of placing it on the host.
+    #[test]
+    fn a_cuda_pin_with_no_cuda_rope_kernel_lowers_the_fused_node() {
+        use fuel_graph::registry::{FusedOpParams, FusedOps};
+        let mut g = Graph::new();
+        let mut leaf = |dims: &[usize]| {
+            g.push(Node {
+                op: Op::Const,
+                inputs: vec![],
+                shape: Shape::from_dims(dims),
+                dtype: DType::F32,
+            })
+        };
+        let x = leaf(&[1, 2, 4]);
+        let cos = leaf(&[2, 4]);
+        let sin = leaf(&[2, 4]);
+        let rope = g.push(Node {
+            op: Op::Fused(FusedOps::ROPE, FusedOpParams::Rope),
+            inputs: vec![x, cos, sin],
+            shape: Shape::from_dims(&[1, 2, 4]),
+            dtype: DType::F32,
+        });
+        // A root is never lowered, so the fused node needs a consumer.
+        let root = g.push(Node {
+            op: Op::Contiguize,
+            inputs: vec![rope],
+            shape: Shape::from_dims(&[1, 2, 4]),
+            dtype: DType::F32,
+        });
+        let opts = PlanOptions::new().with_pinned_device(DeviceLocation::Cuda { gpu_id: 0 });
+        assert_eq!(
+            lower_fused_unbound_on_pinned_device(&mut g, &[root], &opts, &|_, _| false),
+            1
+        );
+    }
+
+    /// Red the day a CUDA kernel is bound for ROPE: revisit `LOWER_WHEN_NO_DEVICE_KERNEL`.
+    #[test]
+    fn the_registry_has_a_cpu_rope_kernel_and_no_cuda_one() {
+        let impls =
+            crate::fused::default_kernel_registry().impls_for(fuel_graph::registry::FusedOps::ROPE);
+        let on = |b| impls.iter().any(|(have, _)| *have == b);
+        assert!(
+            on(fuel_ir::probe::BackendId::Cpu),
+            "CONTROL: the CPU kernel is seen"
+        );
+        assert!(!on(fuel_ir::probe::BackendId::Cuda));
     }
 
     /// Sabotage siblings: each condition of the gate, taken away alone, leaves the node fused.

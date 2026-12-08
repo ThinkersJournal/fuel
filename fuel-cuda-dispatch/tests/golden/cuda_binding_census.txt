@@ -222,10 +222,10 @@ InplaceAffine [BF16, BF16] Cuda src=baracuda generic=false rev=186df47892ff4ec7
 InplaceAffine [F16, F16] Cuda src=baracuda generic=false rev=186df47892ff4ec7
 InplaceAffine [F32, F32] Cuda src=baracuda generic=false rev=186df47892ff4ec7
 InplaceAffine [F64, F64] Cuda src=baracuda generic=false rev=186df47892ff4ec7
-LayerNormLastDim [BF16, BF16] Cuda src=baracuda generic=true rev=90b6e45f3c1ccce1
-LayerNormLastDim [F16, F16] Cuda src=baracuda generic=true rev=90b6e45f3c1ccce1
-LayerNormLastDim [F32, F32] Cuda src=baracuda generic=true rev=90b6e45f3c1ccce1
-LayerNormLastDim [F64, F64] Cuda src=baracuda generic=true rev=90b6e45f3c1ccce1
+LayerNormLastDim [BF16, BF16] Cuda src=baracuda generic=true rev=4123170a05ae6386
+LayerNormLastDim [F16, F16] Cuda src=baracuda generic=true rev=4123170a05ae6386
+LayerNormLastDim [F32, F32] Cuda src=baracuda generic=true rev=3b27d20c44e0b457
+LayerNormLastDim [F64, F64] Cuda src=baracuda generic=true rev=4123170a05ae6386
 LessElementwise [BF16, BF16, Bool] Cuda src=baracuda generic=true rev=e439814309fbb738
 LessElementwise [F16, F16, Bool] Cuda src=baracuda generic=true rev=fa5e89bceb65c254
 LessElementwise [F32, F32, Bool] Cuda src=baracuda generic=true rev=2481cff66b240532

@@ -3,6 +3,12 @@ This documents the main changes to the `fuel` workspace.
 
 > **0.42.0 is not a `main` version.** It is reserved for a seam-only crates.io release (`fuel-kernel-seam-types` and `fuel-kernel-seam` on `unpopped-vocab` ^0.43.2) cut from the branch `seam-vocab-043`. Versions on `main` go 0.41.x, then 0.43.0 (the vocabulary bump); do not stamp 0.42.0 on `main`.
 
+## v0.85.0 - 2026-12-08 (PM-allocated; **BREAKING**: return type of a hidden dev tool; additive device embedding API; written by pm-assist from the PR body)
+
+- **BREAKING:** the hidden `fuel_dispatch::dev_tools::vulkan_f32_accuracy_claims` returns 6 entries instead of 5.
+- Row 173 / GAP-424: `embed_on` / `embed_batch_on` on the BERT and nomic GGUF encoders; Vulkan and CUDA parity tests (not run in CI).
+- Fused RoPE with no matching CUDA kernel is lowered to primitives; LayerNormLastDim can place on Vulkan and CUDA.
+
 ## v0.84.3 - 2026-12-08 (PM-allocated; not breaking: GGUF loader, scripts and tests; written by pm-assist from the PR body)
 
 - Row 173: `BertGguf` reads `tokenizer.ggml.token_type_count` instead of assuming 2, so the bge-m3 GGUF loads; its parity test returns early where the model file is absent (GAP-425).

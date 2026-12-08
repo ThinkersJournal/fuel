@@ -31,8 +31,8 @@ use fuel_ir::probe::BackendId;
 use fuel_vulkan_backend::VulkanBackend;
 
 use super::accuracy_common::{
-    Claim, OpAccuracy, f32s, find_entry, measure_matmul, measure_rms_norm, measure_rope,
-    measure_softmax,
+    Claim, OpAccuracy, f32s, find_entry, measure_layer_norm, measure_matmul, measure_rms_norm,
+    measure_rope, measure_softmax,
 };
 use super::accuracy_qmatmul::measure_qmatmul_formats;
 use super::bit_stability::{HostTensor, KernelInvoker, VerifyError};
@@ -53,6 +53,11 @@ pub(crate) const MATMUL_F32_CLAIM: Claim = Claim {
 };
 /// `rms_norm_last_dim_f32` (`kernel-contracts/vulkan/norm.fkc.md`).
 pub(crate) const RMS_NORM_F32_CLAIM: Claim = Claim {
+    max_relative: 1.0e-5,
+    max_absolute: 1.0e-5,
+};
+/// `layer_norm_last_dim_f32` (`kernel-contracts/vulkan/norm.fkc.md`).
+pub(crate) const LAYER_NORM_F32_CLAIM: Claim = Claim {
     max_relative: 1.0e-5,
     max_absolute: 1.0e-5,
 };
@@ -136,6 +141,11 @@ pub(crate) fn measure_vulkan_f32_accuracy(
             &run,
             entry(OpKind::RmsNormLastDim, &[DType::F32; 2])?,
             RMS_NORM_F32_CLAIM,
+        )?,
+        measure_layer_norm(
+            &run,
+            entry(OpKind::LayerNormLastDim, &[DType::F32; 2])?,
+            LAYER_NORM_F32_CLAIM,
         )?,
         measure_softmax(
             &run,
@@ -267,6 +277,7 @@ mod tests {
             MATMUL_F32_CLAIM,
             RMS_NORM_F32_CLAIM,
             SOFTMAX_F32_CLAIM,
+            LAYER_NORM_F32_CLAIM,
             ROPE_F32_CLAIM,
             QMATMUL_F32_CLAIM,
         ] {

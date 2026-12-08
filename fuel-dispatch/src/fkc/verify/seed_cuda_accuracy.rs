@@ -27,7 +27,8 @@ use fuel_ir::probe::BackendId;
 
 use super::accuracy_attention::{bf16s, f16s, measure_flash_decoding};
 use super::accuracy_common::{
-    Claim, OpAccuracy, Runner, f32s, find_entry, measure_matmul, measure_rms_norm, measure_softmax,
+    Claim, OpAccuracy, Runner, f32s, find_entry, measure_layer_norm, measure_matmul,
+    measure_rms_norm, measure_softmax,
 };
 use super::accuracy_elementwise::{BINARY_SPECS, UNARY_SPECS, measure_binary, measure_unary};
 use super::accuracy_half::{measure_half_matmul, measure_half_rms_norm, measure_half_softmax};
@@ -49,6 +50,7 @@ fn measured_ops() -> Vec<OpKind> {
     [
         OpKind::MatMul,
         OpKind::RmsNormLastDim,
+        OpKind::LayerNormLastDim,
         OpKind::SoftmaxLastDim,
     ]
     .into_iter()
@@ -140,6 +142,11 @@ pub(crate) const RMS_NORM_F32_CLAIM: Claim = Claim {
     max_relative: 1.0e-5,
     max_absolute: 1.0e-5,
 };
+/// `layer_f32` (`kernel-contracts/cuda/norm.fkc.md`).
+pub(crate) const LAYER_NORM_F32_CLAIM: Claim = Claim {
+    max_relative: 1.0e-5,
+    max_absolute: 1.0e-5,
+};
 /// `softmax_f32` (`kernel-contracts/cuda/softmax.fkc.md`). Measured worst 7.9e-8 abs and rel.
 pub(crate) const SOFTMAX_F32_CLAIM: Claim = Claim {
     max_relative: 1.0e-5,
@@ -201,6 +208,11 @@ pub(crate) fn measure_cuda_f32_accuracy(
             &run,
             entry(OpKind::RmsNormLastDim, &[DType::F32; 2])?,
             RMS_NORM_F32_CLAIM,
+        )?,
+        measure_layer_norm(
+            &run,
+            entry(OpKind::LayerNormLastDim, &[DType::F32; 2])?,
+            LAYER_NORM_F32_CLAIM,
         )?,
         measure_softmax(
             &run,
@@ -435,6 +447,13 @@ pub(crate) fn claim_rows() -> Vec<(&'static str, &'static str, Claim, OpKind, us
             "rms_f32",
             RMS_NORM_F32_CLAIM,
             OpKind::RmsNormLastDim,
+            2,
+        ),
+        (
+            "norm",
+            "layer_f32",
+            LAYER_NORM_F32_CLAIM,
+            OpKind::LayerNormLastDim,
             2,
         ),
         (

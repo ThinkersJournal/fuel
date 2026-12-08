@@ -29,7 +29,7 @@ fn section<'a>(text: &'a str, kernel: &str) -> &'a str {
 fn claim_constants_match_the_contracts() {
     let contract = |kernel: &str| match kernel {
         "matmul_f32" => include_str!("../kernel-contracts/vulkan/matmul.fkc.md"),
-        "rms_norm_last_dim_f32" | "softmax_last_dim_f32" => {
+        "rms_norm_last_dim_f32" | "softmax_last_dim_f32" | "layer_norm_last_dim_f32" => {
             include_str!("../kernel-contracts/vulkan/norm.fkc.md")
         }
         "rope_f32" => include_str!("../kernel-contracts/vulkan/rope.fkc.md"),
@@ -37,8 +37,8 @@ fn claim_constants_match_the_contracts() {
         other => panic!("no contract file known for claim `{other}`"),
     };
     let claims = dev_tools::vulkan_f32_accuracy_claims();
-    // Positive control: all five claims arrive, so a loop over an empty list cannot pass.
-    assert_eq!(claims.len(), 5);
+    // Positive control: all six claims arrive, so a loop over an empty list cannot pass.
+    assert_eq!(claims.len(), 6);
     for (kernel, max_relative, max_absolute) in claims {
         let s = section(contract(kernel), kernel);
         assert!(
@@ -78,4 +78,21 @@ fn the_vulkan_qmatmul_binding_can_win_default_placement() {
         "the Vulkan QMatMul binding does not meet the default accuracy bound, so the placement rule drops it \
          in favour of the CPU kernel: {p:?}"
     );
+}
+
+/// GAP-424: unclaimed and not bit-stable, the Vulkan f32 `LayerNormLastDim` lost default placement to the CPU.
+#[test]
+fn the_vulkan_layer_norm_binding_can_win_default_placement() {
+    use fuel_dispatch::kernel::KernelBindingTable;
+    use fuel_dispatch::ranker::filters::{DEFAULT_ACCURACY_BOUND, meets_accuracy_bound};
+    use fuel_ir::DType::F32;
+    use fuel_ir::dispatch::OpKind;
+    use fuel_ir::probe::BackendId;
+
+    let mut table = KernelBindingTable::new();
+    fuel_vulkan_dispatch::register_vulkan_kernels(&mut table);
+    let alts = table.lookup_alternatives(OpKind::LayerNormLastDim, &[F32, F32], BackendId::Vulkan);
+    assert_eq!(alts.len(), 1, "one Vulkan LayerNorm binding is registered");
+    let p = &alts[0].precision;
+    assert!(meets_accuracy_bound(p, &DEFAULT_ACCURACY_BOUND), "{p:?}");
 }
