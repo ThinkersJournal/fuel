@@ -2346,6 +2346,83 @@ impl<'m, M: PagedDecodeModel> PagedSessionScheduler<'m, M> {
         })
     }
 
+    /// Fork a decoding session (row 151): the new session shares every block of `parent`, the
+    /// partially filled last one included, copy-on-write, so nothing is copied or recomputed
+    /// until one of the two writes. With an empty `suffix` the fork continues exactly as the
+    /// parent would (same history, sampling state and tag); otherwise it first prefills `suffix`
+    /// after the parent's history. It generates up to `max_new` tokens of its own.
+    ///
+    /// `Err`, leaving the pool as it was, for a zero `max_new`, an unknown or suspended parent,
+    /// or one that is not in [`SessionPhase::Decode`].
+    pub fn fork_session(
+        &mut self,
+        parent: SessionId,
+        suffix: &[u32],
+        max_new: usize,
+    ) -> fuel::Result<SessionId> {
+        let refuse =
+            |why: String| Error::Msg(format!("PagedSessionScheduler::fork_session: {why}")).bt();
+        if max_new == 0 {
+            return Err(refuse("max_new must be > 0".into()));
+        }
+        let from = self
+            .sessions
+            .iter()
+            .find(|s| s.id == parent)
+            .ok_or_else(|| refuse(format!("unknown session {parent:?}")))?;
+        if from.suspended.is_some() || from.phase != SessionPhase::Decode {
+            return Err(refuse(format!("session {parent:?} is not decoding")));
+        }
+        let source = from.handle;
+        let blocks = self
+            .pool
+            .core()
+            .session_blocks(source)
+            .ok_or_else(|| refuse(format!("session {parent:?} has no pool table")))?;
+        let handle = self.pool.core_mut().open();
+        if let Err(e) = self.pool.core_mut().splice(source, handle, 0, blocks) {
+            self.pool.core_mut().discard(handle);
+            return Err(refuse(format!("{e:?}")));
+        }
+        let filled = self.pool.core().filled_tokens(handle).unwrap_or(0);
+        let mut tokens = from.tokens.clone();
+        tokens.extend_from_slice(suffix);
+        let block_size = self.pool.geometry().block_size;
+        let id = SessionId(self.next_id);
+        let fork = PagedSession {
+            handle,
+            max_blocks_cap: (tokens.len() + max_new).div_ceil(block_size).max(1),
+            tokens,
+            new_tokens: Vec::new(),
+            rng_state: from.rng_state,
+            strategy: from.strategy,
+            params: from.params.clone(),
+            logprobs: Vec::new(),
+            eos_ids: from.eos_ids.clone(),
+            remaining: max_new,
+            // An unchanged history is one ordinary decode step; a suffix is a prefill of
+            // every token past the shared fill.
+            phase: if suffix.is_empty() {
+                SessionPhase::Decode
+            } else {
+                SessionPhase::Prefill
+            },
+            last_logits: None,
+            id,
+            suspended: None,
+            decode_session: None,
+            prefill_start: filled,
+            captured_logits: None,
+            priority: from.priority,
+            tag: from.tag.clone(),
+            caller_matched_prefix: from.caller_matched_prefix,
+        };
+        self.sessions.push(fork);
+        self.next_id += 1;
+        self.counters.admitted += 1;
+        Ok(id)
+    }
+
     /// Advance one quantum: prefill any `Prefill` sessions (feed the whole prompt
     /// one token at a time — `Op::PagedAttn` is decode-only, and one-at-a-time is
     /// causally equivalent to a batched prefill), then decode-advance every
@@ -2751,6 +2828,7 @@ impl<'m, M: PagedDecodeModel> PagedSessionScheduler<'m, M> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use fuel::kv_block_pool_device::BlockKind;
     use fuel::lazy::{LayerWeights, SamplingStrategy};
     use fuel_model_llama::{LlamaConfig, LlamaModel, LlamaWeights};
     // NOTE: `fuel_ir::Device` does not exist — the device type is `fuel::Device`
@@ -4077,6 +4155,87 @@ mod tests {
         s.capture_logits(id).unwrap();
         s.run_to_completion();
         s.take_captured_logits(id).unwrap()
+    }
+
+    /// Row 151: parent and forks decode over a shared, partially filled last block, and each is
+    /// byte-identical per step to a run that never forked.
+    #[test]
+    fn a_fork_shares_a_partial_block_without_changing_the_parent() {
+        let model = tiny_model(9999);
+        let budget = KvBudget {
+            block_size: 4,
+            num_blocks: 64,
+        };
+        let prompt = [1u32, 2, 3];
+        let reference = from_scratch_logits(&model, budget, &prompt, 6);
+        let mut sched =
+            PagedSessionScheduler::new(&model, budget, DType::F32, &Device::cpu()).unwrap();
+        let parent = sched
+            .add_session(&prompt, SamplingStrategy::Greedy, None, 6)
+            .unwrap();
+        sched.capture_logits(parent).unwrap();
+        sched.step();
+        sched.step();
+        let history = sched.sessions[0].tokens.clone();
+        let done = sched.sessions[0].new_tokens.len();
+        let free = sched.kv_free_blocks();
+        let same = sched
+            .fork_session(parent, &[], reference.len() - done)
+            .unwrap();
+        let other = sched.fork_session(parent, &[7, 9], 3).unwrap();
+        assert_eq!(sched.kv_free_blocks(), free, "a fork takes no block");
+        let tail = sched.pool.core().filled_tokens(sched.sessions[0].handle);
+        // One token in the last block: three slots the branches fill with different tokens.
+        assert_eq!(tail.unwrap() % budget.block_size, 1, "partial tail block");
+        sched.capture_logits(same).unwrap();
+        sched.capture_logits(other).unwrap();
+        sched.run_to_completion();
+
+        let parent_logits = sched.take_captured_logits(parent).unwrap();
+        assert_eq!(logits_maxdiff(&parent_logits, &reference), 0.0);
+        let same_logits = sched.take_captured_logits(same).unwrap();
+        assert_eq!(logits_maxdiff(&same_logits, &reference[done..]), 0.0);
+        let branched = [history, vec![7, 9]].concat();
+        let other_reference = from_scratch_logits(&model, budget, &branched, 3);
+        let other_logits = sched.take_captured_logits(other).unwrap();
+        // An errored run samples nothing, and two empty captures compare equal.
+        assert_eq!(other_logits.len(), 3);
+        assert_eq!(logits_maxdiff(&other_logits, &other_reference), 0.0);
+    }
+
+    /// Sabotage sibling of the test above: writing a block the fork still shares, without the
+    /// copy-on-write break, does move the parent's logits, so the equality there can fail.
+    #[test]
+    fn a_write_through_a_shared_block_changes_the_parent() {
+        let model = tiny_model(9999);
+        let budget = KvBudget {
+            block_size: 4,
+            num_blocks: 64,
+        };
+        let prompt = [1u32, 2, 3];
+        let reference = from_scratch_logits(&model, budget, &prompt, 6);
+        let mut sched =
+            PagedSessionScheduler::new(&model, budget, DType::F32, &Device::cpu()).unwrap();
+        let parent = sched
+            .add_session(&prompt, SamplingStrategy::Greedy, None, 6)
+            .unwrap();
+        sched.capture_logits(parent).unwrap();
+        sched.step();
+        sched.step();
+        let fork = sched.fork_session(parent, &[], 4).unwrap();
+        let handle = sched.sessions.iter().find(|s| s.id == fork).unwrap().handle;
+        let shared = sched.pool.core().resident_block(handle, 1).unwrap();
+        let geometry = sched.pool.geometry();
+        let junk = vec![3.0f32; geometry.block_size * geometry.n_kv_heads * geometry.head_dim];
+        for layer in 0..geometry.n_layers {
+            sched
+                .pool
+                .write_block(layer, BlockKind::V, shared, &junk)
+                .unwrap();
+        }
+        sched.run_to_completion();
+        let parent_logits = sched.take_captured_logits(parent).unwrap();
+        assert!(logits_maxdiff(&parent_logits, &reference) > 0.0);
     }
 
     fn adapter_tag(n: u64) -> ReuseTag {
