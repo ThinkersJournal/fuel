@@ -3,6 +3,11 @@ This documents the main changes to the `fuel` workspace.
 
 > **0.42.0 is not a `main` version.** It is reserved for a seam-only crates.io release (`fuel-kernel-seam-types` and `fuel-kernel-seam` on `unpopped-vocab` ^0.43.2) cut from the branch `seam-vocab-043`. Versions on `main` go 0.41.x, then 0.43.0 (the vocabulary bump); do not stamp 0.42.0 on `main`.
 
+## v0.84.2 - 2026-12-08 (PM-allocated; not breaking: CPU kernel update, parity tests and docs; written by pm-assist from the PR body)
+
+- CPU: the reduce-max-to backward kernel takes the same maximum as the forward kernel (f32, f64, f16, bf16).
+- Row 173: GGUF embedding parity tests for bge-large-en-v1.5 and snowflake-arctic-embed-l; they return early where the model blob is absent.
+
 ## v0.84.1 - 2026-12-08 (PM-allocated; not breaking: test support, parity tests and docs; written by pm-assist from the PR body)
 
 - `fuel-test-support`: the GPU-lock guard reads the `gpu-run` lockfile from `%ProgramData%\gpu-run` or `%TEMP%`; a file naming our process id wins over a leftover in the other place. No public API change.

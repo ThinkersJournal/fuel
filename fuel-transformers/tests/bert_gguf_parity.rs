@@ -20,7 +20,13 @@
 //! mxbai-embed-large-v1 F16 (`FUEL_MXBAI_GGUF=<path>` or `ollama pull
 //! mxbai-embed-large`, 6 cases, CPU, 2026-12-08): lowest agreement 0.999999;
 //! highest sabotage 0.9901 (first token dropped), mean for CLS at most 0.9735.
-//! The mxbai test is slow unoptimized: about 17 minutes here.
+//! bge-large-en-v1.5 F16 (`FUEL_BGE_LARGE_GGUF=<path>` or `ollama pull
+//! bge-large`, same cases): lowest agreement 0.999999; highest sabotage
+//! 0.9892 (first token dropped), mean for CLS at most 0.9789.
+//! snowflake-arctic-embed-l F16 (`FUEL_ARCTIC_GGUF=<path>` or `ollama pull
+//! snowflake-arctic-embed`, same cases): lowest agreement 0.999999; highest
+//! sabotage 0.9883 (first token dropped), mean for CLS at most 0.9966.
+//! The large tests are slow unoptimized: about 19 minutes for two here.
 
 use std::path::PathBuf;
 
@@ -271,4 +277,39 @@ fn mxbai_large_f16_gguf_cls_pooling_matches_reference_embeddings() {
         return;
     };
     assert_cls_parity(path, include_str!("fixtures/mxbai_large_f16_ollama.json"));
+}
+
+/// bge-large-en-v1.5 F16 as Ollama ships it (`ollama pull bge-large`).
+const BGE_LARGE_BLOB: &str =
+    "sha256-92b37e50807d951e27ead73c059cf9c3b14941498e37dfde57271e19e6d411df";
+
+#[test]
+fn bge_large_f16_gguf_cls_pooling_matches_reference_embeddings() {
+    let Some(path) = ollama_gguf(
+        "FUEL_BGE_LARGE_GGUF",
+        BGE_LARGE_BLOB,
+        "bge-large GGUF absent: set FUEL_BGE_LARGE_GGUF or `ollama pull bge-large`",
+    ) else {
+        return;
+    };
+    assert_cls_parity(path, include_str!("fixtures/bge_large_f16_ollama.json"));
+}
+
+/// snowflake-arctic-embed-l F16 as Ollama ships it (`ollama pull snowflake-arctic-embed`).
+const ARCTIC_L_BLOB: &str =
+    "sha256-fb3b66c7bdf6dabbb2edbc22627f4cb2df021c9e9545b54feafd8a7c09fe8ec5";
+
+#[test]
+fn arctic_l_f16_gguf_cls_pooling_matches_reference_embeddings() {
+    let Some(path) = ollama_gguf(
+        "FUEL_ARCTIC_GGUF",
+        ARCTIC_L_BLOB,
+        "arctic GGUF absent: set FUEL_ARCTIC_GGUF or `ollama pull snowflake-arctic-embed`",
+    ) else {
+        return;
+    };
+    assert_cls_parity(
+        path,
+        include_str!("fixtures/snowflake_arctic_l_f16_ollama.json"),
+    );
 }
