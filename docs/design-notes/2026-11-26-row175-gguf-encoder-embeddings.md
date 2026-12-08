@@ -72,3 +72,6 @@ Ollama's `bge-large:latest` (blob sha256 `92b37e50...d411df`, MIT): arch `bert`,
 
 ## Fifth bert file, measured (2026-12-08, CPU f32, snowflake-arctic-embed-l F16)
 Ollama's `snowflake-arctic-embed:latest` (blob sha256 `fb3b66c7...ec5`, Apache-2.0): arch `bert`, 24 blocks, width 1024, `pooling_type = 2` (CLS), vocabulary identical to mxbai's. Loads with no code change. Same 6 sentences, single and padded: lowest cosine 0.999999. Sabotages: mean for CLS at most 0.9966; first token dropped at most 0.9883. The reference vectors are for the text as given, with no query prefix.
+
+## bge-m3, measured (2026-12-08, CPU f32, bge-m3 F16)
+Ollama's `bge-m3:latest` (blob sha256 `daec91ff...3062c`, MIT): an XLM-RoBERTa checkpoint under arch `bert`, 24 blocks, width 1024, 8192 positions, `pooling_type = 2` (CLS), tokenizer model `t5` (250,002 entries). One token type, declared by `tokenizer.ggml.token_type_count = 1`; the loader now reads that key (it assumed 2 and refused the file). Same 6 sentences, single and padded, ids from `BAAI/bge-m3` `tokenizer.json`: lowest cosine 0.999999. Sabotages: mean for CLS at most 0.8825; first token dropped at most 0.9892. NOT done: CUDA/Vulkan.
