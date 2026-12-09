@@ -49,6 +49,7 @@
 //! batched decode before plain contiguous decode worked at all.
 
 use std::collections::HashMap;
+use std::sync::Arc;
 
 use fuel_ir::{DType, Error};
 
@@ -233,6 +234,18 @@ pub trait PagedDecodeModel: DecodeModel {
         plan: PagedDecodePlan,
         decode_session: &mut Option<PagedDecodeSession>,
     ) -> fuel::Result<Vec<f32>>;
+
+    /// Feed a run of prompt tokens to one session in a single pass and return the
+    /// last token's logits. `None` (the default) means this model has no batched
+    /// prefill; it must then have left `pool` untouched.
+    fn forward_paged_prefill(
+        &self,
+        _tokens: &[u32],
+        _pool: &mut DeviceKvPool,
+        _session: SessionHandle,
+    ) -> Option<fuel::Result<Vec<f32>>> {
+        None
+    }
 }
 
 impl DecodeModel for LlamaModel {
@@ -428,6 +441,16 @@ impl DecodeModel for fuel::lazy_quantized_qwen3::QuantizedQwen3Model {
 }
 
 impl PagedDecodeModel for LlamaModel {
+    fn forward_paged_prefill(
+        &self,
+        tokens: &[u32],
+        pool: &mut DeviceKvPool,
+        session: SessionHandle,
+    ) -> Option<fuel::Result<Vec<f32>>> {
+        Some(LlamaModel::forward_paged_prefill(
+            self, tokens, pool, session,
+        ))
+    }
     fn forward_paged_step(
         &self,
         token: u32,
@@ -471,6 +494,16 @@ impl PagedDecodeModel for LlamaModel {
 /// `self.inner` would run unscaled RoPE: slightly wrong long-context attention,
 /// not an error.
 impl PagedDecodeModel for fuel::lazy_llama_full::Llama3Model {
+    fn forward_paged_prefill(
+        &self,
+        tokens: &[u32],
+        pool: &mut DeviceKvPool,
+        session: SessionHandle,
+    ) -> Option<fuel::Result<Vec<f32>>> {
+        Some(fuel::lazy_llama_full::Llama3Model::forward_paged_prefill(
+            self, tokens, pool, session,
+        ))
+    }
     fn forward_paged_step(
         &self,
         token: u32,
@@ -511,6 +544,14 @@ impl PagedDecodeModel for fuel::lazy_llama_full::Llama3Model {
 /// `QuantizedLlama3Model` delegates the paged surface to its scaling-aware
 /// inner `Llama3Model` (never `inner.inner`, which would drop the scaling).
 impl PagedDecodeModel for fuel::lazy_quantized_llama::QuantizedLlama3Model {
+    fn forward_paged_prefill(
+        &self,
+        tokens: &[u32],
+        pool: &mut DeviceKvPool,
+        session: SessionHandle,
+    ) -> Option<fuel::Result<Vec<f32>>> {
+        PagedDecodeModel::forward_paged_prefill(self.inner(), tokens, pool, session)
+    }
     fn forward_paged_step(
         &self,
         token: u32,
@@ -1541,7 +1582,7 @@ pub struct PagedSessionScheduler<'m, M: PagedDecodeModel> {
     model: &'m M,
     /// The shared device KV pool — all sessions' blocks live here.
     pool: DeviceKvPool,
-    sessions: Vec<PagedSession>,
+    sessions: Vec<PagedSession<M>>,
     next_id: u64,
     /// Decode planning mode (default [`PagedDecodePlan::PlanOnce`] — build + reuse
     /// each session's optimized decode plan across tokens). Flip to `Replan` via
@@ -1549,6 +1590,9 @@ pub struct PagedSessionScheduler<'m, M: PagedDecodeModel> {
     /// re-realize every token). Correctness is identical either way; the flag only
     /// trades a one-time build for per-token planner savings.
     plan: PagedDecodePlan,
+    /// Prompt tokens per prefill pass; below 2, one token at a time. See
+    /// [`set_prefill_chunk`](Self::set_prefill_chunk).
+    prefill_chunk: usize,
     /// Monotonic lifetime counters behind [`stats`](Self::stats).
     counters: PagedCounters,
     /// Order in which `step` / `step_batched` visit ready sessions (default
@@ -1556,6 +1600,8 @@ pub struct PagedSessionScheduler<'m, M: PagedDecodeModel> {
     policy: PagedSchedulePolicy,
     /// Row 150: the tag of the session each registered prefix came from.
     prefix_tags: HashMap<PrefixId, ReuseTag>,
+    /// Row 152: loaded adapter views. `None` marks an unloaded id, which is never reused.
+    adapters: HashMap<AdapterId, Option<Arc<M>>>,
 }
 
 /// The order in which a [`PagedSessionScheduler`] visits the sessions that are
@@ -1628,8 +1674,10 @@ pub struct PagedSessionInfo {
     pub remaining: usize,
 }
 
-/// Which weights computed a session's K/V (ROADMAP row 150). The scheduler does not apply
-/// adapters; it records the tag the consumer states and keeps K/V from one tag out of another.
+/// Which weights computed a session's K/V (ROADMAP row 150). The scheduler keeps K/V from one
+/// tag out of another. For an id given to
+/// [`load_adapter`](PagedSessionScheduler::load_adapter) it also runs the session on that view
+/// (row 152); for any other id it only records what the consumer states.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct AdapterId(pub u64);
 
@@ -1701,7 +1749,7 @@ impl std::error::Error for PrefixAdmitError {}
 /// through `handle`; it holds no tensor state of its own (contrast
 /// [`SessionState`], which owns a contiguous `KvCache`). Per-session RNG is the
 /// contamination firewall (T1), exactly as in the contiguous scheduler.
-struct PagedSession {
+struct PagedSession<M> {
     handle: SessionHandle,
     tokens: Vec<u32>,
     new_tokens: Vec<u32>,
@@ -1758,6 +1806,8 @@ struct PagedSession {
     priority: i32,
     /// Row 150: what this session's K/V may be reused by.
     tag: ReuseTag,
+    /// Row 152: the adapter view this session decodes with; `None` = the scheduler's model.
+    view: Option<Arc<M>>,
     /// Set when the leading K/V came from a registered prefix, whose tokens the scheduler has
     /// not compared with this prompt: such a session is not committed to the content index.
     caller_matched_prefix: bool,
@@ -1792,7 +1842,9 @@ impl<'m, M: PagedDecodeModel> PagedSessionScheduler<'m, M> {
             sessions: Vec::new(),
             next_id: 0,
             prefix_tags: HashMap::new(),
+            adapters: HashMap::new(),
             plan: PagedDecodePlan::PlanOnce,
+            prefill_chunk: 0,
             counters: PagedCounters::default(),
             policy: PagedSchedulePolicy::default(),
         })
@@ -1826,6 +1878,14 @@ impl<'m, M: PagedDecodeModel> PagedSessionScheduler<'m, M> {
     /// Current decode planning mode.
     pub fn plan(&self) -> PagedDecodePlan {
         self.plan
+    }
+
+    /// Feed prompts `tokens` at a time in one model pass each, on models with a
+    /// batched prefill ([`PagedDecodeModel::forward_paged_prefill`]); others keep
+    /// one token per pass. Off by default (0 or 1): its speed is not measured.
+    /// Each batched pass builds and optimizes its own graph.
+    pub fn set_prefill_chunk(&mut self, tokens: usize) {
+        self.prefill_chunk = tokens;
     }
 
     /// How many times session `id`'s held plan-once decode graph has been REBOUND
@@ -1960,6 +2020,85 @@ impl<'m, M: PagedDecodeModel> PagedSessionScheduler<'m, M> {
         Ok(())
     }
 
+    /// Make `view` (the model with an adapter applied) selectable as `adapter` (row 152).
+    /// The view must have its own model instance identity and the base model's KV geometry.
+    /// An id names one set of weights for the scheduler's lifetime: cached K/V is keyed on it,
+    /// so a loaded or previously unloaded id is refused.
+    pub fn load_adapter(&mut self, adapter: AdapterId, view: Arc<M>) -> fuel::Result<()> {
+        let refuse = |why: &str| Error::Msg(format!("load_adapter: {adapter:?} {why}")).bt();
+        if self.adapters.contains_key(&adapter) {
+            return Err(refuse("was already used; take a new id"));
+        }
+        let dims = ModelDims::from_model(&*view)?;
+        let geometry = self.pool.geometry();
+        if (dims.n_layers, dims.n_kv_heads, dims.head_dim)
+            != (geometry.n_layers, geometry.n_kv_heads, geometry.head_dim)
+        {
+            return Err(refuse("view does not have the pool's KV geometry"));
+        }
+        self.adapters.insert(adapter, Some(view));
+        Ok(())
+    }
+
+    /// Stop offering `adapter` to new sessions. Sessions already on it keep decoding with it;
+    /// the scheduler drops the view with the last of them. `Err` if it is not loaded.
+    pub fn unload_adapter(&mut self, adapter: AdapterId) -> fuel::Result<()> {
+        match self.adapters.get_mut(&adapter) {
+            Some(slot @ Some(_)) => {
+                *slot = None;
+                Ok(())
+            }
+            _ => Err(Error::Msg(format!("unload_adapter: {adapter:?} is not loaded")).bt()),
+        }
+    }
+
+    /// Run session `id` on a loaded adapter, before its first step. A session admitted with a
+    /// tag naming a loaded adapter is already on it. `Err`, changing nothing, for an unknown
+    /// session or adapter, a session that has stepped, one tagged with another adapter, or one
+    /// whose reused K/V was computed without this adapter.
+    pub fn set_session_adapter(&mut self, id: SessionId, adapter: AdapterId) -> fuel::Result<()> {
+        let refuse = |why: &str| {
+            Error::Msg(format!("set_session_adapter: {id:?} on {adapter:?}: {why}")).bt()
+        };
+        let view = self
+            .adapters
+            .get(&adapter)
+            .and_then(Clone::clone)
+            .ok_or_else(|| refuse("the adapter is not loaded"))?;
+        let s = self
+            .sessions
+            .iter_mut()
+            .find(|s| s.id == id)
+            .ok_or_else(|| refuse("unknown session"))?;
+        if s.phase != SessionPhase::Prefill || s.decode_session.is_some() || s.suspended.is_some() {
+            return Err(refuse("the session has already stepped"));
+        }
+        match s.tag.adapter {
+            Some(tagged) if tagged != adapter => {
+                return Err(refuse("the session is tagged with another adapter"));
+            }
+            None if s.prefill_start > 0 => {
+                return Err(refuse("its reused K/V was computed without the adapter"));
+            }
+            _ => {}
+        }
+        s.tag.adapter = Some(adapter);
+        s.view = Some(view);
+        Ok(())
+    }
+
+    /// The view a session tagged `tag` runs on. An unloaded adapter is refused rather than
+    /// served by the base model.
+    fn view_for(&self, tag: &ReuseTag) -> fuel::Result<Option<Arc<M>>> {
+        match tag.adapter.map(|a| (a, self.adapters.get(&a))) {
+            Some((adapter, Some(None))) => {
+                Err(Error::Msg(format!("adapter {adapter:?} was unloaded")).bt())
+            }
+            Some((_, Some(view))) => Ok(view.clone()),
+            _ => Ok(None),
+        }
+    }
+
     /// Admit a session from a prompt (optimistic — no up-front block reservation).
     /// Opens a pool session; the prompt's blocks are allocated on the first
     /// `step`'s prefill. Rejects an empty prompt / zero budget before opening.
@@ -2012,6 +2151,7 @@ impl<'m, M: PagedDecodeModel> PagedSessionScheduler<'m, M> {
             captured_logits: None,
             priority: 0,
             tag: ReuseTag::default(),
+            view: None,
             caller_matched_prefix: false,
         });
         self.next_id += 1;
@@ -2170,6 +2310,7 @@ impl<'m, M: PagedDecodeModel> PagedSessionScheduler<'m, M> {
             )
             .bt());
         }
+        let view = self.view_for(tag)?;
         let handle = self.pool.core_mut().open();
         // Splice BEFORE pushing the session; a refusal must leave no trace, so the
         // just-opened (empty, block-less) handle is rolled back on any error.
@@ -2221,6 +2362,7 @@ impl<'m, M: PagedDecodeModel> PagedSessionScheduler<'m, M> {
             captured_logits: None,
             priority: 0,
             tag: tag.clone(),
+            view,
             caller_matched_prefix: true,
         });
         self.next_id += 1;
@@ -2260,6 +2402,7 @@ impl<'m, M: PagedDecodeModel> PagedSessionScheduler<'m, M> {
         eos_ids: Option<Vec<u32>>,
         max_new: usize,
     ) -> fuel::Result<SessionId> {
+        let view = self.view_for(tag)?;
         let id = self.add_session(prompt, strategy, eos_ids, max_new)?;
         let block_size = self.pool.geometry().block_size;
         let hashes = tag.block_hashes(&prompt[..prompt.len() - 1], block_size);
@@ -2267,6 +2410,7 @@ impl<'m, M: PagedDecodeModel> PagedSessionScheduler<'m, M> {
             return Ok(id);
         };
         session.tag = tag.clone();
+        session.view = view;
         match self
             .pool
             .core_mut()
@@ -2415,6 +2559,7 @@ impl<'m, M: PagedDecodeModel> PagedSessionScheduler<'m, M> {
             captured_logits: None,
             priority: from.priority,
             tag: from.tag.clone(),
+            view: from.view.clone(),
             caller_matched_prefix: from.caller_matched_prefix,
         };
         self.sessions.push(fork);
@@ -2452,9 +2597,9 @@ impl<'m, M: PagedDecodeModel> PagedSessionScheduler<'m, M> {
         let mut report = StepReport::default();
         self.prefill_pass(&mut report);
 
-        // Partition ready sessions by position (BTreeMap → deterministic order),
-        // then batch each same-position group in chunks of ≤ max_batch.
-        let mut by_pos: std::collections::BTreeMap<usize, Vec<usize>> =
+        // Partition ready sessions by position and view (BTreeMap → deterministic order),
+        // then batch each group in chunks of ≤ max_batch. One pass runs one model view.
+        let mut by_pos: std::collections::BTreeMap<(usize, Option<u64>), Vec<usize>> =
             std::collections::BTreeMap::new();
         for idx in self.collect_decode_ready() {
             let pos = self
@@ -2462,7 +2607,9 @@ impl<'m, M: PagedDecodeModel> PagedSessionScheduler<'m, M> {
                 .core()
                 .filled_tokens(self.sessions[idx].handle)
                 .unwrap_or(usize::MAX);
-            by_pos.entry(pos).or_default().push(idx);
+            let s = &self.sessions[idx];
+            let view = s.view.as_ref().and(s.tag.adapter).map(|a| a.0);
+            by_pos.entry((pos, view)).or_default().push(idx);
         }
         // Groups run in position order; under `Priority` the group holding the
         // highest-priority session goes first (stable, so position breaks ties).
@@ -2485,10 +2632,10 @@ impl<'m, M: PagedDecodeModel> PagedSessionScheduler<'m, M> {
         report
     }
 
-    /// Serial prefill pass: feed each `Prefill` (non-suspended) session's whole
-    /// prompt token-by-token, then sample its first token. Errors isolate.
+    /// Prefill pass: feed each `Prefill` (non-suspended) session's whole prompt,
+    /// one token at a time or in `prefill_chunk` runs, then sample its first
+    /// token. Errors isolate.
     fn prefill_pass(&mut self, report: &mut StepReport) {
-        let model = self.model;
         let ready = self.in_policy_order(
             (0..self.sessions.len())
                 .filter(|&i| {
@@ -2515,15 +2662,27 @@ impl<'m, M: PagedDecodeModel> PagedSessionScheduler<'m, M> {
             // 220.9 s against 35.6 s for a 145-token prompt (SmolLM2-135M Q8_0, CPU).
             let cap = self.sessions[idx].max_blocks_cap;
             let plan = self.plan;
-            for &tok in &prompt[start..] {
-                match model.forward_paged_step_persistent(
-                    tok,
-                    &mut self.pool,
-                    handle,
-                    cap,
-                    plan,
-                    &mut self.sessions[idx].decode_session,
-                ) {
+            let view = self.sessions[idx].view.clone();
+            let model = view.as_deref().unwrap_or(self.model);
+            for chunk in prompt[start..].chunks(self.prefill_chunk.max(1)) {
+                let batched = (chunk.len() > 1)
+                    .then(|| model.forward_paged_prefill(chunk, &mut self.pool, handle))
+                    .flatten();
+                let fed = batched.unwrap_or_else(|| {
+                    let mut logits = Vec::new();
+                    for &tok in chunk {
+                        logits = model.forward_paged_step_persistent(
+                            tok,
+                            &mut self.pool,
+                            handle,
+                            cap,
+                            plan,
+                            &mut self.sessions[idx].decode_session,
+                        )?;
+                    }
+                    Ok(logits)
+                });
+                match fed {
                     Ok(l) => last_logits = Some(l),
                     Err(e) => {
                         failure = Some(e.to_string());
@@ -2571,7 +2730,8 @@ impl<'m, M: PagedDecodeModel> PagedSessionScheduler<'m, M> {
     /// the first decode token and rebinds it thereafter. `pool` and the session's
     /// `decode_session` are disjoint fields, so both borrow mutably in one call.
     fn decode_one(&mut self, idx: usize, report: &mut StepReport) {
-        let model = self.model;
+        let view = self.sessions[idx].view.clone();
+        let model = view.as_deref().unwrap_or(self.model);
         let handle = self.sessions[idx].handle;
         let cap = self.sessions[idx].max_blocks_cap;
         let plan = self.plan;
@@ -2606,9 +2766,10 @@ impl<'m, M: PagedDecodeModel> PagedSessionScheduler<'m, M> {
     /// pass, sampling each. On any error or malformed row count the whole batch
     /// finishes-with-error in isolation (the model layer's KV mutation is
     /// all-or-nothing). `idxs` must be ≥2 same-position, non-suspended Decode
-    /// sessions.
+    /// sessions on the same view.
     fn decode_batch(&mut self, idxs: &[usize], report: &mut StepReport) {
-        let model = self.model;
+        let view = idxs.first().and_then(|&i| self.sessions[i].view.clone());
+        let model = view.as_deref().unwrap_or(self.model);
         let tokens: Vec<u32> = match idxs
             .iter()
             .map(|&i| self.sessions[i].tokens.last().copied())
@@ -3846,6 +4007,41 @@ mod tests {
     }
 
     // --- PagedSessionScheduler (PS3) -------------------------------------
+
+    /// Row 174(a): a chunked prefill leaves the same logits, at the first token and
+    /// after decoding on, as one token per pass. The held decode plan tells the two
+    /// routes apart: only token-by-token prefill has built one by the first sample.
+    #[test]
+    fn chunked_prefill_matches_token_by_token_in_the_scheduler() {
+        let model = tiny_model(4242);
+        let prompt: Vec<u32> = (1..=9).collect();
+        let run = |chunk: usize, max_new: usize| {
+            let mut s =
+                PagedSessionScheduler::new(&model, paged_budget(), DType::F32, &Device::cpu())
+                    .unwrap();
+            s.set_prefill_chunk(chunk);
+            let id = s
+                .add_session(&prompt, SamplingStrategy::Greedy, None, max_new)
+                .unwrap();
+            s.capture_logits(id).unwrap();
+            s.step();
+            let held_plan = s.session_realize_count(id).is_some();
+            s.run_to_completion();
+            (s.take_captured_logits(id).unwrap(), held_plan)
+        };
+        for max_new in [1, 4] {
+            let (want, _) = run(0, max_new);
+            assert_eq!(want.len(), max_new);
+            // 4 leaves a one-token remainder; 16 takes the whole prompt in one pass.
+            for chunk in [4, 16] {
+                let (got, _) = run(chunk, max_new);
+                assert_eq!(got.len(), max_new, "chunk {chunk}");
+                assert!(logits_maxdiff(&got, &want) < 1e-5, "chunk {chunk}");
+            }
+        }
+        assert!(run(0, 1).1, "token-by-token prefill holds a plan");
+        assert!(!run(16, 1).1, "the batched route was not taken");
+    }
 
     fn paged_budget() -> KvBudget {
         KvBudget {
