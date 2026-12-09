@@ -238,3 +238,21 @@ fn a_tagged_admission_and_its_fork_run_on_the_view() {
     }
     assert_eq!(got.len(), STEPS - done);
 }
+
+/// An id that tagged an admission before being loaded had its K/V computed by the base model,
+/// so loading it later would splice that K/V into the adapter's sessions.
+#[test]
+fn an_id_that_tagged_a_base_session_cannot_be_loaded_later() {
+    let (base, view) = models();
+    let mut s = scheduler(&base);
+    let tag = ReuseTag {
+        adapter: Some(X),
+        salt: Vec::new(),
+    };
+    s.add_session_reusing_cached(&tag, &PROMPT, SamplingStrategy::Greedy, None, STEPS)
+        .unwrap();
+    let err = s.load_adapter(X, view.clone()).unwrap_err();
+    assert!(err.to_string().contains("already used"), "{err}");
+    // Control: an id that tagged nothing still loads.
+    s.load_adapter(AdapterId(8), view).unwrap();
+}

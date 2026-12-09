@@ -3,6 +3,11 @@ This documents the main changes to the `fuel` workspace.
 
 > **0.42.0 is not a `main` version.** It is reserved for a seam-only crates.io release (`fuel-kernel-seam-types` and `fuel-kernel-seam` on `unpopped-vocab` ^0.43.2) cut from the branch `seam-vocab-043`. Versions on `main` go 0.41.x, then 0.43.0 (the vocabulary bump); do not stamp 0.42.0 on `main`.
 
+## v0.89.1 - 2026-12-09 (PM-allocated; not breaking: accuracy claims and an adapter-id rule; written by pm-assist from the PR body)
+
+- CUDA: accuracy claims for f16, bf16 and f64 `LayerNormLastDim`, GAP-424.
+- `fuel-inference`: a session tagged with a never-loaded `AdapterId` decodes on the base model, and `load_adapter` now refuses an id that was used that way, so an id keeps naming one set of weights.
+
 ## v0.89.0 - 2026-12-09 (PM-allocated; **BREAKING**: `fuel-vulkan-backend` exposes vulkane 0.44.0 types; written by pm-assist from the PR body)
 
 - **BREAKING:** vulkane 0.42 -> 0.44.0. `fuel-vulkan-backend` exposes its types in the public API (`VkComponentTypeKHR`, `CooperativeMatrixProperties`, `FitStatus`, `PressureCallbackId`, `PoolHandle`, `DefragmentationPlan`).

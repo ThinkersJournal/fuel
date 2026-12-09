@@ -190,23 +190,23 @@ determinism: same_hardware_bitwise
 
 ---
 
-## layer  (LayerNormLastDim - {F16, BF16, F64}, strided+broadcast)
+## layer_f16  (LayerNormLastDim - F16, strided+broadcast)
 
 LayerNorm over the last dim Backs `OpKind::LayerNormLastDim`. Stride-driven norm FFI; wrapper passes the input's true rank-N shape + strides. eps rides OpParams::NormLastDim. Output: fresh, contiguous, no aliasing.
 
 ```fkc
-kernel: layer
+kernel: layer_f16
 op_kind: LayerNormLastDim
-blurb: "LayerNorm over the last dim (CUDA/baracuda) {F16, BF16, F64}; strided+broadcast; per-(op,dtype)."
+blurb: "LayerNorm over the last dim (CUDA/baracuda) F16; strided+broadcast; per-(op,dtype)."
 backend: Cuda
 kernel_source: "baracuda"
-entry_point: "fuel_cuda_backend::fkc::layer"
+entry_point: "fuel_cuda_backend::fkc::layer_f16"
 kernel_revision_hash: auto
 
 accept:
   inputs:
     - name: in
-      dtypes: [F16, BF16, F64]
+      dtypes: [F16]
       layout: { contiguous: accepted, strided: accepted, broadcast_stride0: accepted, start_offset: rejected, reverse_strides: rejected }
       rank: any
       shape_constraint: "same_as=out"
@@ -236,8 +236,120 @@ cost:
 precision:
   bit_stable_on_same_hardware: true
   max_ulp: ~
-  max_relative: ~
-  max_absolute: ~
+  max_relative: 0.001                 # MEASURED (GAP-424): see the ledger evidence
+  max_absolute: ~                 # relative only: the f16 output step grows with the output; not evidence about other inputs or GPUs
+  audited: true
+  notes: "baracuda_norm.cuh launch_layer_norm_fp picks layer_norm_fp_kernel (one thread per output cell, serial mean and variance sums in fixed order, no cross-thread state) or layer_norm_smem_kernel (fixed 256-thread block, block_reduce_sum_f32/f64 warp-shuffle and SMEM tree with barriers, no atomics) from rank, shape, stride and dtype on the host. Read at baracuda-kernels-sys 0.1.0-alpha.256. Bit-identical for bit-identical inputs on the same hardware."
+
+determinism: same_hardware_bitwise
+```
+
+---
+
+## layer_bf16  (LayerNormLastDim - BF16, strided+broadcast)
+
+LayerNorm over the last dim Backs `OpKind::LayerNormLastDim`. Stride-driven norm FFI; wrapper passes the input's true rank-N shape + strides. eps rides OpParams::NormLastDim. Output: fresh, contiguous, no aliasing.
+
+```fkc
+kernel: layer_bf16
+op_kind: LayerNormLastDim
+blurb: "LayerNorm over the last dim (CUDA/baracuda) BF16; strided+broadcast; per-(op,dtype)."
+backend: Cuda
+kernel_source: "baracuda"
+entry_point: "fuel_cuda_backend::fkc::layer_bf16"
+kernel_revision_hash: auto
+
+accept:
+  inputs:
+    - name: in
+      dtypes: [BF16]
+      layout: { contiguous: accepted, strided: accepted, broadcast_stride0: accepted, start_offset: rejected, reverse_strides: rejected }
+      rank: any
+      shape_constraint: "same_as=out"
+  op_params: { variant: NormLastDim }
+
+return:
+  outputs:
+    - name: out
+      dtype_rule: passthrough(in)
+      shape_rule: same_as(in)
+      layout_guarantee: contiguous
+      aliasing: none
+
+caps:
+  awkward_layout_strategy: handles_strided
+  fast_paths: []
+  in_place: false
+  alignment_bytes: 16
+  access_granularity_bits: 32
+
+cost:
+  provenance: judge_measured
+  class: cheap_elementwise
+  bytes_moved: "2 * n * dtype_bytes"
+  memory: { device_bytes: "n * dtype_bytes", host_bytes: 0, disk_bytes: 0 }
+
+precision:
+  bit_stable_on_same_hardware: true
+  max_ulp: ~
+  max_relative: 0.01                 # MEASURED (GAP-424): see the ledger evidence
+  max_absolute: ~                 # relative only, and above the default placement bound: bf16 has 8 significand bits; not evidence about other inputs or GPUs
+  audited: true
+  notes: "baracuda_norm.cuh launch_layer_norm_fp picks layer_norm_fp_kernel (one thread per output cell, serial mean and variance sums in fixed order, no cross-thread state) or layer_norm_smem_kernel (fixed 256-thread block, block_reduce_sum_f32/f64 warp-shuffle and SMEM tree with barriers, no atomics) from rank, shape, stride and dtype on the host. Read at baracuda-kernels-sys 0.1.0-alpha.256. Bit-identical for bit-identical inputs on the same hardware."
+
+determinism: same_hardware_bitwise
+```
+
+---
+
+## layer_f64  (LayerNormLastDim - F64, strided+broadcast)
+
+LayerNorm over the last dim Backs `OpKind::LayerNormLastDim`. Stride-driven norm FFI; wrapper passes the input's true rank-N shape + strides. eps rides OpParams::NormLastDim. Output: fresh, contiguous, no aliasing.
+
+```fkc
+kernel: layer_f64
+op_kind: LayerNormLastDim
+blurb: "LayerNorm over the last dim (CUDA/baracuda) F64; strided+broadcast; per-(op,dtype)."
+backend: Cuda
+kernel_source: "baracuda"
+entry_point: "fuel_cuda_backend::fkc::layer_f64"
+kernel_revision_hash: auto
+
+accept:
+  inputs:
+    - name: in
+      dtypes: [F64]
+      layout: { contiguous: accepted, strided: accepted, broadcast_stride0: accepted, start_offset: rejected, reverse_strides: rejected }
+      rank: any
+      shape_constraint: "same_as=out"
+  op_params: { variant: NormLastDim }
+
+return:
+  outputs:
+    - name: out
+      dtype_rule: passthrough(in)
+      shape_rule: same_as(in)
+      layout_guarantee: contiguous
+      aliasing: none
+
+caps:
+  awkward_layout_strategy: handles_strided
+  fast_paths: []
+  in_place: false
+  alignment_bytes: 16
+  access_granularity_bits: 32
+
+cost:
+  provenance: judge_measured
+  class: cheap_elementwise
+  bytes_moved: "2 * n * dtype_bytes"
+  memory: { device_bytes: "n * dtype_bytes", host_bytes: 0, disk_bytes: 0 }
+
+precision:
+  bit_stable_on_same_hardware: true
+  max_ulp: ~
+  max_relative: 0.00001                 # MEASURED (GAP-424): see the ledger evidence
+  max_absolute: 0.00001                 # uniform [-2, 2) inputs; not evidence about other inputs or GPUs
   audited: true
   notes: "baracuda_norm.cuh launch_layer_norm_fp picks layer_norm_fp_kernel (one thread per output cell, serial mean and variance sums in fixed order, no cross-thread state) or layer_norm_smem_kernel (fixed 256-thread block, block_reduce_sum_f32/f64 warp-shuffle and SMEM tree with barriers, no atomics) from rank, shape, stride and dtype on the host. Read at baracuda-kernels-sys 0.1.0-alpha.256. Bit-identical for bit-identical inputs on the same hardware."
 

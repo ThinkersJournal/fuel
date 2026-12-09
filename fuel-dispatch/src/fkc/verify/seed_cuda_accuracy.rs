@@ -27,8 +27,8 @@ use fuel_ir::probe::BackendId;
 
 use super::accuracy_attention::{bf16s, f16s, measure_flash_decoding};
 use super::accuracy_common::{
-    Claim, OpAccuracy, Runner, f32s, find_entry, measure_layer_norm, measure_matmul,
-    measure_rms_norm, measure_softmax,
+    Claim, OpAccuracy, Runner, f32s, find_entry, measure_layer_norm, measure_layer_norm_typed,
+    measure_matmul, measure_rms_norm, measure_softmax,
 };
 use super::accuracy_elementwise::{BINARY_SPECS, UNARY_SPECS, measure_binary, measure_unary};
 use super::accuracy_half::{measure_half_matmul, measure_half_rms_norm, measure_half_softmax};
@@ -147,6 +147,12 @@ pub(crate) const LAYER_NORM_F32_CLAIM: Claim = Claim {
     max_relative: 1.0e-5,
     max_absolute: 1.0e-5,
 };
+/// `layer_f16` (`kernel-contracts/cuda/norm.fkc.md`); the contract declares the relative bound only.
+pub(crate) const LAYER_NORM_F16_CLAIM: Claim = both(1.0e-3);
+/// `layer_bf16`: relative only, and above the default placement bound (8 significand bits).
+pub(crate) const LAYER_NORM_BF16_CLAIM: Claim = both(1.0e-2);
+/// `layer_f64`.
+pub(crate) const LAYER_NORM_F64_CLAIM: Claim = both(1.0e-5);
 /// `softmax_f32` (`kernel-contracts/cuda/softmax.fkc.md`). Measured worst 7.9e-8 abs and rel.
 pub(crate) const SOFTMAX_F32_CLAIM: Claim = Claim {
     max_relative: 1.0e-5,
@@ -220,6 +226,20 @@ pub(crate) fn measure_cuda_f32_accuracy(
             SOFTMAX_F32_CLAIM,
         )?,
     ];
+    let run_raw =
+        |entry: &BindingEntry, params: OpParams, inputs: &[HostTensor], shape: Vec<usize>| {
+            CudaInvoker::new(device.clone(), inputs[0].dtype, shape)
+                .with_params(params)
+                .invoke(entry, inputs)
+        };
+    for (dtype, claim) in [
+        (DType::F16, LAYER_NORM_F16_CLAIM),
+        (DType::BF16, LAYER_NORM_BF16_CLAIM),
+        (DType::F64, LAYER_NORM_F64_CLAIM),
+    ] {
+        let e = entry(OpKind::LayerNormLastDim, &[dtype; 2])?;
+        ops.push(measure_layer_norm_typed(&run_raw, e, dtype, claim)?);
+    }
     ops.push(measure_qmatmul(
         &run,
         entry(OpKind::QMatMul, &[DType::F32, DType::U32, DType::F32])?,

@@ -7,7 +7,9 @@
 #![cfg(feature = "cuda")]
 
 use fuel_cuda_dispatch::register_baracuda_cuda_kernels;
-use fuel_dispatch::dev_tools::{cuda_accuracy_claim_rows, cuda_qmatmul_f32_claim};
+use fuel_dispatch::dev_tools::{
+    cuda_accuracy_claim_rows, cuda_layer_norm_typed_claims, cuda_qmatmul_f32_claim,
+};
 use fuel_dispatch::kernel::KernelBindingTable;
 use fuel_ir::DType;
 use fuel_ir::dispatch::OpKind;
@@ -61,6 +63,38 @@ fn claim_constants_match_the_contracts() {
     }
 }
 
+/// GAP-424: each non-f32 LayerNorm section declares its claim and the registered entry carries it.
+#[test]
+fn the_typed_layer_norm_claims_match_the_contract_and_reach_the_entries() {
+    let text = contract("norm");
+    let mut table = KernelBindingTable::new();
+    register_baracuda_cuda_kernels(&mut table);
+    let dtypes = [DType::F16, DType::BF16, DType::F64];
+    for ((kernel, max_relative, max_absolute), dtype) in
+        cuda_layer_norm_typed_claims().into_iter().zip(dtypes)
+    {
+        let at = text
+            .find(&format!(
+                "kernel: {kernel}
+"
+            ))
+            .expect("section present");
+        let rest = &text[at..];
+        let prec = &rest[rest.find("precision:").expect("precision block")..];
+        let prec = &prec[..prec.find("audited:").expect("precision block ends")];
+        assert!(
+            prec.contains(&format!("max_relative: {max_relative}")),
+            "{kernel}"
+        );
+        let abs = max_absolute.map_or("~".to_string(), |a| a.to_string());
+        assert!(prec.contains(&format!("max_absolute: {abs}")), "{kernel}");
+        let e = find_entry(&table, OpKind::LayerNormLastDim, &[dtype; 2]);
+        assert!(e.precision.bit_stable_on_same_hardware, "{kernel}");
+        assert_eq!(e.precision.max_relative, Some(max_relative), "{kernel}");
+        assert_eq!(e.precision.max_absolute, max_absolute, "{kernel}");
+    }
+}
+
 #[test]
 fn the_qmatmul_claim_matches_the_contract_and_reaches_the_entry() {
     let (max_relative, max_absolute) = cuda_qmatmul_f32_claim();
@@ -98,6 +132,10 @@ fn the_ledger_backs_the_f32_claims_and_leaves_the_other_dtypes_audited() {
         assert!(f32e.precision.bit_stable_on_same_hardware, "{kernel}");
         assert_eq!(f32e.precision.max_relative, Some(max_relative), "{kernel}");
         assert_eq!(f32e.precision.max_absolute, Some(max_absolute), "{kernel}");
+        // LayerNorm f16 carries its own claim, checked by the typed test below.
+        if op == OpKind::LayerNormLastDim {
+            continue;
+        }
         let f16e = find_entry(&table, op, &vec![DType::F16; arity]);
         assert!(f16e.precision.bit_stable_on_same_hardware, "{kernel} f16");
         assert_eq!(f16e.precision.max_relative, None, "{kernel} f16");
