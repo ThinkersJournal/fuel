@@ -23,6 +23,6 @@ path = "src/lib.rs"
 
 [dev-dependencies]
 # The GLSL files listed in kernels/shared.txt; kernels/compile.sh reads them from this crate (ROADMAP row 143).
-vulkane-kernels-source = "=0.43.5"
+vulkane-kernels-source = "=0.44.0"
 # tests/iq3s_grid_glsl.rs compares the GLSL grid with fuel_quantized::iq_grids::IQ3S_GRID (ROADMAP row 119).
 fuel-quantized = { path = "../fuel-quantized" }
