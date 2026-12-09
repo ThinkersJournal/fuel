@@ -87,7 +87,7 @@ mod exact_ref;
 #[cfg(all(test, feature = "cuda"))]
 mod harness;
 mod invoker_cpu;
-#[cfg(feature = "cuda")]
+#[cfg(all(feature = "cuda", any(feature = "dev-tools", feature = "jit", test)))]
 mod invoker_cuda;
 #[cfg(feature = "vulkan")]
 mod invoker_vulkan;
@@ -122,25 +122,36 @@ mod ulp;
 // any of these lines.
 // ---------------------------------------------------------------------------
 
-// `fill_deterministic`/`HostTensor`: `jit_ingest_probe` (jit) and
-// `harness`+`seed_cuda_ledger` (cuda, via `super::`).
-#[cfg(any(feature = "cuda", all(feature = "jit", test)))]
+// `fill_deterministic`/`HostTensor`: `jit_ingest_probe` (jit), and under `cuda`
+// `harness` (test) + `seed_cuda_ledger` (dev-tools or test), via `super::`.
+// `cuda` alone has no consumer, so it does not open these lines.
+#[cfg(any(
+    all(feature = "cuda", any(feature = "dev-tools", feature = "jit", test)),
+    all(feature = "jit", test)
+))]
 pub use bit_stability::{HostTensor, fill_deterministic};
 // The invoker/outcome surface: `jit_ingest`'s cuda block (jit+cuda) and
-// `harness`+`seed_cuda_ledger` (cuda, via `super::`) — i.e. `cuda` covers both.
-#[cfg(feature = "cuda")]
+// `harness`+`seed_cuda_ledger` (cuda with test or dev-tools, via `super::`).
+#[cfg(all(feature = "cuda", any(feature = "dev-tools", feature = "jit", test)))]
 pub use bit_stability::{ProbeInputs, VerifyOutcome, verify_bit_stability};
 // `KernelInvoker`/`VerifyError` also reach `jit_ingest`'s device-free `ProbeInvoker`
 // tests (jit+test), which need no `cuda`.
-#[cfg(any(feature = "cuda", all(feature = "jit", test)))]
+#[cfg(any(
+    all(feature = "cuda", any(feature = "dev-tools", feature = "jit", test)),
+    all(feature = "jit", test)
+))]
 pub use bit_stability::{KernelInvoker, VerifyError};
 pub use ledger::{LedgerQuery, VerificationLedger, gate_precision};
-// `LedgerRecord`: `jit_ingest` (jit) and `harness`+`seed_cuda_ledger` (cuda)
+// `LedgerRecord`: `jit_ingest` (jit) and `harness`+`seed_cuda_ledger` (cuda
+// with test or dev-tools)
 // — and, unconditionally, the register-gate tests, which CONSTRUCT a ledger
 // rather than depending on live data still being unbacked. A `#[cfg]` on this
 // re-export would have made those tests feature-conditional, i.e. absent from
 // the build everyone actually runs.
-#[cfg(any(feature = "jit", feature = "cuda"))]
+#[cfg(any(
+    feature = "jit",
+    all(feature = "cuda", any(feature = "dev-tools", test))
+))]
 pub use ledger::LedgerRecord;
 // ...and `test` as well, or this warns as unused in an ordinary build: the
 // only consumer without those features IS a test.
@@ -159,8 +170,9 @@ pub use ulp::{
 #[cfg(all(feature = "jit", any(feature = "cuda", test)))]
 pub(crate) use ulp::is_transcendental;
 // `CpuInvoker`: the CPU reference invoker `seed_cuda_ledger` diffs CUDA against
-// (cuda, via `super::`). `seed_cpu_ledger` reaches it by submodule path.
-#[cfg(feature = "cuda")]
+// (cuda with test or dev-tools, via `super::`). `seed_cpu_ledger` reaches it by
+// submodule path.
+#[cfg(all(feature = "cuda", any(feature = "dev-tools", test)))]
 pub use invoker_cpu::CpuInvoker;
 // NOTE: `seed_cpu_ledger::{run_cpu_verification, SeedAttempt}` and
 // `accept_coverage::verify_accept_coverage` are deliberately NOT re-exported —
@@ -172,7 +184,7 @@ pub use invoker_cpu::CpuInvoker;
 // here at crate visibility so `jit_ingest_probe::probe_from_operands` can
 // reuse the exact dtype-aware float→bytes encode without duplicating it.
 // (`harness`/`seed_cuda_ledger` each carry their own private `to_bytes`.)
-#[cfg(feature = "cuda")]
+#[cfg(all(feature = "cuda", any(feature = "dev-tools", feature = "jit", test)))]
 pub use invoker_cuda::CudaInvoker;
 #[cfg(feature = "vulkan")]
 #[allow(
