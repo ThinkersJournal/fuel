@@ -3,6 +3,11 @@ This documents the main changes to the `fuel` workspace.
 
 > **0.42.0 is not a `main` version.** It is reserved for a seam-only crates.io release (`fuel-kernel-seam-types` and `fuel-kernel-seam` on `unpopped-vocab` ^0.43.2) cut from the branch `seam-vocab-043`. Versions on `main` go 0.41.x, then 0.43.0 (the vocabulary bump); do not stamp 0.42.0 on `main`.
 
+## v0.86.1 - 2026-12-09 (PM-allocated; not breaking: additive Vulkan kernel; written by pm-assist from the PR body)
+
+- Vulkan: f16, bf16 and f64 comparisons into a Bool mask (`compare_float` kernel, `compare_float_bytes`), GAP-424. The live-GPU test is skipped on hosted runners.
+- GAP-424 note on the unledgered vulkan-slang keys.
+
 ## v0.86.0 - 2026-12-09 (PM-allocated; **BREAKING**: `PagedSessionScheduler` is `Send` only for `M: Send + Sync`; written by pm-assist from the PR body)
 
 - **BREAKING:** `PagedSessionScheduler` holds `Arc<M>` views, so it is `Send` only where `M: Send + Sync`.
