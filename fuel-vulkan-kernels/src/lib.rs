@@ -400,6 +400,7 @@ pub static EMBEDDED: &[(&str, &[u8])] = &[
     ),
     ("matvec", include_bytes!("../spv/matvec.spv")),
     ("matvec_cols", include_bytes!("../spv/matvec_cols.spv")),
+    ("compare_f32", include_bytes!("../spv/compare_f32.spv")),
     ("matvec_bf16_b", include_bytes!("../spv/matvec_bf16_b.spv")),
     ("reduce", include_bytes!("../spv/reduce.spv")),
     ("reduce_f16", include_bytes!("../spv/reduce_f16.spv")),
@@ -809,6 +810,8 @@ pub const MATVEC_GLSL: &str = "matvec";
 /// Column-parallel f32 GEMV for M == 1 with a unit-stride-along-N right operand
 /// (coalesced B reads, deterministic K reduction). See `matvec_cols.glsl`.
 pub const MATVEC_COLS_GLSL: &str = "matvec_cols";
+/// f32 comparisons into a Bool mask. See `compare_f32.glsl`.
+pub const COMPARE_F32_GLSL: &str = "compare_f32";
 /// GLSL gemv (M == 1) with bf16 weight matrix (B), f32 activations
 /// (A) and f32 output (C). Decode-phase path for bf16-quantized LLM
 /// weights on GPU.

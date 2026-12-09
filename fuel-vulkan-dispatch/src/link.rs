@@ -124,6 +124,12 @@ pub static VULKAN_CAST_ENTRY_POINTS: &[(&str, KernelRef)] = &[
 /// `strided_input=false` (the deleted plain `register_with_precision` regs).
 pub static VULKAN_ELEMENTWISE_ENTRY_POINTS: &[(&str, KernelRef)] = &[
     // ----- Unary: 16 ops, strided f32/f16/f64 fan + contiguous bf16 (64 symbols). -----
+    vk_ep!("eq_f32", crate::vulkan_dispatch::compare::eq_f32),
+    vk_ep!("ne_f32", crate::vulkan_dispatch::compare::ne_f32),
+    vk_ep!("lt_f32", crate::vulkan_dispatch::compare::lt_f32),
+    vk_ep!("le_f32", crate::vulkan_dispatch::compare::le_f32),
+    vk_ep!("gt_f32", crate::vulkan_dispatch::compare::gt_f32),
+    vk_ep!("ge_f32", crate::vulkan_dispatch::compare::ge_f32),
     vk_ep!("neg_f32", crate::vulkan_dispatch::unary::neg_f32),
     vk_ep!("neg_f16", crate::vulkan_dispatch::unary_f16::neg_f16),
     vk_ep!("neg_f64", crate::vulkan_dispatch::unary_f64::neg_f64),

@@ -46,3 +46,5 @@ reproduce each file's PREVIOUS bytes (positive control: the unmodified sources r
   flash_attn_combine_{f32,f16,bf16}.spv   glslangValidator -V -S comp                          (NOT what compile.sh runs: GAP-407)
 Device result: tests/vulkan_flash_attn_nan_rows_live.rs on the RTX 4070 and the Radeon 610M, f32/f16/bf16, single-pass and split-KV:
 60 of 60 cases agree with the contract after (before, on the Radeon 610M: the 6 Q-NaN cases, 3 dtypes x single-pass/split, returned zeros).
+
+ADDED 2026-12-08 (GAP-424): compare_f32.spv, from fuel-kernels-source/kernels/compare_f32.glsl (not one of the 27 above), glslangValidator -V -S comp --target-env vulkan1.1 (Vulkan SDK 1.4.350.0), spirv-val ok.

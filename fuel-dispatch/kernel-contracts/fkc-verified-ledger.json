@@ -43264,5 +43264,113 @@
       "op": "LayerNormLastDim",
       "reference": "f64 host (x - mean) / sqrt(var + eps)"
     }
+  },
+  {
+    "kernel_ref": "vulkan-glsl",
+    "backend": "Vulkan",
+    "dtypes": [
+      "F32",
+      "F32",
+      "Bool"
+    ],
+    "kernel_revision_hash": 5600748525918778438,
+    "claim": "bit_stable_on_same_hardware",
+    "result": "pass",
+    "verified_at": "epoch:1796728479",
+    "protocol_version": 1,
+    "evidence": {
+      "harness": "v-fkc-9/seed_vulkan_ledger",
+      "repeat_calls": 16
+    }
+  },
+  {
+    "kernel_ref": "vulkan-glsl",
+    "backend": "Vulkan",
+    "dtypes": [
+      "F32",
+      "F32",
+      "Bool"
+    ],
+    "kernel_revision_hash": 17260846778561063601,
+    "claim": "bit_stable_on_same_hardware",
+    "result": "pass",
+    "verified_at": "epoch:1796728479",
+    "protocol_version": 1,
+    "evidence": {
+      "harness": "v-fkc-9/seed_vulkan_ledger",
+      "repeat_calls": 16
+    }
+  },
+  {
+    "kernel_ref": "vulkan-glsl",
+    "backend": "Vulkan",
+    "dtypes": [
+      "F32",
+      "F32",
+      "Bool"
+    ],
+    "kernel_revision_hash": 12813086986646494173,
+    "claim": "bit_stable_on_same_hardware",
+    "result": "pass",
+    "verified_at": "epoch:1796728482",
+    "protocol_version": 1,
+    "evidence": {
+      "harness": "v-fkc-9/seed_vulkan_ledger",
+      "repeat_calls": 16
+    }
+  },
+  {
+    "kernel_ref": "vulkan-glsl",
+    "backend": "Vulkan",
+    "dtypes": [
+      "F32",
+      "F32",
+      "Bool"
+    ],
+    "kernel_revision_hash": 2269287258596287636,
+    "claim": "bit_stable_on_same_hardware",
+    "result": "pass",
+    "verified_at": "epoch:1796728483",
+    "protocol_version": 1,
+    "evidence": {
+      "harness": "v-fkc-9/seed_vulkan_ledger",
+      "repeat_calls": 16
+    }
+  },
+  {
+    "kernel_ref": "vulkan-glsl",
+    "backend": "Vulkan",
+    "dtypes": [
+      "F32",
+      "F32",
+      "Bool"
+    ],
+    "kernel_revision_hash": 3431505170138353344,
+    "claim": "bit_stable_on_same_hardware",
+    "result": "pass",
+    "verified_at": "epoch:1796728484",
+    "protocol_version": 1,
+    "evidence": {
+      "harness": "v-fkc-9/seed_vulkan_ledger",
+      "repeat_calls": 16
+    }
+  },
+  {
+    "kernel_ref": "vulkan-glsl",
+    "backend": "Vulkan",
+    "dtypes": [
+      "F32",
+      "F32",
+      "Bool"
+    ],
+    "kernel_revision_hash": 7493784679737542077,
+    "claim": "bit_stable_on_same_hardware",
+    "result": "pass",
+    "verified_at": "epoch:1796728485",
+    "protocol_version": 1,
+    "evidence": {
+      "harness": "v-fkc-9/seed_vulkan_ledger",
+      "repeat_calls": 16
+    }
   }
 ]

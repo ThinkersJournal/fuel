@@ -261,6 +261,7 @@ pipelines! {
     unary_f64_pipeline, unary_f64_layout, UNARY_F64, layout_2s1u, required;
     unary_bf16_pipeline, unary_bf16_layout, UNARY_BF16, layout_2s1u, required;
     binary_pipeline, binary_layout, BINARY, layout_3s1u, required;
+    compare_f32_pipeline, compare_f32_layout, COMPARE_F32_GLSL, layout_3s1u, required;
     binary_f16_pipeline, binary_f16_layout, BINARY_F16, layout_3s1u, gated;
     binary_f64_pipeline, binary_f64_layout, BINARY_F64, layout_3s1u, required;
     binary_bf16_pipeline, binary_bf16_layout, BINARY_BF16, layout_3s1u, required;

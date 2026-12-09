@@ -1299,7 +1299,8 @@ impl VulkanBackend {
     /// if the storage needs to flow through the pipelined-executor
     /// binding-table dispatch.
     pub fn alloc_bytes(&self, byte_count: usize) -> fuel_ir::Result<VulkanStorageBytes> {
-        let size = (byte_count as u64).max(1);
+        // Whole words: shaders address `uint[]`, also for byte-wide dtypes.
+        let size = (byte_count as u64).max(1).next_multiple_of(4);
         let _span = debug_span!("vk_alloc_bytes", bytes = byte_count).entered();
         // Route through the shared recycler choke point so freed buffers
         // are reused and the pool stays bounded (see
@@ -10685,6 +10686,77 @@ impl VulkanBackend {
             desc,
             (groups, 1, 1),
             vec![(sd_buf, sd_mem), (pbuf, pmem)],
+            &rb,
+            &wb,
+        )?;
+        self.flush_pending()?;
+        Ok(())
+    }
+
+    /// Elementwise f32 comparison into a Bool mask. `a` and `b` are contiguous
+    /// and of equal length; `op_id` is 0 Eq, 1 Ne, 2 Lt, 3 Le, 4 Gt, 5 Ge.
+    pub fn compare_f32_bytes(
+        &self,
+        op_id: u32,
+        op_name: &'static str,
+        a: &VulkanStorageBytes,
+        b: &VulkanStorageBytes,
+        out: &mut VulkanStorageBytes,
+    ) -> fuel_ir::Result<()> {
+        let n = out.len_bytes();
+        if a.len_bytes() != n * 4 || b.len_bytes() != n * 4 {
+            fuel_ir::bail!(
+                "{op_name}: {n} outputs need {} bytes per input, got {} and {}",
+                n * 4,
+                a.len_bytes(),
+                b.len_bytes(),
+            );
+        }
+        if n == 0 {
+            return Ok(());
+        }
+        let evicted = || fuel_ir::Error::Msg(format!("{op_name}: a buffer is host-evicted"));
+        let a_buf = a.buffer_opt().ok_or_else(evicted)?;
+        let b_buf = b.buffer_opt().ok_or_else(evicted)?;
+        let out_buf = out.buffer_opt().ok_or_else(evicted)?;
+
+        #[repr(C)]
+        #[derive(Clone, Copy, bytemuck::NoUninit)]
+        struct Params {
+            n: u32,
+            op_id: u32,
+            _pad: [u32; 2],
+        }
+        let count =
+            u32::try_from(n).map_err(|_| fuel_ir::Error::Msg(format!("{op_name}: too large")))?;
+        let (pbuf, pmem) = self.upload_params(&Params {
+            n: count,
+            op_id,
+            _pad: [0; 2],
+        })?;
+        let desc = self
+            .pipelines
+            .allocate_desc(&self.pipelines.layout_3s1u)
+            .map_err(vk_err)?;
+        desc.write_buffer(0, DescriptorType::STORAGE_BUFFER, a_buf, 0, (n * 4) as u64);
+        desc.write_buffer(1, DescriptorType::STORAGE_BUFFER, b_buf, 0, (n * 4) as u64);
+        desc.write_buffer(
+            2,
+            DescriptorType::STORAGE_BUFFER,
+            out_buf,
+            0,
+            n.next_multiple_of(4) as u64,
+        );
+        desc.write_buffer(3, DescriptorType::UNIFORM_BUFFER, &pbuf, 0, 16);
+        let rb = [a_buf.raw(), b_buf.raw()];
+        let wb = [out_buf.raw()];
+        self.record_dispatch_batched(
+            op_name,
+            &self.pipelines.compare_f32_pipeline,
+            &self.pipelines.compare_f32_layout,
+            desc,
+            (Self::workgroups(n.div_ceil(4)), 1, 1),
+            vec![(pbuf, pmem)],
             &rb,
             &wb,
         )?;

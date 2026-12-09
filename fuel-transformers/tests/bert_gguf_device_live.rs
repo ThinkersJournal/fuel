@@ -179,6 +179,14 @@ fn assert_parity_on(which: Model, path: PathBuf, dev: &fuel_tensor::Device, back
         "MatMul launches on the CPU: {launches:?}"
     );
 
+    // Uploads and the download are the only launches the CPU may run
+    // (the padding mask's Equal included).
+    let cpu_ops: Vec<_> = launches
+        .iter()
+        .filter(|r| r.1.contains("Cpu") && r.0 != "Copy")
+        .collect();
+    assert!(cpu_ops.is_empty(), "ran on the CPU: {cpu_ops:?}");
+
     // `embed_batch_on` runs the same graph on `dev` and applies the file's
     // pooling and normalisation itself.
     op_profile::set_enabled(true);

@@ -54,6 +54,372 @@ retired from this seam). `Gelu` in the selector is the **tanh** approximation, N
 
 ---
 
+## eq_f32  (EqualElementwise — f32 inputs, Bool output)
+
+`out[i] = a[i] == b[i]` over two contiguous f32 buffers of equal shape, one Bool byte per element.
+
+```fkc
+kernel: eq_f32
+op_kind: EqualElementwise
+blurb: "Elementwise f32 comparison a == b into a Bool mask; contiguous."
+backend: Vulkan
+kernel_source: "vulkan-glsl"
+entry_point: "fuel_vulkan_backend::fkc::eq_f32"
+kernel_revision_hash: auto
+
+accept:
+  inputs:
+    - name: a
+      dtypes: [F32]
+      layout: { contiguous: required, strided: rejected, broadcast_stride0: rejected, start_offset: rejected, reverse_strides: rejected }
+      rank: any
+      shape_constraint: "same_as=out; same_as=b"
+    - name: b
+      dtypes: [F32]
+      layout: { contiguous: required, strided: rejected, broadcast_stride0: rejected, start_offset: rejected, reverse_strides: rejected }
+      rank: any
+      shape_constraint: "same_as=a"
+  op_params: { variant: None }
+
+return:
+  outputs:
+    - name: out
+      dtype_rule: fixed(BOOL)
+      shape_rule: same_as(a)
+      layout_guarantee: contiguous
+      aliasing: none
+
+caps:
+  awkward_layout_strategy: requires_contiguous
+  fast_paths: []
+  in_place: false
+  alignment_bytes: 16
+  access_granularity_bits: 32
+
+cost:
+  provenance: judge_measured
+  class: cheap_elementwise
+  flops: "n"
+  bytes_moved: "(2 * n * 4) + n"
+  overhead_ns: ~
+  memory: { device_bytes: "n", host_bytes: 0, disk_bytes: 0 }
+
+precision:
+  bit_stable_on_same_hardware: true
+  max_ulp: ~
+  max_relative: ~
+  max_absolute: ~
+  audited: true
+  notes: "Integer comparison of the f32 bit patterns with explicit NaN and signed-zero handling; no floating-point arithmetic."
+
+determinism: bitwise
+```
+
+## ne_f32  (NotEqualElementwise — f32 inputs, Bool output)
+
+`out[i] = a[i] != b[i]` over two contiguous f32 buffers of equal shape, one Bool byte per element.
+
+```fkc
+kernel: ne_f32
+op_kind: NotEqualElementwise
+blurb: "Elementwise f32 comparison a != b into a Bool mask; contiguous."
+backend: Vulkan
+kernel_source: "vulkan-glsl"
+entry_point: "fuel_vulkan_backend::fkc::ne_f32"
+kernel_revision_hash: auto
+
+accept:
+  inputs:
+    - name: a
+      dtypes: [F32]
+      layout: { contiguous: required, strided: rejected, broadcast_stride0: rejected, start_offset: rejected, reverse_strides: rejected }
+      rank: any
+      shape_constraint: "same_as=out; same_as=b"
+    - name: b
+      dtypes: [F32]
+      layout: { contiguous: required, strided: rejected, broadcast_stride0: rejected, start_offset: rejected, reverse_strides: rejected }
+      rank: any
+      shape_constraint: "same_as=a"
+  op_params: { variant: None }
+
+return:
+  outputs:
+    - name: out
+      dtype_rule: fixed(BOOL)
+      shape_rule: same_as(a)
+      layout_guarantee: contiguous
+      aliasing: none
+
+caps:
+  awkward_layout_strategy: requires_contiguous
+  fast_paths: []
+  in_place: false
+  alignment_bytes: 16
+  access_granularity_bits: 32
+
+cost:
+  provenance: judge_measured
+  class: cheap_elementwise
+  flops: "n"
+  bytes_moved: "(2 * n * 4) + n"
+  overhead_ns: ~
+  memory: { device_bytes: "n", host_bytes: 0, disk_bytes: 0 }
+
+precision:
+  bit_stable_on_same_hardware: true
+  max_ulp: ~
+  max_relative: ~
+  max_absolute: ~
+  audited: true
+  notes: "Integer comparison of the f32 bit patterns with explicit NaN and signed-zero handling; no floating-point arithmetic."
+
+determinism: bitwise
+```
+
+## lt_f32  (LessElementwise — f32 inputs, Bool output)
+
+`out[i] = a[i] < b[i]` over two contiguous f32 buffers of equal shape, one Bool byte per element.
+
+```fkc
+kernel: lt_f32
+op_kind: LessElementwise
+blurb: "Elementwise f32 comparison a < b into a Bool mask; contiguous."
+backend: Vulkan
+kernel_source: "vulkan-glsl"
+entry_point: "fuel_vulkan_backend::fkc::lt_f32"
+kernel_revision_hash: auto
+
+accept:
+  inputs:
+    - name: a
+      dtypes: [F32]
+      layout: { contiguous: required, strided: rejected, broadcast_stride0: rejected, start_offset: rejected, reverse_strides: rejected }
+      rank: any
+      shape_constraint: "same_as=out; same_as=b"
+    - name: b
+      dtypes: [F32]
+      layout: { contiguous: required, strided: rejected, broadcast_stride0: rejected, start_offset: rejected, reverse_strides: rejected }
+      rank: any
+      shape_constraint: "same_as=a"
+  op_params: { variant: None }
+
+return:
+  outputs:
+    - name: out
+      dtype_rule: fixed(BOOL)
+      shape_rule: same_as(a)
+      layout_guarantee: contiguous
+      aliasing: none
+
+caps:
+  awkward_layout_strategy: requires_contiguous
+  fast_paths: []
+  in_place: false
+  alignment_bytes: 16
+  access_granularity_bits: 32
+
+cost:
+  provenance: judge_measured
+  class: cheap_elementwise
+  flops: "n"
+  bytes_moved: "(2 * n * 4) + n"
+  overhead_ns: ~
+  memory: { device_bytes: "n", host_bytes: 0, disk_bytes: 0 }
+
+precision:
+  bit_stable_on_same_hardware: true
+  max_ulp: ~
+  max_relative: ~
+  max_absolute: ~
+  audited: true
+  notes: "Integer comparison of the f32 bit patterns with explicit NaN and signed-zero handling; no floating-point arithmetic."
+
+determinism: bitwise
+```
+
+## le_f32  (LessEqualElementwise — f32 inputs, Bool output)
+
+`out[i] = a[i] <= b[i]` over two contiguous f32 buffers of equal shape, one Bool byte per element.
+
+```fkc
+kernel: le_f32
+op_kind: LessEqualElementwise
+blurb: "Elementwise f32 comparison a <= b into a Bool mask; contiguous."
+backend: Vulkan
+kernel_source: "vulkan-glsl"
+entry_point: "fuel_vulkan_backend::fkc::le_f32"
+kernel_revision_hash: auto
+
+accept:
+  inputs:
+    - name: a
+      dtypes: [F32]
+      layout: { contiguous: required, strided: rejected, broadcast_stride0: rejected, start_offset: rejected, reverse_strides: rejected }
+      rank: any
+      shape_constraint: "same_as=out; same_as=b"
+    - name: b
+      dtypes: [F32]
+      layout: { contiguous: required, strided: rejected, broadcast_stride0: rejected, start_offset: rejected, reverse_strides: rejected }
+      rank: any
+      shape_constraint: "same_as=a"
+  op_params: { variant: None }
+
+return:
+  outputs:
+    - name: out
+      dtype_rule: fixed(BOOL)
+      shape_rule: same_as(a)
+      layout_guarantee: contiguous
+      aliasing: none
+
+caps:
+  awkward_layout_strategy: requires_contiguous
+  fast_paths: []
+  in_place: false
+  alignment_bytes: 16
+  access_granularity_bits: 32
+
+cost:
+  provenance: judge_measured
+  class: cheap_elementwise
+  flops: "n"
+  bytes_moved: "(2 * n * 4) + n"
+  overhead_ns: ~
+  memory: { device_bytes: "n", host_bytes: 0, disk_bytes: 0 }
+
+precision:
+  bit_stable_on_same_hardware: true
+  max_ulp: ~
+  max_relative: ~
+  max_absolute: ~
+  audited: true
+  notes: "Integer comparison of the f32 bit patterns with explicit NaN and signed-zero handling; no floating-point arithmetic."
+
+determinism: bitwise
+```
+
+## gt_f32  (GreaterElementwise — f32 inputs, Bool output)
+
+`out[i] = a[i] > b[i]` over two contiguous f32 buffers of equal shape, one Bool byte per element.
+
+```fkc
+kernel: gt_f32
+op_kind: GreaterElementwise
+blurb: "Elementwise f32 comparison a > b into a Bool mask; contiguous."
+backend: Vulkan
+kernel_source: "vulkan-glsl"
+entry_point: "fuel_vulkan_backend::fkc::gt_f32"
+kernel_revision_hash: auto
+
+accept:
+  inputs:
+    - name: a
+      dtypes: [F32]
+      layout: { contiguous: required, strided: rejected, broadcast_stride0: rejected, start_offset: rejected, reverse_strides: rejected }
+      rank: any
+      shape_constraint: "same_as=out; same_as=b"
+    - name: b
+      dtypes: [F32]
+      layout: { contiguous: required, strided: rejected, broadcast_stride0: rejected, start_offset: rejected, reverse_strides: rejected }
+      rank: any
+      shape_constraint: "same_as=a"
+  op_params: { variant: None }
+
+return:
+  outputs:
+    - name: out
+      dtype_rule: fixed(BOOL)
+      shape_rule: same_as(a)
+      layout_guarantee: contiguous
+      aliasing: none
+
+caps:
+  awkward_layout_strategy: requires_contiguous
+  fast_paths: []
+  in_place: false
+  alignment_bytes: 16
+  access_granularity_bits: 32
+
+cost:
+  provenance: judge_measured
+  class: cheap_elementwise
+  flops: "n"
+  bytes_moved: "(2 * n * 4) + n"
+  overhead_ns: ~
+  memory: { device_bytes: "n", host_bytes: 0, disk_bytes: 0 }
+
+precision:
+  bit_stable_on_same_hardware: true
+  max_ulp: ~
+  max_relative: ~
+  max_absolute: ~
+  audited: true
+  notes: "Integer comparison of the f32 bit patterns with explicit NaN and signed-zero handling; no floating-point arithmetic."
+
+determinism: bitwise
+```
+
+## ge_f32  (GreaterEqualElementwise — f32 inputs, Bool output)
+
+`out[i] = a[i] >= b[i]` over two contiguous f32 buffers of equal shape, one Bool byte per element.
+
+```fkc
+kernel: ge_f32
+op_kind: GreaterEqualElementwise
+blurb: "Elementwise f32 comparison a >= b into a Bool mask; contiguous."
+backend: Vulkan
+kernel_source: "vulkan-glsl"
+entry_point: "fuel_vulkan_backend::fkc::ge_f32"
+kernel_revision_hash: auto
+
+accept:
+  inputs:
+    - name: a
+      dtypes: [F32]
+      layout: { contiguous: required, strided: rejected, broadcast_stride0: rejected, start_offset: rejected, reverse_strides: rejected }
+      rank: any
+      shape_constraint: "same_as=out; same_as=b"
+    - name: b
+      dtypes: [F32]
+      layout: { contiguous: required, strided: rejected, broadcast_stride0: rejected, start_offset: rejected, reverse_strides: rejected }
+      rank: any
+      shape_constraint: "same_as=a"
+  op_params: { variant: None }
+
+return:
+  outputs:
+    - name: out
+      dtype_rule: fixed(BOOL)
+      shape_rule: same_as(a)
+      layout_guarantee: contiguous
+      aliasing: none
+
+caps:
+  awkward_layout_strategy: requires_contiguous
+  fast_paths: []
+  in_place: false
+  alignment_bytes: 16
+  access_granularity_bits: 32
+
+cost:
+  provenance: judge_measured
+  class: cheap_elementwise
+  flops: "n"
+  bytes_moved: "(2 * n * 4) + n"
+  overhead_ns: ~
+  memory: { device_bytes: "n", host_bytes: 0, disk_bytes: 0 }
+
+precision:
+  bit_stable_on_same_hardware: true
+  max_ulp: ~
+  max_relative: ~
+  max_absolute: ~
+  audited: true
+  notes: "Integer comparison of the f32 bit patterns with explicit NaN and signed-zero handling; no floating-point arithmetic."
+
+determinism: bitwise
+```
+
 ## unary  (shared 16-op elementwise-unary chassis — describe-only umbrella)
 
 The shared in-Slang 16-op `op_id` selector chassis (`unary.slang`): `out[i] = op(in[i])` where a
