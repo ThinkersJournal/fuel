@@ -3,6 +3,13 @@ This documents the main changes to the `fuel` workspace.
 
 > **0.42.0 is not a `main` version.** It is reserved for a seam-only crates.io release (`fuel-kernel-seam-types` and `fuel-kernel-seam` on `unpopped-vocab` ^0.43.2) cut from the branch `seam-vocab-043`. Versions on `main` go 0.41.x, then 0.43.0 (the vocabulary bump); do not stamp 0.42.0 on `main`.
 
+## v0.86.0 - 2026-12-09 (PM-allocated; **BREAKING**: `PagedSessionScheduler` is `Send` only for `M: Send + Sync`; written by pm-assist from the PR body)
+
+- **BREAKING:** `PagedSessionScheduler` holds `Arc<M>` views, so it is `Send` only where `M: Send + Sync`.
+- Row 152 step one: load a PEFT LoRA adapter as a model view (`with_peft_adapter`, `PeftError`) and select views per session on the paged scheduler. Not tried against a real PEFT file.
+- Row 174a: opt-in batched paged prefill (off by default; speed not measured).
+- GAP-425: self-hosted job for bge-small and nomic GGUF parity (runs on pushes to `main`).
+
 ## v0.85.1 - 2026-12-09 (PM-allocated; not breaking: additive scheduler and Vulkan API; written by pm-assist from the PR body)
 
 - Paged scheduler: prefix reuse at admit keyed by content and adapter, and `fork_session` sharing blocks copy-on-write (CPU only; no consumer wired).
