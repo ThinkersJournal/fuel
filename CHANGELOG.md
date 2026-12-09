@@ -3,6 +3,12 @@ This documents the main changes to the `fuel` workspace.
 
 > **0.42.0 is not a `main` version.** It is reserved for a seam-only crates.io release (`fuel-kernel-seam-types` and `fuel-kernel-seam` on `unpopped-vocab` ^0.43.2) cut from the branch `seam-vocab-043`. Versions on `main` go 0.41.x, then 0.43.0 (the vocabulary bump); do not stamp 0.42.0 on `main`.
 
+## v0.85.1 - 2026-12-09 (PM-allocated; not breaking: additive scheduler and Vulkan API; written by pm-assist from the PR body)
+
+- Paged scheduler: prefix reuse at admit keyed by content and adapter, and `fork_session` sharing blocks copy-on-write (CPU only; no consumer wired).
+- Vulkan: f32 comparisons into a Bool mask (`compare_f32_bytes`, `compare_f32` kernel). Behaviour change: Vulkan `alloc_bytes` rounds the allocation up to a multiple of 4 bytes.
+- ROADMAP rows 150 and 151, GAP-424.
+
 ## v0.85.0 - 2026-12-08 (PM-allocated; **BREAKING**: return type of a hidden dev tool; additive device embedding API; written by pm-assist from the PR body)
 
 - **BREAKING:** the hidden `fuel_dispatch::dev_tools::vulkan_f32_accuracy_claims` returns 6 entries instead of 5.
