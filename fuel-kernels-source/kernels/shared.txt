@@ -1,0 +1,16 @@
+# GLSL kernels built from the published vulkane-kernels-source crate (version pinned in ../Cargo.toml).
+conv2d_im2col_bf16.glsl
+matmul_coop.glsl
+matmul_coop_bf16_bf16.glsl
+matmul_coop_bf16_bf16_bf16.glsl
+matmul_coop_f16_f16.glsl
+matmul_coop_f16_f16_f16.glsl
+matmul_small_bf16_bf16_bf16.glsl
+matmul_small_bf16_bf16_f32.glsl
+matmul_small_f16_f16_f16.glsl
+matmul_small_f16_f16_f32.glsl
+matmul_tiled.glsl
+matmul_tiled_bf16_b.glsl
+matvec.glsl
+matvec_bf16_b.glsl
+matvec_cols.glsl
