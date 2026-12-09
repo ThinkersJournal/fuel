@@ -1,5 +1,17 @@
 # GLSL kernels built from the published vulkane-kernels-source crate (version pinned in ../Cargo.toml).
 conv2d_im2col_bf16.glsl
+flash_attn_backward_k_f32.glsl
+flash_attn_backward_q_f32.glsl
+flash_attn_backward_v_f32.glsl
+flash_attn_bf16.glsl
+flash_attn_combine_bf16.glsl
+flash_attn_combine_f16.glsl
+flash_attn_combine_f32.glsl
+flash_attn_f16.glsl
+flash_attn_f32.glsl
+flash_attn_split_bf16.glsl
+flash_attn_split_f16.glsl
+flash_attn_split_f32.glsl
 matmul_coop.glsl
 matmul_coop_bf16_bf16.glsl
 matmul_coop_bf16_bf16_bf16.glsl

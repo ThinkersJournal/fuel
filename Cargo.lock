@@ -1852,7 +1852,7 @@ checksum = "42703706b716c37f96a77aea830392ad231f44c9e9a67872fa5548707e11b11c"
 
 [[package]]
 name = "fuel"
-version = "0.88.0"
+version = "0.89.0"
 dependencies = [
  "fuel-backend-contract",
  "fuel-cpu-backend",
@@ -1867,7 +1867,7 @@ dependencies = [
 
 [[package]]
 name = "fuel-aocl-cpu-backend"
-version = "0.88.0"
+version = "0.89.0"
 dependencies = [
  "aocl-blas",
  "aocl-types",
@@ -1881,21 +1881,21 @@ dependencies = [
 
 [[package]]
 name = "fuel-backend-contract"
-version = "0.88.0"
+version = "0.89.0"
 dependencies = [
  "fuel-ir",
 ]
 
 [[package]]
 name = "fuel-conv"
-version = "0.88.0"
+version = "0.89.0"
 dependencies = [
  "num-traits",
 ]
 
 [[package]]
 name = "fuel-correctness-fixtures"
-version = "0.88.0"
+version = "0.89.0"
 dependencies = [
  "bytemuck",
  "fuel-ir",
@@ -1905,7 +1905,7 @@ dependencies = [
 
 [[package]]
 name = "fuel-cpu-backend"
-version = "0.88.0"
+version = "0.89.0"
 dependencies = [
  "accelerate-src",
  "bytemuck",
@@ -1931,7 +1931,7 @@ dependencies = [
 
 [[package]]
 name = "fuel-cpu-kernels"
-version = "0.88.0"
+version = "0.89.0"
 dependencies = [
  "float8",
  "half",
@@ -1941,7 +1941,7 @@ dependencies = [
 
 [[package]]
 name = "fuel-cuda-backend"
-version = "0.88.0"
+version = "0.89.0"
 dependencies = [
  "baracuda-core",
  "baracuda-cublas",
@@ -1975,7 +1975,7 @@ dependencies = [
 
 [[package]]
 name = "fuel-cuda-dispatch"
-version = "0.88.0"
+version = "0.89.0"
 dependencies = [
  "baracuda-cuda-seam",
  "baracuda-nvrtc",
@@ -1995,7 +1995,7 @@ dependencies = [
 
 [[package]]
 name = "fuel-datasets"
-version = "0.88.0"
+version = "0.89.0"
 dependencies = [
  "byteorder",
  "fuel-hub",
@@ -2011,7 +2011,7 @@ dependencies = [
 
 [[package]]
 name = "fuel-dispatch"
-version = "0.88.0"
+version = "0.89.0"
 dependencies = [
  "baracuda-kernels-types",
  "bytemuck",
@@ -2045,7 +2045,7 @@ dependencies = [
 
 [[package]]
 name = "fuel-examples"
-version = "0.88.0"
+version = "0.89.0"
 dependencies = [
  "ab_glyph",
  "accelerate-src",
@@ -2091,7 +2091,7 @@ dependencies = [
 
 [[package]]
 name = "fuel-formats"
-version = "0.88.0"
+version = "0.89.0"
 dependencies = [
  "bytemuck",
  "byteorder",
@@ -2111,7 +2111,7 @@ dependencies = [
 
 [[package]]
 name = "fuel-graph"
-version = "0.88.0"
+version = "0.89.0"
 dependencies = [
  "fireline-grammar",
  "float8",
@@ -2123,7 +2123,7 @@ dependencies = [
 
 [[package]]
 name = "fuel-hardware"
-version = "0.88.0"
+version = "0.89.0"
 dependencies = [
  "fuel-cpu-backend",
  "fuel-cuda-backend",
@@ -2136,14 +2136,14 @@ dependencies = [
 
 [[package]]
 name = "fuel-hub"
-version = "0.88.0"
+version = "0.89.0"
 dependencies = [
  "hf-hub",
 ]
 
 [[package]]
 name = "fuel-inference"
-version = "0.88.0"
+version = "0.89.0"
 dependencies = [
  "fuel",
  "fuel-backend-contract",
@@ -2162,7 +2162,7 @@ dependencies = [
 
 [[package]]
 name = "fuel-ir"
-version = "0.88.0"
+version = "0.89.0"
 dependencies = [
  "float8",
  "half",
@@ -2178,7 +2178,7 @@ dependencies = [
 
 [[package]]
 name = "fuel-kernels-source"
-version = "0.88.0"
+version = "0.89.0"
 dependencies = [
  "fuel-quantized",
  "vulkane-kernels-source",
@@ -2186,7 +2186,7 @@ dependencies = [
 
 [[package]]
 name = "fuel-kiss-ref-backend"
-version = "0.88.0"
+version = "0.89.0"
 dependencies = [
  "fireline-grammar",
  "fuel-ir",
@@ -2198,11 +2198,11 @@ dependencies = [
 
 [[package]]
 name = "fuel-kv-pool"
-version = "0.88.0"
+version = "0.89.0"
 
 [[package]]
 name = "fuel-lazy-examples"
-version = "0.88.0"
+version = "0.89.0"
 dependencies = [
  "fuel",
  "fuel-backend-contract",
@@ -2222,7 +2222,7 @@ dependencies = [
 
 [[package]]
 name = "fuel-loaders"
-version = "0.88.0"
+version = "0.89.0"
 dependencies = [
  "byteorder",
  "fuel-backend-contract",
@@ -2244,7 +2244,7 @@ dependencies = [
 
 [[package]]
 name = "fuel-memory"
-version = "0.88.0"
+version = "0.89.0"
 dependencies = [
  "bytemuck",
  "fuel-cpu-backend",
@@ -2260,7 +2260,7 @@ dependencies = [
 
 [[package]]
 name = "fuel-metal-backend"
-version = "0.88.0"
+version = "0.89.0"
 dependencies = [
  "fuel-backend-contract",
  "fuel-cpu-backend",
@@ -2277,7 +2277,7 @@ dependencies = [
 
 [[package]]
 name = "fuel-metal-kernels"
-version = "0.88.0"
+version = "0.89.0"
 dependencies = [
  "anyhow",
  "clap",
@@ -2295,7 +2295,7 @@ dependencies = [
 
 [[package]]
 name = "fuel-mkl-cpu-backend"
-version = "0.88.0"
+version = "0.89.0"
 dependencies = [
  "fuel-conv",
  "fuel-cpu-backend",
@@ -2308,7 +2308,7 @@ dependencies = [
 
 [[package]]
 name = "fuel-model-core"
-version = "0.88.0"
+version = "0.89.0"
 dependencies = [
  "fuel-model-fixture",
  "fuel-model-umbrella-fixture",
@@ -2320,7 +2320,7 @@ dependencies = [
 
 [[package]]
 name = "fuel-model-fixture"
-version = "0.88.0"
+version = "0.89.0"
 dependencies = [
  "fuel-model-core",
  "inventory",
@@ -2328,7 +2328,7 @@ dependencies = [
 
 [[package]]
 name = "fuel-model-llama"
-version = "0.88.0"
+version = "0.89.0"
 dependencies = [
  "fuel-cuda-backend",
  "fuel-dispatch",
@@ -2352,7 +2352,7 @@ dependencies = [
 
 [[package]]
 name = "fuel-model-phi"
-version = "0.88.0"
+version = "0.89.0"
 dependencies = [
  "fuel-cuda-backend",
  "fuel-dispatch",
@@ -2371,7 +2371,7 @@ dependencies = [
 
 [[package]]
 name = "fuel-model-umbrella-fixture"
-version = "0.88.0"
+version = "0.89.0"
 dependencies = [
  "fuel-model-core",
  "fuel-model-fixture",
@@ -2380,7 +2380,7 @@ dependencies = [
 
 [[package]]
 name = "fuel-nn"
-version = "0.88.0"
+version = "0.89.0"
 dependencies = [
  "fuel-formats",
  "fuel-graph",
@@ -2396,7 +2396,7 @@ dependencies = [
 
 [[package]]
 name = "fuel-onnx"
-version = "0.88.0"
+version = "0.89.0"
 dependencies = [
  "anyhow",
  "clap",
@@ -2408,7 +2408,7 @@ dependencies = [
 
 [[package]]
 name = "fuel-parallel"
-version = "0.88.0"
+version = "0.89.0"
 dependencies = [
  "fuel",
  "fuel-cuda-backend",
@@ -2419,7 +2419,7 @@ dependencies = [
 
 [[package]]
 name = "fuel-posttrain"
-version = "0.88.0"
+version = "0.89.0"
 dependencies = [
  "fuel-ir",
  "fuel-tensor",
@@ -2427,7 +2427,7 @@ dependencies = [
 
 [[package]]
 name = "fuel-quantized"
-version = "0.88.0"
+version = "0.89.0"
 dependencies = [
  "bytemuck",
  "byteorder",
@@ -2440,7 +2440,7 @@ dependencies = [
 
 [[package]]
 name = "fuel-tensor"
-version = "0.88.0"
+version = "0.89.0"
 dependencies = [
  "accelerate-src",
  "anyhow",
@@ -2504,7 +2504,7 @@ dependencies = [
 
 [[package]]
 name = "fuel-tensor-tools"
-version = "0.88.0"
+version = "0.89.0"
 dependencies = [
  "anyhow",
  "byteorder",
@@ -2518,11 +2518,11 @@ dependencies = [
 
 [[package]]
 name = "fuel-test-support"
-version = "0.88.0"
+version = "0.89.0"
 
 [[package]]
 name = "fuel-training"
-version = "0.88.0"
+version = "0.89.0"
 dependencies = [
  "fuel",
  "fuel-dispatch",
@@ -2537,7 +2537,7 @@ dependencies = [
 
 [[package]]
 name = "fuel-transformers"
-version = "0.88.0"
+version = "0.89.0"
 dependencies = [
  "accelerate-src",
  "anyhow",
@@ -2575,7 +2575,7 @@ dependencies = [
 
 [[package]]
 name = "fuel-vulkan-backend"
-version = "0.88.0"
+version = "0.89.0"
 dependencies = [
  "bytemuck",
  "fuel-backend-contract",
@@ -2594,7 +2594,7 @@ dependencies = [
 
 [[package]]
 name = "fuel-vulkan-dispatch"
-version = "0.88.0"
+version = "0.89.0"
 dependencies = [
  "bytemuck",
  "fuel-conv",
@@ -2611,7 +2611,7 @@ dependencies = [
 
 [[package]]
 name = "fuel-vulkan-kernels"
-version = "0.88.0"
+version = "0.89.0"
 
 [[package]]
 name = "futures"
@@ -6431,9 +6431,9 @@ checksum = "0b928f33d975fc6ad9f86c8f283853ad26bdd5b10b7f1542aa2fa15e2289105a"
 
 [[package]]
 name = "vulkan_gen"
-version = "0.42.0"
+version = "0.44.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e33e031ac8f93469d50473be1a0491f62bbbfa9c38e6b3f1f72d4efce7204e39"
+checksum = "cf7bb1dfd7bede09012c0a895c92700448a1608b93375b09364f324365af3217"
 dependencies = [
  "regex",
  "roxmltree",
@@ -6445,9 +6445,9 @@ dependencies = [
 
 [[package]]
 name = "vulkane"
-version = "0.42.0"
+version = "0.44.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "390cc49c4f0db4fb7cced7c3fb7dec87ed3d641a88390050061896689d631e9b"
+checksum = "bdaf1182a7f5a2a97d7a4177148453ec89ea53a401cb97ab354a1f27552188b4"
 dependencies = [
  "libloading 0.9.1",
  "ureq",
@@ -6456,9 +6456,9 @@ dependencies = [
 
 [[package]]
 name = "vulkane-kernels-source"
-version = "0.43.5"
+version = "0.44.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f721da03138a2f9cb1617ae5b05c136420b7806b9534b2d8b4cc5a849b961baf"
+checksum = "8f3cc6143f71ad99a4341d9fce5fb0b44310c1809b5ee4e6144b9de103bc1416"
 
 [[package]]
 name = "walkdir"

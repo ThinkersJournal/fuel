@@ -3,6 +3,11 @@ This documents the main changes to the `fuel` workspace.
 
 > **0.42.0 is not a `main` version.** It is reserved for a seam-only crates.io release (`fuel-kernel-seam-types` and `fuel-kernel-seam` on `unpopped-vocab` ^0.43.2) cut from the branch `seam-vocab-043`. Versions on `main` go 0.41.x, then 0.43.0 (the vocabulary bump); do not stamp 0.42.0 on `main`.
 
+## v0.89.0 - 2026-12-09 (PM-allocated; **BREAKING**: `fuel-vulkan-backend` exposes vulkane 0.44.0 types; written by pm-assist from the PR body)
+
+- **BREAKING:** vulkane 0.42 -> 0.44.0. `fuel-vulkan-backend` exposes its types in the public API (`VkComponentTypeKHR`, `CooperativeMatrixProperties`, `FitStatus`, `PressureCallbackId`, `PoolHandle`, `DefragmentationPlan`).
+- **BREAKING:** the 12 `flash_attn` GLSL kernels are removed from `fuel-kernels-source` and now come from `vulkane-kernels-source` (SPIR-V byte-identical). ROADMAP row 143 part 2.
+
 ## v0.88.0 - 2026-12-09 (PM-allocated; **BREAKING**: `fuel-kernels-source` no longer carries 15 shared GLSL sources; written by pm-assist from the PR body)
 
 - **BREAKING:** 15 of the 27 GLSL kernels shared with `vulkane-kernels-source` (the `conv2d_im2col_bf16`, `matmul_*` and `matvec*` files) are removed from `fuel-kernels-source`; `kernels/shared.txt` lists them and `kernels/compile.sh` reads them from `vulkane-kernels-source =0.43.5` (dev-dependency; not in any public item). The 12 `flash_attn_*` files follow. No `.spv` changed.

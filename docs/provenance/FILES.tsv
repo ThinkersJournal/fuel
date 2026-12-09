@@ -1115,18 +1115,6 @@ fuel-kernels-source/THIRD-PARTY-NOTICES.md	copy		byte-identical packaged copy of
 fuel-kernels-source/kernels/compare_f32.glsl	own		no lineage; written for GAP-424
 fuel-kernels-source/kernels/compare_float.glsl	own		no lineage; written for GAP-424
 fuel-kernels-source/kernels/compile.sh	own		no lineage; 0 of 72 lines verbatim in candle (0%)
-fuel-kernels-source/kernels/flash_attn_backward_k_f32.glsl	own		no lineage; 0 of 86 lines verbatim in candle (0%)
-fuel-kernels-source/kernels/flash_attn_backward_q_f32.glsl	own		no lineage; 0 of 95 lines verbatim in candle (0%)
-fuel-kernels-source/kernels/flash_attn_backward_v_f32.glsl	own		no lineage; 0 of 63 lines verbatim in candle (0%)
-fuel-kernels-source/kernels/flash_attn_bf16.glsl	own		no lineage; 0 of 84 lines verbatim in candle (0%)
-fuel-kernels-source/kernels/flash_attn_combine_bf16.glsl	own		no lineage; 0 of 51 lines verbatim in candle (0%)
-fuel-kernels-source/kernels/flash_attn_combine_f16.glsl	own		no lineage; 0 of 42 lines verbatim in candle (0%)
-fuel-kernels-source/kernels/flash_attn_combine_f32.glsl	own		no lineage; 0 of 39 lines verbatim in candle (0%)
-fuel-kernels-source/kernels/flash_attn_f16.glsl	own		no lineage; 0 of 68 lines verbatim in candle (0%)
-fuel-kernels-source/kernels/flash_attn_f32.glsl	own		no lineage; 0 of 84 lines verbatim in candle (0%)
-fuel-kernels-source/kernels/flash_attn_split_bf16.glsl	own		no lineage; 0 of 94 lines verbatim in candle (0%)
-fuel-kernels-source/kernels/flash_attn_split_f16.glsl	own		no lineage; 0 of 83 lines verbatim in candle (0%)
-fuel-kernels-source/kernels/flash_attn_split_f32.glsl	own		no lineage; 0 of 80 lines verbatim in candle (0%)
 fuel-kernels-source/kernels/qmatvec_iq3_s.glsl	own		no lineage; 0 of 113 lines verbatim in candle (0%)
 fuel-kernels-source/kernels/qmatvec_iq4_nl.glsl	own		no lineage; 0 of 32 lines verbatim in candle (0%)
 fuel-kernels-source/kernels/qmatvec_iq4_xs.glsl	own		no lineage; 0 of 40 lines verbatim in candle (0%)
