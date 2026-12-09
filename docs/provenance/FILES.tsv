@@ -1132,6 +1132,7 @@ fuel-kernels-source/kernels/qmatvec_iq4_nl.glsl	own		no lineage; 0 of 32 lines v
 fuel-kernels-source/kernels/qmatvec_iq4_xs.glsl	own		no lineage; 0 of 40 lines verbatim in candle (0%)
 fuel-kernels-source/kernels/qmatvec_q3_k.glsl	not-traced		names candle in its text; not judged
 fuel-kernels-source/kernels/qmatvec_q5_k.glsl	not-traced		names candle in its text; not judged
+fuel-kernels-source/kernels/shared.txt	own		no lineage; 0 of 15 lines verbatim in candle (0%)
 fuel-kernels-source/kernels/templates/qmatvec_iq3_s.glsl.in	own		no lineage; 0 of 48 lines verbatim in candle (0%)
 fuel-kernels-source/src/lib.rs	own		no lineage; 0 of 25 lines verbatim in candle (0%)
 fuel-kernels-source/tests/iq3s_grid_glsl.rs	own		no lineage; 0 of 27 lines verbatim in candle (0%)
