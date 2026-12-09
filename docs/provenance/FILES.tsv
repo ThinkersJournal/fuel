@@ -1113,6 +1113,7 @@ fuel-kernels-source/LICENSE-MIT	copy		byte-identical packaged copy of the root L
 fuel-kernels-source/README.md	own		no lineage; 0 of 10 lines verbatim in candle (0%)
 fuel-kernels-source/THIRD-PARTY-NOTICES.md	copy		byte-identical packaged copy of the root THIRD-PARTY-NOTICES.md
 fuel-kernels-source/kernels/compare_f32.glsl	own		no lineage; written for GAP-424
+fuel-kernels-source/kernels/compare_float.glsl	own		no lineage; written for GAP-424
 fuel-kernels-source/kernels/compile.sh	own		no lineage; 0 of 72 lines verbatim in candle (0%)
 fuel-kernels-source/kernels/conv2d_im2col_bf16.glsl	own		no lineage; 0 of 37 lines verbatim in candle (0%)
 fuel-kernels-source/kernels/flash_attn_backward_k_f32.glsl	own		no lineage; 0 of 86 lines verbatim in candle (0%)
@@ -1785,6 +1786,7 @@ fuel-vulkan-dispatch/src/link.rs	own		no lineage; 0 of 606 lines verbatim in can
 fuel-vulkan-dispatch/src/vulkan_dispatch.rs	own		no lineage; 4 of 4345 lines verbatim in candle (0%)
 fuel-vulkan-dispatch/tests/binding_census.rs	own		no lineage; 0 of 38 lines verbatim in candle (0%)
 fuel-vulkan-dispatch/tests/compare_f32_live.rs	own		no lineage; written for GAP-424
+fuel-vulkan-dispatch/tests/compare_float_live.rs	own		no lineage; written for GAP-424
 fuel-vulkan-dispatch/tests/golden/vulkan_binding_census.txt	own		no lineage; 0 of 275 lines verbatim in candle (0%)
 fuel-vulkan-dispatch/tests/install_global.rs	own		no lineage; 0 of 28 lines verbatim in candle (0%)
 fuel-vulkan-dispatch/tests/topology_vulkan.rs	own		no lineage; 0 of 30 lines verbatim in candle (0%)
@@ -1836,6 +1838,7 @@ fuel-vulkan-kernels/spv/cast_f8e4m3_to_f16.spv	data		binary file; no path or sim
 fuel-vulkan-kernels/spv/cast_f8e4m3_to_f32.spv	data		binary file; no path or similarity match to a candle file
 fuel-vulkan-kernels/spv/clamp.spv	data		binary file; no path or similarity match to a candle file
 fuel-vulkan-kernels/spv/compare_f32.spv	data		binary file; compiled from compare_f32.glsl
+fuel-vulkan-kernels/spv/compare_float.spv	data		binary file; compiled from compare_float.glsl
 fuel-vulkan-kernels/spv/concat_along_dim.spv	data		binary file; no path or similarity match to a candle file
 fuel-vulkan-kernels/spv/concat_along_dim_bf16.spv	data		binary file; no path or similarity match to a candle file
 fuel-vulkan-kernels/spv/concat_along_dim_f16.spv	data		binary file; no path or similarity match to a candle file

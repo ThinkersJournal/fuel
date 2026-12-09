@@ -147,8 +147,8 @@ pub mod binary {
     vk_binary_f32_wrapper!(minimum_f32, 5, "binary_minimum_f32");
 }
 
-macro_rules! vk_compare_f32_wrapper {
-    ($name:ident, $op_id:expr) => {
+macro_rules! vk_compare_wrapper {
+    ($name:ident, $dtype:ident, $op_id:expr) => {
         pub fn $name(
             inputs: &[Arc<RwLock<Storage>>],
             outputs: &mut [Arc<RwLock<Storage>>],
@@ -158,6 +158,7 @@ macro_rules! vk_compare_f32_wrapper {
             run(
                 inputs,
                 outputs,
+                DType::$dtype,
                 $op_id,
                 concat!("compare_", stringify!($name)),
             )
@@ -165,13 +166,14 @@ macro_rules! vk_compare_f32_wrapper {
     };
 }
 
-/// Vulkan dispatch wrappers for the f32 comparisons (Bool output).
+/// Vulkan dispatch wrappers for the float comparisons (Bool output).
 pub mod compare {
     use super::*;
 
     fn run(
         inputs: &[Arc<RwLock<Storage>>],
         outputs: &mut [Arc<RwLock<Storage>>],
+        dtype: DType,
         op_id: u32,
         label: &'static str,
     ) -> Result<()> {
@@ -186,12 +188,9 @@ pub mod compare {
         let a_guard = read_storage(&inputs[0])?;
         let b_guard = read_storage(&inputs[1])?;
         let mut out_guard = write_storage(&outputs[0])?;
-        if a_guard.dtype != DType::F32
-            || b_guard.dtype != DType::F32
-            || out_guard.dtype != DType::Bool
-        {
+        if a_guard.dtype != dtype || b_guard.dtype != dtype || out_guard.dtype != DType::Bool {
             return Err(Error::Msg(format!(
-                "vulkan_dispatch::{label}: expected [F32, F32] -> Bool, got [{:?}, {:?}] -> {:?}",
+                "vulkan_dispatch::{label}: expected [{dtype:?}, {dtype:?}] -> Bool, got [{:?}, {:?}] -> {:?}",
                 a_guard.dtype, b_guard.dtype, out_guard.dtype,
             ))
             .bt());
@@ -205,15 +204,37 @@ pub mod compare {
             .bt()
         })?;
         let out = vulkan_output(&mut out_guard)?;
-        backend.compare_f32_bytes(op_id, label, a, b, out)
+        if dtype == DType::F32 {
+            backend.compare_f32_bytes(op_id, label, a, b, out)
+        } else {
+            backend.compare_float_bytes(dtype, op_id, label, a, b, out)
+        }
     }
 
-    vk_compare_f32_wrapper!(eq_f32, 0);
-    vk_compare_f32_wrapper!(ne_f32, 1);
-    vk_compare_f32_wrapper!(lt_f32, 2);
-    vk_compare_f32_wrapper!(le_f32, 3);
-    vk_compare_f32_wrapper!(gt_f32, 4);
-    vk_compare_f32_wrapper!(ge_f32, 5);
+    vk_compare_wrapper!(eq_f32, F32, 0);
+    vk_compare_wrapper!(ne_f32, F32, 1);
+    vk_compare_wrapper!(lt_f32, F32, 2);
+    vk_compare_wrapper!(le_f32, F32, 3);
+    vk_compare_wrapper!(gt_f32, F32, 4);
+    vk_compare_wrapper!(ge_f32, F32, 5);
+    vk_compare_wrapper!(eq_f16, F16, 0);
+    vk_compare_wrapper!(ne_f16, F16, 1);
+    vk_compare_wrapper!(lt_f16, F16, 2);
+    vk_compare_wrapper!(le_f16, F16, 3);
+    vk_compare_wrapper!(gt_f16, F16, 4);
+    vk_compare_wrapper!(ge_f16, F16, 5);
+    vk_compare_wrapper!(eq_bf16, BF16, 0);
+    vk_compare_wrapper!(ne_bf16, BF16, 1);
+    vk_compare_wrapper!(lt_bf16, BF16, 2);
+    vk_compare_wrapper!(le_bf16, BF16, 3);
+    vk_compare_wrapper!(gt_bf16, BF16, 4);
+    vk_compare_wrapper!(ge_bf16, BF16, 5);
+    vk_compare_wrapper!(eq_f64, F64, 0);
+    vk_compare_wrapper!(ne_f64, F64, 1);
+    vk_compare_wrapper!(lt_f64, F64, 2);
+    vk_compare_wrapper!(le_f64, F64, 3);
+    vk_compare_wrapper!(gt_f64, F64, 4);
+    vk_compare_wrapper!(ge_f64, F64, 5);
 }
 
 // V.3.E — f16 binary fan-out via native float16_t.
