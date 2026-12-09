@@ -194,7 +194,7 @@ pub struct CudaDevice {
     // GAP-214 inc 3: last-clone-drop removes `id` from LIVE_DEVICES so a dead
     // device's JIT slots become reclaimable. Pure-Rust registry update, no CUDA
     // resource, so its position vs the Drop-order fields below is irrelevant.
-    liveness: Arc<DeviceLiveness>,
+    _liveness: Arc<DeviceLiveness>,
     seed_value: Arc<RwLock<u64>>,
     curand: Arc<Mutex<CudaRng>>,
     pub(crate) blas: Arc<CublasHandle>,
@@ -257,7 +257,7 @@ impl CudaDevice {
     ) -> Result<()> {
         use baracuda_cuda_sys::{CUresult, driver};
         assert_eq!(src.len(), dst.len());
-        let bytes = src.len() * std::mem::size_of::<T>();
+        let bytes = std::mem::size_of_val(src);
         let d = driver()
             .map_err(|_| CudaError::InternalError("cuda driver load"))
             .w()?;
@@ -556,7 +556,7 @@ impl CudaDevice {
     ) -> Result<Self> {
         let blas = baracuda_cublas::Handle::new().w()?;
         blas.set_stream(&stream).w()?;
-        let mut curand = baracuda_curand::Generator::new(RngKind::Default).w()?;
+        let curand = baracuda_curand::Generator::new(RngKind::Default).w()?;
         curand.seed(299792458).w()?;
         let id = DeviceId::new();
         // GAP-214 inc 3: register liveness at construction; DeviceLiveness::drop
@@ -564,7 +564,7 @@ impl CudaDevice {
         live_devices().lock().unwrap().insert(id);
         Ok(Self {
             id,
-            liveness: Arc::new(DeviceLiveness { id }),
+            _liveness: Arc::new(DeviceLiveness { id }),
             context: Arc::new(context),
             stream: Arc::new(stream),
             blas: Arc::new(CublasHandle(blas)),
@@ -579,7 +579,7 @@ impl CudaDevice {
     pub fn set_seed(&self, seed: u64) -> Result<()> {
         // Baracuda's Generator has a direct `set_seed` — no need to
         // rebuild the generator the way cudarc required.
-        let mut curand = self.curand.lock().unwrap();
+        let curand = self.curand.lock().unwrap();
         curand.0.seed(seed).w()?;
         *self.seed_value.write().unwrap() = seed;
         Ok(())
@@ -802,6 +802,9 @@ impl CudaDevice {
         })
     }
 
+    /// # Safety
+    ///
+    /// The returned buffer is uninitialised: write every element before reading it.
     pub unsafe fn alloc_uninit(&self, shape: &Shape, dtype: DType) -> Result<CudaStorage> {
         let elem_count = shape.elem_count();
         let slice = match dtype {

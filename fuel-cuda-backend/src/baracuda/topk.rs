@@ -83,7 +83,7 @@ fn topk_last_dim(
         return CudaStorageBytes::alloc(&device, 0);
     }
     let out = device.alloc_zeros::<u8>(total)?;
-    let stream = device.stream().as_raw() as *mut std::ffi::c_void;
+    let stream = device.stream().as_raw();
     let in_ptr = input.buffer().as_raw().0 as *const std::ffi::c_void;
     let base = out.as_raw().0;
     let vals_ptr = base as *mut std::ffi::c_void;

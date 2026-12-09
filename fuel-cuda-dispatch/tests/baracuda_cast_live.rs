@@ -109,7 +109,7 @@ fn run_cast(
         fuel_cuda_dispatch::baracuda_dispatch::cast::cast_baracuda_wrapper,
     );
     kernel(
-        &[src_arc.clone()],
+        std::slice::from_ref(&src_arc),
         &mut [out_arc.clone()],
         &[],
         &OpParams::None,

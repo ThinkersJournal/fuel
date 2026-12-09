@@ -97,7 +97,7 @@ fn run_unary_f32(
     let out_arc = Arc::new(RwLock::new(out));
     let kernel = pick_alt(table, op, &[DType::F32, DType::F32], expected);
     kernel(
-        &[src_arc.clone()],
+        std::slice::from_ref(&src_arc),
         &mut [out_arc.clone()],
         &[],
         &OpParams::None,

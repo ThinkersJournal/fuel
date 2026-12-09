@@ -115,7 +115,7 @@ fn run_softmax_f32(
     let kernel = pick_alt(&table, op, expected_fn);
     let layout = Layout::contiguous(Shape::from_dims(&[outer_count, last_dim]));
     kernel(
-        &[src_arc.clone()],
+        std::slice::from_ref(&src_arc),
         &mut [out_arc.clone()],
         &[layout.clone(), layout],
         &op_params,

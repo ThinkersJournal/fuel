@@ -105,7 +105,7 @@ fn run_concat_f32(
         // axis=1 is the concat dim in that reshape.
         axis: 1,
     };
-    let inputs_clone: Vec<_> = in_storages.iter().cloned().collect();
+    let inputs_clone: Vec<_> = in_storages.to_vec();
     kernel(&inputs_clone, &mut [out.clone()], &[], &params).expect("kernel call");
 
     download::<f32>(&out.read().unwrap())

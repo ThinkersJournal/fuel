@@ -93,7 +93,7 @@ fn run_arg<T: bytemuck::Pod>(
     let layout = Layout::contiguous(Shape::from_dims(shape));
     let kernel = pick_alt(table, op, &[dt, DType::U32], expected);
     kernel(
-        &[src_arc.clone()],
+        std::slice::from_ref(&src_arc),
         &mut [out_arc.clone()],
         &[layout],
         &OpParams::Reduce {

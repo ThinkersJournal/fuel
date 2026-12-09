@@ -77,7 +77,7 @@ fn cast_run(
         ))
         .bt());
     }
-    if src.len_bytes() % src_size_bytes != 0 {
+    if !src.len_bytes().is_multiple_of(src_size_bytes) {
         return Err(Error::Msg(format!(
             "{op_label}: src.len_bytes={} not a multiple of src elem size {}",
             src.len_bytes(),
@@ -93,7 +93,7 @@ fn cast_run(
     }
     let out_buf = device.alloc_zeros::<u8>(out_bytes)?;
     let scratch = Workspace::alloc(&device, 0)?;
-    let stream = device.stream().as_raw() as *mut std::ffi::c_void;
+    let stream = device.stream().as_raw();
     let x_ptr = src.buffer().as_raw().0 as *const std::ffi::c_void;
     let y_ptr = out_buf.as_raw().0 as *mut std::ffi::c_void;
 

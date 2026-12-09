@@ -131,8 +131,8 @@ fn baracuda_gelu_inplace_f32() {
     let got: &[f32] = bytemuck::cast_slice(&out);
     // Gelu tanh-approx: Gelu(0)=0, Gelu(1)≈0.8412, Gelu(-1)≈-0.1588
     assert!((got[0] - 0.0).abs() < 1e-6);
-    assert!((got[1] - 0.8411920).abs() < 1e-3);
-    assert!((got[2] - (-0.1588080)).abs() < 1e-3);
+    assert!((got[1] - 0.841_192).abs() < 1e-3);
+    assert!((got[2] - (-0.158_808)).abs() < 1e-3);
 }
 
 #[test]

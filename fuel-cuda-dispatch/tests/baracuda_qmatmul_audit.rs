@@ -288,7 +288,7 @@ fn an_injected_wrong_scale_exceeds_the_declared_bound() {
     let x = randn(rows * k, 9);
     let want = reference(&x, &w_deq, (rows, n, k));
     // Q4_0 block: f16 scale `d` in the first two bytes, then 16 bytes of nibbles.
-    for blk in w_bytes.chunks_exact_mut(18) {
+    for blk in w_bytes.as_chunks_mut::<18>().0 {
         let d = half::f16::from_le_bytes([blk[0], blk[1]]).to_f32() * 1.01;
         blk[..2].copy_from_slice(&half::f16::from_f32(d).to_le_bytes());
     }

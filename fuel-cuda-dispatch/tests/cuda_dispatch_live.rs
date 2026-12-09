@@ -453,7 +453,7 @@ fn relu_elementwise_f32_through_binding_table() {
         .expect("lookup (ReluElementwise, F32, Cuda)");
 
     kernel(
-        &[src_arc.clone()],
+        std::slice::from_ref(&src_arc),
         &mut [out_arc.clone()],
         &[],
         &OpParams::None,
@@ -496,7 +496,7 @@ fn neg_elementwise_f32_through_binding_table() {
         .expect("lookup (NegElementwise, F32, Cuda)");
 
     kernel(
-        &[src_arc.clone()],
+        std::slice::from_ref(&src_arc),
         &mut [out_arc.clone()],
         &[],
         &OpParams::None,
@@ -539,7 +539,7 @@ fn sqr_elementwise_f32_through_binding_table() {
         .expect("lookup (SqrElementwise, F32, Cuda)");
 
     kernel(
-        &[src_arc.clone()],
+        std::slice::from_ref(&src_arc),
         &mut [out_arc.clone()],
         &[],
         &OpParams::None,
@@ -582,7 +582,7 @@ fn sqrt_elementwise_f32_through_binding_table() {
         .expect("lookup (SqrtElementwise, F32, Cuda)");
 
     kernel(
-        &[src_arc.clone()],
+        std::slice::from_ref(&src_arc),
         &mut [out_arc.clone()],
         &[],
         &OpParams::None,
@@ -625,7 +625,7 @@ fn recip_elementwise_f32_through_binding_table() {
         .expect("lookup (RecipElementwise, F32, Cuda)");
 
     kernel(
-        &[src_arc.clone()],
+        std::slice::from_ref(&src_arc),
         &mut [out_arc.clone()],
         &[],
         &OpParams::None,
@@ -668,7 +668,7 @@ fn abs_elementwise_f32_through_binding_table() {
         .expect("lookup (AbsElementwise, F32, Cuda)");
 
     kernel(
-        &[src_arc.clone()],
+        std::slice::from_ref(&src_arc),
         &mut [out_arc.clone()],
         &[],
         &OpParams::None,
@@ -699,7 +699,7 @@ fn tanh_elementwise_f32_through_binding_table() {
 
     let xs = [-2.0_f32, -0.5, 0.0, 0.5, 2.0];
     let src = build_storage_cuda(&dev, &xs);
-    let out_bytes = CudaStorageBytes::alloc(&dev, (xs.len() * 4) as usize).expect("out alloc");
+    let out_bytes = CudaStorageBytes::alloc(&dev, xs.len() * 4).expect("out alloc");
     let out = Storage::new(BackendStorage::Cuda(out_bytes), DType::F32);
 
     let src_arc = Arc::new(RwLock::new(src));
@@ -714,7 +714,7 @@ fn tanh_elementwise_f32_through_binding_table() {
         .expect("lookup (TanhElementwise, F32, Cuda)");
 
     kernel(
-        &[src_arc.clone()],
+        std::slice::from_ref(&src_arc),
         &mut [out_arc.clone()],
         &[],
         &OpParams::None,
@@ -744,7 +744,7 @@ fn exp_elementwise_f32_through_binding_table() {
 
     let xs = [-1.0_f32, 0.0, 0.5, 1.0, 2.0];
     let src = build_storage_cuda(&dev, &xs);
-    let out_bytes = CudaStorageBytes::alloc(&dev, (xs.len() * 4) as usize).expect("out alloc");
+    let out_bytes = CudaStorageBytes::alloc(&dev, xs.len() * 4).expect("out alloc");
     let out = Storage::new(BackendStorage::Cuda(out_bytes), DType::F32);
 
     let src_arc = Arc::new(RwLock::new(src));
@@ -759,7 +759,7 @@ fn exp_elementwise_f32_through_binding_table() {
         .expect("lookup (ExpElementwise, F32, Cuda)");
 
     kernel(
-        &[src_arc.clone()],
+        std::slice::from_ref(&src_arc),
         &mut [out_arc.clone()],
         &[],
         &OpParams::None,
@@ -789,7 +789,7 @@ fn log_elementwise_f32_through_binding_table() {
 
     let xs = [0.5_f32, 1.0, 2.0, std::f32::consts::E, 10.0];
     let src = build_storage_cuda(&dev, &xs);
-    let out_bytes = CudaStorageBytes::alloc(&dev, (xs.len() * 4) as usize).expect("out alloc");
+    let out_bytes = CudaStorageBytes::alloc(&dev, xs.len() * 4).expect("out alloc");
     let out = Storage::new(BackendStorage::Cuda(out_bytes), DType::F32);
 
     let src_arc = Arc::new(RwLock::new(src));
@@ -804,7 +804,7 @@ fn log_elementwise_f32_through_binding_table() {
         .expect("lookup (LogElementwise, F32, Cuda)");
 
     kernel(
-        &[src_arc.clone()],
+        std::slice::from_ref(&src_arc),
         &mut [out_arc.clone()],
         &[],
         &OpParams::None,
@@ -840,7 +840,7 @@ fn sin_elementwise_f32_through_binding_table() {
         std::f32::consts::PI,
     ];
     let src = build_storage_cuda(&dev, &xs);
-    let out_bytes = CudaStorageBytes::alloc(&dev, (xs.len() * 4) as usize).expect("out alloc");
+    let out_bytes = CudaStorageBytes::alloc(&dev, xs.len() * 4).expect("out alloc");
     let out = Storage::new(BackendStorage::Cuda(out_bytes), DType::F32);
 
     let src_arc = Arc::new(RwLock::new(src));
@@ -855,7 +855,7 @@ fn sin_elementwise_f32_through_binding_table() {
         .expect("lookup (SinElementwise, F32, Cuda)");
 
     kernel(
-        &[src_arc.clone()],
+        std::slice::from_ref(&src_arc),
         &mut [out_arc.clone()],
         &[],
         &OpParams::None,
@@ -891,7 +891,7 @@ fn cos_elementwise_f32_through_binding_table() {
         std::f32::consts::PI,
     ];
     let src = build_storage_cuda(&dev, &xs);
-    let out_bytes = CudaStorageBytes::alloc(&dev, (xs.len() * 4) as usize).expect("out alloc");
+    let out_bytes = CudaStorageBytes::alloc(&dev, xs.len() * 4).expect("out alloc");
     let out = Storage::new(BackendStorage::Cuda(out_bytes), DType::F32);
 
     let src_arc = Arc::new(RwLock::new(src));
@@ -906,7 +906,7 @@ fn cos_elementwise_f32_through_binding_table() {
         .expect("lookup (CosElementwise, F32, Cuda)");
 
     kernel(
-        &[src_arc.clone()],
+        std::slice::from_ref(&src_arc),
         &mut [out_arc.clone()],
         &[],
         &OpParams::None,
@@ -936,7 +936,7 @@ fn sigmoid_elementwise_f32_through_binding_table() {
 
     let xs = [-2.0_f32, -0.5, 0.0, 0.5, 2.0];
     let src = build_storage_cuda(&dev, &xs);
-    let out_bytes = CudaStorageBytes::alloc(&dev, (xs.len() * 4) as usize).expect("out alloc");
+    let out_bytes = CudaStorageBytes::alloc(&dev, xs.len() * 4).expect("out alloc");
     let out = Storage::new(BackendStorage::Cuda(out_bytes), DType::F32);
 
     let src_arc = Arc::new(RwLock::new(src));
@@ -951,7 +951,7 @@ fn sigmoid_elementwise_f32_through_binding_table() {
         .expect("lookup (SigmoidElementwise, F32, Cuda)");
 
     kernel(
-        &[src_arc.clone()],
+        std::slice::from_ref(&src_arc),
         &mut [out_arc.clone()],
         &[],
         &OpParams::None,
@@ -981,7 +981,7 @@ fn silu_elementwise_f32_through_binding_table() {
 
     let xs = [-2.0_f32, -0.5, 0.0, 0.5, 2.0];
     let src = build_storage_cuda(&dev, &xs);
-    let out_bytes = CudaStorageBytes::alloc(&dev, (xs.len() * 4) as usize).expect("out alloc");
+    let out_bytes = CudaStorageBytes::alloc(&dev, xs.len() * 4).expect("out alloc");
     let out = Storage::new(BackendStorage::Cuda(out_bytes), DType::F32);
 
     let src_arc = Arc::new(RwLock::new(src));
@@ -996,7 +996,7 @@ fn silu_elementwise_f32_through_binding_table() {
         .expect("lookup (SiluElementwise, F32, Cuda)");
 
     kernel(
-        &[src_arc.clone()],
+        std::slice::from_ref(&src_arc),
         &mut [out_arc.clone()],
         &[],
         &OpParams::None,
@@ -1028,7 +1028,7 @@ fn gelu_elementwise_f32_through_binding_table() {
 
     let xs = [-2.0_f32, -0.5, 0.0, 0.5, 2.0];
     let src = build_storage_cuda(&dev, &xs);
-    let out_bytes = CudaStorageBytes::alloc(&dev, (xs.len() * 4) as usize).expect("out alloc");
+    let out_bytes = CudaStorageBytes::alloc(&dev, xs.len() * 4).expect("out alloc");
     let out = Storage::new(BackendStorage::Cuda(out_bytes), DType::F32);
 
     let src_arc = Arc::new(RwLock::new(src));
@@ -1043,7 +1043,7 @@ fn gelu_elementwise_f32_through_binding_table() {
         .expect("lookup (GeluElementwise, F32, Cuda)");
 
     kernel(
-        &[src_arc.clone()],
+        std::slice::from_ref(&src_arc),
         &mut [out_arc.clone()],
         &[],
         &OpParams::None,
@@ -1057,7 +1057,7 @@ fn gelu_elementwise_f32_through_binding_table() {
     let host = c.to_cpu_bytes().expect("d2h");
     let host_f32: &[f32] = bytemuck::cast_slice(&host);
     // tanh approximation: 0.5 * x * (1 + tanh(sqrt(2/pi) * (x + 0.044715 * x^3)))
-    const COEFF: f32 = 0.797_884_56;
+    const COEFF: f32 = 0.797_884_6;
     let expected: Vec<f32> = xs
         .iter()
         .map(|&x| 0.5 * x * (1.0 + (COEFF * (x + 0.044_715 * x * x * x)).tanh()))
@@ -1080,7 +1080,7 @@ fn step_elementwise_f32_through_binding_table() {
 
     let xs = [-2.0_f32, -0.5, 0.0, 0.5, 2.0];
     let src = build_storage_cuda(&dev, &xs);
-    let out_bytes = CudaStorageBytes::alloc(&dev, (xs.len() * 4) as usize).expect("out alloc");
+    let out_bytes = CudaStorageBytes::alloc(&dev, xs.len() * 4).expect("out alloc");
     let out = Storage::new(BackendStorage::Cuda(out_bytes), DType::F32);
 
     let src_arc = Arc::new(RwLock::new(src));
@@ -1095,7 +1095,7 @@ fn step_elementwise_f32_through_binding_table() {
         .expect("lookup (StepElementwise, F32, Cuda)");
 
     kernel(
-        &[src_arc.clone()],
+        std::slice::from_ref(&src_arc),
         &mut [out_arc.clone()],
         &[],
         &OpParams::None,
@@ -1152,7 +1152,7 @@ fn sum_reduce_f32_through_binding_table() {
     let layouts = vec![in_layout, out_layout];
 
     kernel(
-        &[src_arc.clone()],
+        std::slice::from_ref(&src_arc),
         &mut [out_arc.clone()],
         &layouts,
         &params,
@@ -1206,7 +1206,7 @@ fn max_reduce_f32_through_binding_table() {
     let layouts = vec![in_layout, out_layout];
 
     kernel(
-        &[src_arc.clone()],
+        std::slice::from_ref(&src_arc),
         &mut [out_arc.clone()],
         &layouts,
         &params,
@@ -1260,7 +1260,7 @@ fn min_reduce_f32_through_binding_table() {
     let layouts = vec![in_layout, out_layout];
 
     kernel(
-        &[src_arc.clone()],
+        std::slice::from_ref(&src_arc),
         &mut [out_arc.clone()],
         &layouts,
         &params,
@@ -1318,7 +1318,7 @@ fn mean_reduce_f32_through_binding_table() {
     let layouts = vec![in_layout, out_layout];
 
     kernel(
-        &[src_arc.clone()],
+        std::slice::from_ref(&src_arc),
         &mut [out_arc.clone()],
         &layouts,
         &params,
@@ -1842,7 +1842,7 @@ fn affine_f32_through_binding_table() {
 
     let xs = [1.0_f32, 2.0, 3.0, 4.0];
     let src = build_storage_cuda(&dev, &xs);
-    let out_bytes = CudaStorageBytes::alloc(&dev, (xs.len() * 4) as usize).expect("out alloc");
+    let out_bytes = CudaStorageBytes::alloc(&dev, xs.len() * 4).expect("out alloc");
     let out = Storage::new(BackendStorage::Cuda(out_bytes), DType::F32);
 
     let src_arc = Arc::new(RwLock::new(src));
@@ -1857,7 +1857,13 @@ fn affine_f32_through_binding_table() {
         add: 10.0,
     };
 
-    kernel(&[src_arc.clone()], &mut [out_arc.clone()], &[], &params).expect("kernel call");
+    kernel(
+        std::slice::from_ref(&src_arc),
+        &mut [out_arc.clone()],
+        &[],
+        &params,
+    )
+    .expect("kernel call");
 
     let result_storage = out_arc.read().unwrap();
     let BackendStorage::Cuda(c) = &result_storage.inner else {
@@ -1921,7 +1927,7 @@ fn run_cast(
         .lookup(OpKind::Cast, &[src_dt, dst_dt], BackendId::Cuda)
         .unwrap_or_else(|e| panic!("lookup (Cast, [{src_dt:?}, {dst_dt:?}], Cuda): {e:?}"));
     kernel(
-        &[src_arc.clone()],
+        std::slice::from_ref(&src_arc),
         &mut [out_arc.clone()],
         &[],
         &OpParams::Cast,
@@ -2148,7 +2154,7 @@ fn reduce_sum_to_f32_through_binding_table() {
     let layouts = vec![in_layout, out_layout];
 
     kernel(
-        &[src_arc.clone()],
+        std::slice::from_ref(&src_arc),
         &mut [out_arc.clone()],
         &layouts,
         &params,
@@ -2203,7 +2209,7 @@ fn reduce_max_to_f32_through_binding_table() {
     let layouts = vec![in_layout, out_layout];
 
     kernel(
-        &[src_arc.clone()],
+        std::slice::from_ref(&src_arc),
         &mut [out_arc.clone()],
         &layouts,
         &params,
@@ -2426,7 +2432,7 @@ fn clamp_elementwise_f32_through_binding_table() {
     let layouts = vec![in_layout, out_layout];
 
     kernel(
-        &[src_arc.clone()],
+        std::slice::from_ref(&src_arc),
         &mut [out_arc.clone()],
         &layouts,
         &params,
@@ -2481,7 +2487,7 @@ fn powi_elementwise_f32_through_binding_table() {
     let layouts = vec![in_layout, out_layout];
 
     kernel(
-        &[src_arc.clone()],
+        std::slice::from_ref(&src_arc),
         &mut [out_arc.clone()],
         &layouts,
         &params,
@@ -2626,7 +2632,7 @@ fn argmax_dim_f32_through_binding_table() {
     let layouts = vec![in_layout, out_layout];
 
     kernel(
-        &[src_arc.clone()],
+        std::slice::from_ref(&src_arc),
         &mut [out_arc.clone()],
         &layouts,
         &params,
@@ -2681,7 +2687,7 @@ fn argmin_dim_f32_through_binding_table() {
     let layouts = vec![in_layout, out_layout];
 
     kernel(
-        &[src_arc.clone()],
+        std::slice::from_ref(&src_arc),
         &mut [out_arc.clone()],
         &layouts,
         &params,
@@ -2724,7 +2730,7 @@ fn run_unary_f32(op: OpKind, xs: &[f32]) -> Vec<f32> {
         .unwrap_or_else(|e| panic!("lookup ({op:?}, F32, Cuda): {e:?}"));
 
     kernel(
-        &[src_arc.clone()],
+        std::slice::from_ref(&src_arc),
         &mut [out_arc.clone()],
         &[],
         &OpParams::None,
@@ -2846,11 +2852,11 @@ fn erf_elementwise_f32_through_binding_table() {
     // Reference values (Abramowitz & Stegun / mpmath, f32-rounded).
     let expected = [
         0.0_f32,
-        0.520_499_88,
-        0.842_700_79,
-        -0.842_700_79,
-        0.995_322_27,
-        -0.995_322_27,
+        0.520_499_9,
+        0.842_700_8,
+        -0.842_700_8,
+        0.995_322_3,
+        -0.995_322_3,
     ];
     assert_close(&got, &expected, 1e-6);
 }
@@ -2982,7 +2988,7 @@ fn cuda_relu_propagates_nan_bf16() {
         .expect("lookup (ReluElementwise, BF16, Cuda)");
 
     kernel(
-        &[src_arc.clone()],
+        std::slice::from_ref(&src_arc),
         &mut [out_arc.clone()],
         &[],
         &OpParams::None,
@@ -3023,22 +3029,20 @@ fn cuda_maximum_minimum_propagate_nan_f32() {
     let rhs = [1.0_f32, f32::NAN, f32::NAN, 4.0, -5.0];
 
     let max_got = run_binary_f32(OpKind::MaximumElementwise, &lhs, &rhs);
-    for i in 0..3 {
+    for (i, got) in max_got.iter().enumerate().take(3) {
         assert!(
-            max_got[i].is_nan(),
-            "maximum[{i}] must be NaN (either-operand propagation); got {}",
-            max_got[i],
+            got.is_nan(),
+            "maximum[{i}] must be NaN (either-operand propagation); got {got}",
         );
     }
     assert_eq!(max_got[3], 4.0, "maximum(1, 4)");
     assert_eq!(max_got[4], -3.0, "maximum(-3, -5)");
 
     let min_got = run_binary_f32(OpKind::MinimumElementwise, &lhs, &rhs);
-    for i in 0..3 {
+    for (i, got) in min_got.iter().enumerate().take(3) {
         assert!(
-            min_got[i].is_nan(),
-            "minimum[{i}] must be NaN (either-operand propagation); got {}",
-            min_got[i],
+            got.is_nan(),
+            "minimum[{i}] must be NaN (either-operand propagation); got {got}",
         );
     }
     assert_eq!(min_got[3], 1.0, "minimum(1, 4)");

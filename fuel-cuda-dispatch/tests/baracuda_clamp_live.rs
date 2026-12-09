@@ -84,7 +84,7 @@ fn run_clamp<T: bytemuck::Pod>(
     let kernel = pick_alt(table, OpKind::ClampElementwise, &[dt, dt], expected);
     let layout = Layout::contiguous(Shape::from_dims(&[input.len()]));
     kernel(
-        &[src_arc.clone()],
+        std::slice::from_ref(&src_arc),
         &mut [out_arc.clone()],
         &[layout.clone(), layout],
         &OpParams::Clamp { min, max },

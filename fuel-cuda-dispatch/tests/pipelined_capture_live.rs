@@ -233,7 +233,9 @@ fn capture_decode_matmul_replays_bit_exact_cuda() {
         };
         c.to_cpu_bytes()
             .unwrap()
-            .chunks_exact(4)
+            .as_chunks::<4>()
+            .0
+            .iter()
             .map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]]))
             .collect()
     };
@@ -321,7 +323,9 @@ fn capture_decode_affine_replays_bit_exact_cuda() {
         };
         c.to_cpu_bytes()
             .unwrap()
-            .chunks_exact(4)
+            .as_chunks::<4>()
+            .0
+            .iter()
             .map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]]))
             .collect()
     };
@@ -413,7 +417,9 @@ fn capture_decode_index_select_replays_bit_exact_cuda() {
         };
         c.to_cpu_bytes()
             .unwrap()
-            .chunks_exact(4)
+            .as_chunks::<4>()
+            .0
+            .iter()
             .map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]]))
             .collect()
     };
