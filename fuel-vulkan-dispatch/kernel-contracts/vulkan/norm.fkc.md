@@ -305,25 +305,24 @@ determinism: nondeterministic
 
 ---
 
-## layer_norm_last_dim  (layer norm along the last dim; f16/bf16/f64; contiguous)
+## layer_norm_last_dim_f16  (layer norm along the last dim; f16; contiguous)
 
-Layer normalization along the last dim: per-row mean + variance (two reductions), then per-element
-normalize. Three per-dtype wrappers (`norm::layer_norm_{f16,bf16,f64}`); this section fans
-the BASE `entry_point` over `[F16, BF16, F64]`. Dispatch key `(LayerNormLastDim, [T, T], Vulkan)`.
+Layer normalization along the last dim for f16 (`norm::layer_norm_f16`), in its own section because it carries
+its own measured accuracy claim. Dispatch key `(LayerNormLastDim, [F16, F16], Vulkan)`.
 
 ```fkc
-kernel: layer_norm_last_dim
+kernel: layer_norm_last_dim_f16
 op_kind: LayerNormLastDim
 blurb: "Layer norm along the last dim (per-row mean + variance, then normalize); f32/f16/bf16/f64; subgroup-tree reduction; contiguous-only binding."
 backend: Vulkan
 kernel_source: "vulkan-slang"
-entry_point: "fuel_vulkan_backend::fkc::layer_norm_last_dim"   # BASE symbol; fans <base>_<suffix>
+entry_point: "fuel_vulkan_backend::fkc::layer_norm_last_dim_f16"
 kernel_revision_hash: auto
 
 accept:
   inputs:
     - name: input
-      dtypes: [F16, BF16, F64]
+      dtypes: [F16]
       layout: { contiguous: required, strided: rejected, broadcast_stride0: rejected, start_offset: rejected, reverse_strides: rejected }
       rank: any
       shape_constraint: "layer norm over the last dim (per-row)"
@@ -357,8 +356,130 @@ cost:
 precision:
   bit_stable_on_same_hardware: false
   max_ulp: ~
-  max_relative: ~
-  max_absolute: ~
+  max_relative: 0.001                 # MEASURED (GAP-424): see the ledger evidence
+  max_absolute: ~                 # relative only: the f16 output step grows with the output; not evidence about other inputs or GPUs
+  audited: true
+  notes: "per-row mean + variance reductions (subgroup-tree) then normalize; f16/bf16 accumulate in f32; FADD order scheduler-dependent; NOT bit-stable."
+
+determinism: nondeterministic
+```
+
+---
+
+## layer_norm_last_dim_bf16  (layer norm along the last dim; bf16; contiguous)
+
+Layer normalization along the last dim for bf16 (`norm::layer_norm_bf16`), in its own section because it carries
+its own measured accuracy claim. Dispatch key `(LayerNormLastDim, [BF16, BF16], Vulkan)`.
+
+```fkc
+kernel: layer_norm_last_dim_bf16
+op_kind: LayerNormLastDim
+blurb: "Layer norm along the last dim (per-row mean + variance, then normalize); f32/f16/bf16/f64; subgroup-tree reduction; contiguous-only binding."
+backend: Vulkan
+kernel_source: "vulkan-slang"
+entry_point: "fuel_vulkan_backend::fkc::layer_norm_last_dim_bf16"
+kernel_revision_hash: auto
+
+accept:
+  inputs:
+    - name: input
+      dtypes: [BF16]
+      layout: { contiguous: required, strided: rejected, broadcast_stride0: rejected, start_offset: rejected, reverse_strides: rejected }
+      rank: any
+      shape_constraint: "layer norm over the last dim (per-row)"
+  op_params:
+    variant: NormLastDim          # OpParams::NormLastDim (primitive namespace; §3.7)
+    fields:
+      eps: { kind: f64, note: "numerical-stability epsilon" }
+
+return:
+  outputs:
+    - name: out
+      dtype_rule: passthrough(input)       # key [T, T]
+      shape_rule: same_as(input)
+      layout_guarantee: contiguous
+      aliasing: none
+
+caps:
+  awkward_layout_strategy: requires_contiguous
+  fast_paths:
+    - { when: "all_inputs_contiguous", class: reduction }
+  in_place: false
+  alignment_bytes: 16
+  access_granularity_bits: 32
+
+cost:
+  provenance: judge_measured
+  class: reduction
+  flops: "6 * n"
+  bytes_moved: "2 * n * dtype_bytes"
+
+precision:
+  bit_stable_on_same_hardware: false
+  max_ulp: ~
+  max_relative: 0.01                 # MEASURED (GAP-424): see the ledger evidence
+  max_absolute: ~                 # relative only, and above the default placement bound: bf16 has 8 significand bits; not evidence about other inputs or GPUs
+  audited: true
+  notes: "per-row mean + variance reductions (subgroup-tree) then normalize; f16/bf16 accumulate in f32; FADD order scheduler-dependent; NOT bit-stable."
+
+determinism: nondeterministic
+```
+
+---
+
+## layer_norm_last_dim_f64  (layer norm along the last dim; f64; contiguous)
+
+Layer normalization along the last dim for f64 (`norm::layer_norm_f64`), in its own section because it carries
+its own measured accuracy claim. Dispatch key `(LayerNormLastDim, [F64, F64], Vulkan)`.
+
+```fkc
+kernel: layer_norm_last_dim_f64
+op_kind: LayerNormLastDim
+blurb: "Layer norm along the last dim (per-row mean + variance, then normalize); f32/f16/bf16/f64; subgroup-tree reduction; contiguous-only binding."
+backend: Vulkan
+kernel_source: "vulkan-slang"
+entry_point: "fuel_vulkan_backend::fkc::layer_norm_last_dim_f64"
+kernel_revision_hash: auto
+
+accept:
+  inputs:
+    - name: input
+      dtypes: [F64]
+      layout: { contiguous: required, strided: rejected, broadcast_stride0: rejected, start_offset: rejected, reverse_strides: rejected }
+      rank: any
+      shape_constraint: "layer norm over the last dim (per-row)"
+  op_params:
+    variant: NormLastDim          # OpParams::NormLastDim (primitive namespace; §3.7)
+    fields:
+      eps: { kind: f64, note: "numerical-stability epsilon" }
+
+return:
+  outputs:
+    - name: out
+      dtype_rule: passthrough(input)       # key [T, T]
+      shape_rule: same_as(input)
+      layout_guarantee: contiguous
+      aliasing: none
+
+caps:
+  awkward_layout_strategy: requires_contiguous
+  fast_paths:
+    - { when: "all_inputs_contiguous", class: reduction }
+  in_place: false
+  alignment_bytes: 16
+  access_granularity_bits: 32
+
+cost:
+  provenance: judge_measured
+  class: reduction
+  flops: "6 * n"
+  bytes_moved: "2 * n * dtype_bytes"
+
+precision:
+  bit_stable_on_same_hardware: false
+  max_ulp: ~
+  max_relative: 0.00001                 # MEASURED (GAP-424): see the ledger evidence
+  max_absolute: 0.00001                 # uniform [-2, 2) inputs; not evidence about other inputs or GPUs
   audited: true
   notes: "per-row mean + variance reductions (subgroup-tree) then normalize; f16/bf16 accumulate in f32; FADD order scheduler-dependent; NOT bit-stable."
 

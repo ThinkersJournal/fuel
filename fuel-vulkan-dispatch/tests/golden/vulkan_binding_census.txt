@@ -112,10 +112,10 @@ IndexSelect [BF16, U32, BF16] Vulkan src=vulkan-slang generic=false rev=61bd4b43
 IndexSelect [F16, U32, F16] Vulkan src=vulkan-slang generic=false rev=61bd4b43d56494f2
 IndexSelect [F32, U32, F32] Vulkan src=vulkan-slang generic=false rev=61bd4b43d56494f2
 IndexSelect [F64, U32, F64] Vulkan src=vulkan-slang generic=false rev=61bd4b43d56494f2
-LayerNormLastDim [BF16, BF16] Vulkan src=vulkan-slang generic=false rev=9e86c87d748c081c
-LayerNormLastDim [F16, F16] Vulkan src=vulkan-slang generic=false rev=9e86c87d748c081c
+LayerNormLastDim [BF16, BF16] Vulkan src=vulkan-slang generic=false rev=364bc548bc29385b
+LayerNormLastDim [F16, F16] Vulkan src=vulkan-slang generic=false rev=673292a8ba9b082b
 LayerNormLastDim [F32, F32] Vulkan src=vulkan-slang generic=false rev=2277644a5c351721
-LayerNormLastDim [F64, F64] Vulkan src=vulkan-slang generic=false rev=9e86c87d748c081c
+LayerNormLastDim [F64, F64] Vulkan src=vulkan-slang generic=false rev=3203c351cd3a2fe6
 LayerNormLastDimBackward [BF16, BF16, BF16] Vulkan src=vulkan-slang generic=false rev=5d74385b65b37c39
 LayerNormLastDimBackward [F16, F16, F16] Vulkan src=vulkan-slang generic=false rev=5d74385b65b37c39
 LayerNormLastDimBackward [F32, F32, F32] Vulkan src=vulkan-slang generic=false rev=5d74385b65b37c39
