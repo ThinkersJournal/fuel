@@ -48,7 +48,7 @@
 //! decode surface; one fat trait meant a model had to arrive with paged AND
 //! batched decode before plain contiguous decode worked at all.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use fuel_ir::{DType, Error};
@@ -1602,6 +1602,8 @@ pub struct PagedSessionScheduler<'m, M: PagedDecodeModel> {
     prefix_tags: HashMap<PrefixId, ReuseTag>,
     /// Row 152: loaded adapter views. `None` marks an unloaded id, which is never reused.
     adapters: HashMap<AdapterId, Option<Arc<M>>>,
+    /// Ids that tagged an admission while not loaded: their K/V came from the base model.
+    record_only: HashSet<AdapterId>,
 }
 
 /// The order in which a [`PagedSessionScheduler`] visits the sessions that are
@@ -1678,6 +1680,8 @@ pub struct PagedSessionInfo {
 /// tag out of another. For an id given to
 /// [`load_adapter`](PagedSessionScheduler::load_adapter) it also runs the session on that view
 /// (row 152); for any other id it only records what the consumer states.
+/// A never-loaded id is record-only: its session decodes on the base model, and the id can
+/// not be loaded afterwards.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct AdapterId(pub u64);
 
@@ -1843,6 +1847,7 @@ impl<'m, M: PagedDecodeModel> PagedSessionScheduler<'m, M> {
             next_id: 0,
             prefix_tags: HashMap::new(),
             adapters: HashMap::new(),
+            record_only: HashSet::new(),
             plan: PagedDecodePlan::PlanOnce,
             prefill_chunk: 0,
             counters: PagedCounters::default(),
@@ -2023,10 +2028,11 @@ impl<'m, M: PagedDecodeModel> PagedSessionScheduler<'m, M> {
     /// Make `view` (the model with an adapter applied) selectable as `adapter` (row 152).
     /// The view must have its own model instance identity and the base model's KV geometry.
     /// An id names one set of weights for the scheduler's lifetime: cached K/V is keyed on it,
-    /// so a loaded or previously unloaded id is refused.
+    /// so a loaded or previously unloaded id is refused, as is one that already tagged an
+    /// admission before it was loaded.
     pub fn load_adapter(&mut self, adapter: AdapterId, view: Arc<M>) -> fuel::Result<()> {
         let refuse = |why: &str| Error::Msg(format!("load_adapter: {adapter:?} {why}")).bt();
-        if self.adapters.contains_key(&adapter) {
+        if self.adapters.contains_key(&adapter) || self.record_only.contains(&adapter) {
             return Err(refuse("was already used; take a new id"));
         }
         let dims = ModelDims::from_model(&*view)?;
@@ -2088,14 +2094,19 @@ impl<'m, M: PagedDecodeModel> PagedSessionScheduler<'m, M> {
     }
 
     /// The view a session tagged `tag` runs on. An unloaded adapter is refused rather than
-    /// served by the base model.
-    fn view_for(&self, tag: &ReuseTag) -> fuel::Result<Option<Arc<M>>> {
+    /// served by the base model. An id never loaded is record-only: the session runs on the
+    /// base model, and the id can no longer be loaded.
+    fn view_for(&mut self, tag: &ReuseTag) -> fuel::Result<Option<Arc<M>>> {
         match tag.adapter.map(|a| (a, self.adapters.get(&a))) {
             Some((adapter, Some(None))) => {
                 Err(Error::Msg(format!("adapter {adapter:?} was unloaded")).bt())
             }
             Some((_, Some(view))) => Ok(view.clone()),
-            _ => Ok(None),
+            Some((adapter, None)) => {
+                self.record_only.insert(adapter);
+                Ok(None)
+            }
+            None => Ok(None),
         }
     }
 
