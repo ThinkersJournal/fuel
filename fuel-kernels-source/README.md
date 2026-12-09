@@ -7,7 +7,7 @@ Part of the [Fuel](https://github.com/ThinkersJournal/fuel) workspace: a DAG-fir
 ## Rebuilding and checking a GLSL kernel
 
 One command per kernel, from the repo root: `VULKAN_SDK=<sdk> bash fuel-kernels-source/kernels/compile.sh <name>.glsl`
-(writes `fuel-vulkan-kernels/spv/<name>.spv`). Pinned toolchain: `glslangValidator` 16.2.0 (Vulkan SDK 1.4.350.0),
+(writes `fuel-vulkan-kernels/spv/<name>.spv`). A name listed in `kernels/shared.txt` is read from the pinned `vulkane-kernels-source` crate. Pinned toolchain: `glslangValidator` 16.2.0 (Vulkan SDK 1.4.350.0),
 `-V -S comp --target-env vulkan1.1`. The output is byte-reproducible with that version: rebuilding the committed
 `qmatvec_q5_k.glsl` and `matvec.glsl` leaves `git status` clean. Check: rebuild, then `git diff --exit-code fuel-vulkan-kernels/spv`.
 

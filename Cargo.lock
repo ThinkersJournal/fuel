@@ -2181,6 +2181,7 @@ name = "fuel-kernels-source"
 version = "0.87.0"
 dependencies = [
  "fuel-quantized",
+ "vulkane-kernels-source",
 ]
 
 [[package]]
@@ -6452,6 +6453,12 @@ dependencies = [
  "ureq",
  "vulkan_gen",
 ]
+
+[[package]]
+name = "vulkane-kernels-source"
+version = "0.43.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f721da03138a2f9cb1617ae5b05c136420b7806b9534b2d8b4cc5a849b961baf"
 
 [[package]]
 name = "walkdir"

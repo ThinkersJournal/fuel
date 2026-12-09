@@ -16,8 +16,9 @@
 //! ## Layout
 //!
 //! - The Slang sources are no longer here: they moved to the published
-//!   `fishstringer-kernels-source` crate (0.46.0; ROADMAP row 143 covers
-//!   the `.glsl` files next).
+//!   `fishstringer-kernels-source` crate (0.46.0).
+//! - The GLSL files listed in `kernels/shared.txt` live in the published
+//!   `vulkane-kernels-source` crate (ROADMAP row 143).
 //! - `kernels/*.wgsl` — legacy WGSL sources (being hand-ported to
 //!   Slang; see todo list).
 //! - `kernels/*.glsl` — legacy GLSL sources (kept for the few kernels
