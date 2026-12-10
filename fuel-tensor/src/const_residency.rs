@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 //! Device-resident weight storages kept by the identity of the host array they were built from
-//! (ROADMAP row 172).
+//! (ROADMAP row 172). The CPU device uses it too, so its contexts share one copy of each weight.
 //!
 //! A prefill (`forward_with_kv_context`) builds a fresh graph on every call, so every weight `Const`
 //! is a new node with a new `NodeId` and a `NodeId`-keyed cache can never hit. What does not change is
@@ -16,7 +16,7 @@
 //! `None`) and is never registered, so per-token data cannot accumulate here.
 //!
 //! Budget: the registry holds at most a byte cap (set by the device before every seeding: a stated
-//! share of the device's memory, see `inference_context`); past it the least recently used entries
+//! share of the device's memory, none on the CPU, see `inference_context`); past it the least recently used entries
 //! are evicted, and a weight larger than the whole cap is served to the one realize that uploaded it
 //! but never retained. A device that cannot report its memory gets no residency at all.
 //!
