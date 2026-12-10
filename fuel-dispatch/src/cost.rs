@@ -924,6 +924,35 @@ pub fn cost_qmatmul_primitive_cpu(
     }
 }
 
+/// Cost for `IndexedMatMul`: `m` rows, each against one weight of the stack,
+/// so the stack size (`rhs_batch_dims` / `batch_count`) adds no work. Reads
+/// `OpParams::Matmul` (dense stack) or `OpParams::QMatMul` (quantized stack,
+/// weights counted at half a byte each).
+pub fn cost_indexed_matmul_primitive(
+    _shapes: &[Shape],
+    dtypes: &[DType],
+    params: &OpParams,
+    _caps: &BackendCapabilities,
+) -> CostEstimate {
+    let dsize = dtypes.first().map(|d| dtype_bytes(*d)).unwrap_or(4);
+    let (m, n, k, weight_bytes) = match params {
+        OpParams::Matmul { m, n, k, .. } => {
+            let (m, n, k) = (*m as u64, *n as u64, *k as u64);
+            (m, n, k, n * k * dsize)
+        }
+        OpParams::QMatMul { m, n, k, .. } => {
+            let (m, n, k) = (*m as u64, *n as u64, *k as u64);
+            (m, n, k, n * k / 2)
+        }
+        _ => return CostEstimate::default(),
+    };
+    CostEstimate {
+        flops: 2 * m * n * k,
+        bytes_moved: m * ((k + n) * dsize + weight_bytes + 4),
+        kernel_overhead_ns: 100,
+    }
+}
+
 /// Cost for `ReduceMaxToBackward` — 5-pass kernel (max recompute +
 /// tie-mask + count + scale + gate).
 pub fn cost_reduce_max_to_backward_primitive_cpu(
@@ -996,6 +1025,7 @@ pub fn default_cost_for_op_kind(op: OpKind) -> CostFn {
         MatMul => cost_matmul_cpu,
         FusedLinear => cost_fused_linear_primitive_cpu,
         QMatMul => cost_qmatmul_primitive_cpu,
+        IndexedMatMul => cost_indexed_matmul_primitive,
 
         // Convolutions.
         Conv2D => cost_conv2d_primitive_cpu,

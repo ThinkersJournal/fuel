@@ -1,7 +1,8 @@
 # Row 180: run only the selected experts
 
-Status: steps 1 to 3 done on the CPU, checked on tiny models only. Steps 4 and 5
-not started.
+Status: steps 1 to 3 done on the CPU, checked on tiny models only. Step 4 done:
+the three Vulkan kernels agree with a host reference on random weights (one
+Vulkan device). Step 5 not started.
 
 ## Problem
 

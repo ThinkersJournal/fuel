@@ -52,3 +52,5 @@ Device result: tests/vulkan_flash_attn_nan_rows_live.rs on the RTX 4070 and the 
 ADDED 2026-12-08 (GAP-424): compare_float.spv, from fuel-kernels-source/kernels/compare_float.glsl, same compiler flags as compare_f32.spv below, spirv-val ok.
 
 ADDED 2026-12-08 (GAP-424): compare_f32.spv, from fuel-kernels-source/kernels/compare_f32.glsl (not one of the 27 above), glslangValidator -V -S comp --target-env vulkan1.1 (Vulkan SDK 1.4.350.0), spirv-val ok.
+
+ADDED 2026-12-10 (row 180): indexed_matvec_f32.spv, indexed_qmatvec_q4_k.spv, indexed_qmatvec_q6_k.spv, from the GLSL files of the same names in fuel-kernels-source/kernels/, compile.sh glsl branch (--target-env vulkan1.1, Vulkan SDK glslangValidator).

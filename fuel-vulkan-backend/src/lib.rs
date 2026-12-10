@@ -6040,6 +6040,138 @@ impl VulkanBackend {
         Ok(())
     }
 
+    /// IndexedMatMul (ROADMAP row 180): `out[r] = a[r] @ w[ids[r]]`, `a` `[rows, k]` F32, `ids`
+    /// `[rows]` U32, `w` a stack of `stack` weights. One dispatch of `n x rows` workgroups. A row whose
+    /// id is not below `stack` is written as NaN (a shader cannot return an error).
+    #[allow(clippy::too_many_arguments)]
+    pub fn indexed_matmul_bytes(
+        &self,
+        weights: IndexedWeights,
+        a_f32: &VulkanStorageBytes,
+        ids: &VulkanStorageBytes,
+        w: &VulkanStorageBytes,
+        out: &mut VulkanStorageBytes,
+        rows: usize,
+        stack: usize,
+        k: usize,
+        n: usize,
+    ) -> fuel_ir::Result<()> {
+        let name = weights.kernel_name();
+        let block_elems = weights.block_elements();
+        if !k.is_multiple_of(block_elems) {
+            fuel_ir::bail!("{name}: k ({k}) must be a multiple of {block_elems}");
+        }
+        let too_large =
+            || fuel_ir::Error::Msg(format!("{name}: stack={stack} k={k} n={n} is too large"));
+        let need_w = (k / block_elems)
+            .checked_mul(n)
+            .and_then(|v| v.checked_mul(weights.block_bytes()))
+            .and_then(|v| v.checked_mul(stack))
+            .ok_or_else(too_large)?;
+        // The shaders address the stack with 32-bit offsets.
+        if u32::try_from(need_w).is_err() {
+            return Err(too_large());
+        }
+        if rows == 0 || n == 0 {
+            return Ok(());
+        }
+        let need_a = rows * k * 4;
+        let need_ids = rows * 4;
+        let need_out = rows * n * 4;
+        for (what, have, need) in [
+            ("A", a_f32.len_bytes(), need_a),
+            ("ids", ids.len_bytes(), need_ids),
+            ("W", w.len_bytes(), need_w),
+            ("O", out.len_bytes(), need_out),
+        ] {
+            if have < need {
+                fuel_ir::bail!("{name}: {what} {have} < {need}");
+            }
+        }
+        let evicted = |what: &str| {
+            fuel_ir::Error::Msg(format!("{name}: {what} is host-evicted; fault back first"))
+        };
+        let a_buf = a_f32.buffer_opt().ok_or_else(|| evicted("A"))?;
+        let ids_buf = ids.buffer_opt().ok_or_else(|| evicted("ids"))?;
+        let w_buf = w.buffer_opt().ok_or_else(|| evicted("W"))?;
+        let out_buf = out.buffer_opt().ok_or_else(|| evicted("O"))?;
+        let (pipeline, layout) = match weights {
+            IndexedWeights::F32 => (
+                &self.pipelines.indexed_matvec_f32_pipeline,
+                &self.pipelines.indexed_matvec_f32_layout,
+            ),
+            IndexedWeights::Q4K => (
+                &self.pipelines.indexed_qmatvec_q4_k_pipeline,
+                &self.pipelines.indexed_qmatvec_q4_k_layout,
+            ),
+            IndexedWeights::Q6K => (
+                &self.pipelines.indexed_qmatvec_q6_k_pipeline,
+                &self.pipelines.indexed_qmatvec_q6_k_layout,
+            ),
+        };
+        #[repr(C)]
+        #[derive(Clone, Copy, bytemuck::NoUninit)]
+        struct IndexedParams {
+            n: u32,
+            k: u32,
+            stack: u32,
+            row_base: u32,
+        }
+        // The largest workgroup count every device accepts in one dimension.
+        const MAX_ROWS: usize = 65_535;
+        let w_range = need_w.next_multiple_of(4).min(w.len_bytes());
+        for row_base in (0..rows).step_by(MAX_ROWS) {
+            let p = IndexedParams {
+                n: n as u32,
+                k: k as u32,
+                stack: stack as u32,
+                row_base: row_base as u32,
+            };
+            let (pbuf, pmem) = self.upload_params(&p)?;
+            let desc = self
+                .pipelines
+                .allocate_desc(&self.pipelines.layout_4s1u)
+                .map_err(vk_err)?;
+            desc.write_buffer(0, DescriptorType::STORAGE_BUFFER, a_buf, 0, need_a as u64);
+            desc.write_buffer(
+                1,
+                DescriptorType::STORAGE_BUFFER,
+                ids_buf,
+                0,
+                need_ids as u64,
+            );
+            desc.write_buffer(2, DescriptorType::STORAGE_BUFFER, w_buf, 0, w_range as u64);
+            desc.write_buffer(
+                3,
+                DescriptorType::STORAGE_BUFFER,
+                out_buf,
+                0,
+                need_out as u64,
+            );
+            desc.write_buffer(
+                4,
+                DescriptorType::UNIFORM_BUFFER,
+                &pbuf,
+                0,
+                std::mem::size_of::<IndexedParams>() as u64,
+            );
+            let rb = [a_buf.raw(), ids_buf.raw(), w_buf.raw()];
+            let wb = [out_buf.raw()];
+            self.record_dispatch_batched(
+                name,
+                pipeline,
+                layout,
+                desc,
+                (n as u32, (rows - row_base).min(MAX_ROWS) as u32, 1),
+                vec![(pbuf, pmem)],
+                &rb,
+                &wb,
+            )?;
+        }
+        self.flush_pending()?;
+        Ok(())
+    }
+
     /// Q6_K × F32 matmul over byte-storage (ROADMAP row 119). Every row goes through the fused gemv
     /// (`qmatvec_q6_k`); there is no Q6_K dequantize or tiled kernel on Vulkan, so a prefill with
     /// `m > 1` re-reads the weight once per row. Correct, and the only Vulkan Q6_K path.
@@ -15510,6 +15642,42 @@ mod recycler_depth_tests {
             assert!(d <= prev, "depth rose at 2^{shift}: {d} > {prev}");
             assert!((4..=1024).contains(&d));
             prev = d;
+        }
+    }
+}
+
+/// The weight format of the stack `VulkanBackend::indexed_matmul_bytes` reads.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum IndexedWeights {
+    /// Dense F32, `[stack, k, n]` row-major.
+    F32,
+    /// Q4_K blocks, `stack` weights of `[n, k / 256]` blocks each.
+    Q4K,
+    /// Q6_K blocks, laid out like [`IndexedWeights::Q4K`].
+    Q6K,
+}
+
+impl IndexedWeights {
+    fn kernel_name(self) -> &'static str {
+        match self {
+            IndexedWeights::F32 => "indexed_matvec_f32",
+            IndexedWeights::Q4K => "indexed_qmatvec_q4_k",
+            IndexedWeights::Q6K => "indexed_qmatvec_q6_k",
+        }
+    }
+
+    fn block_elements(self) -> usize {
+        match self {
+            IndexedWeights::F32 => 1,
+            IndexedWeights::Q4K | IndexedWeights::Q6K => 256,
+        }
+    }
+
+    fn block_bytes(self) -> usize {
+        match self {
+            IndexedWeights::F32 => 4,
+            IndexedWeights::Q4K => 144,
+            IndexedWeights::Q6K => 210,
         }
     }
 }

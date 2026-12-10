@@ -300,6 +300,18 @@ pub static EMBEDDED: &[(&str, &[u8])] = &[
     ("qmatvec_q8_0", include_bytes!("../spv/qmatvec_q8_0.spv")),
     ("qmatvec_q6_k", include_bytes!("../spv/qmatvec_q6_k.spv")),
     ("qmatvec_q5_k", include_bytes!("../spv/qmatvec_q5_k.spv")),
+    (
+        "indexed_matvec_f32",
+        include_bytes!("../spv/indexed_matvec_f32.spv"),
+    ),
+    (
+        "indexed_qmatvec_q4_k",
+        include_bytes!("../spv/indexed_qmatvec_q4_k.spv"),
+    ),
+    (
+        "indexed_qmatvec_q6_k",
+        include_bytes!("../spv/indexed_qmatvec_q6_k.spv"),
+    ),
     ("qmatvec_q3_k", include_bytes!("../spv/qmatvec_q3_k.spv")),
     (
         "qmatvec_iq4_nl",
@@ -997,6 +1009,12 @@ pub const QMATVEC_Q8_0: &str = "qmatvec_q8_0";
 pub const QMATVEC_Q6_K: &str = "qmatvec_q6_k";
 /// Fused Q5_K × F32 gemv (ROADMAP row 119). GLSL source: `fuel-kernels-source/kernels/qmatvec_q5_k.glsl`.
 pub const QMATVEC_Q5_K: &str = "qmatvec_q5_k";
+/// F32 gemv over a stack of weights, one picked per row (ROADMAP row 180). GLSL source: `fuel-kernels-source/kernels/indexed_matvec_f32.glsl`.
+pub const INDEXED_MATVEC_F32: &str = "indexed_matvec_f32";
+/// Q4_K x F32 gemv over a stack of weights, one picked per row (ROADMAP row 180). GLSL source: `fuel-kernels-source/kernels/indexed_qmatvec_q4_k.glsl`.
+pub const INDEXED_QMATVEC_Q4_K: &str = "indexed_qmatvec_q4_k";
+/// Q6_K x F32 gemv over a stack of weights, one picked per row (ROADMAP row 180). GLSL source: `fuel-kernels-source/kernels/indexed_qmatvec_q6_k.glsl`.
+pub const INDEXED_QMATVEC_Q6_K: &str = "indexed_qmatvec_q6_k";
 /// Fused Q3_K × F32 gemv (ROADMAP row 119). GLSL source: `fuel-kernels-source/kernels/qmatvec_q3_k.glsl`.
 pub const QMATVEC_Q3_K: &str = "qmatvec_q3_k";
 /// Fused IQ4_NL × F32 gemv (ROADMAP row 119). GLSL source: `fuel-kernels-source/kernels/qmatvec_iq4_nl.glsl`.
