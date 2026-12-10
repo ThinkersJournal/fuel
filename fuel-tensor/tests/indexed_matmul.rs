@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
 //! IndexedMatMul (ROADMAP row 180): `out[r] = a[r] @ w[ids[r]]`.
 
 use fuel_ir::Shape;
