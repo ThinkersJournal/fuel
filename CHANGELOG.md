@@ -3,6 +3,11 @@ This documents the main changes to the `fuel` workspace.
 
 > **0.42.0 is not a `main` version.** It is reserved for a seam-only crates.io release (`fuel-kernel-seam-types` and `fuel-kernel-seam` on `unpopped-vocab` ^0.43.2) cut from the branch `seam-vocab-043`. Versions on `main` go 0.41.x, then 0.43.0 (the vocabulary bump); do not stamp 0.42.0 on `main`.
 
+## v0.89.3 - 2026-12-10 (PM-allocated; not breaking: CUDA lint cleanup and roadmap rows; written by pm-assist from the PR body)
+
+- Clippy fixes for building with CUDA and without `dev-tools`; the removed items are inside private modules.
+- ROADMAP rows 178 to 182 (Laguna).
+
 ## v0.89.2 - 2026-12-09 (PM-allocated; not breaking: CUDA lint cleanup; written by pm-assist from the PR body)
 
 - CUDA: clears the clippy warnings on the CUDA dispatch gate (redundant casts, unused imports, dead helpers, doc indentation; some internal verify items are now gated to the builds that use them). No behaviour change intended.

@@ -121,16 +121,6 @@ pub enum IngestOutcome {
 // are pure so they are unit-tested without a CUDA device.
 // ---------------------------------------------------------------------------
 
-/// Determinism class of a floor op. Consumed by the wiring (Task 8) to pick the
-/// advisory diff's tolerance band (`Exact` vs 2×-widened for transcendentals);
-/// it does NOT gate the verdict (§6.6-0007: kiss-ref never verdicts, any class).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[cfg(feature = "cuda")]
-pub enum OpClass {
-    Exact,
-    Transcendental,
-}
-
 /// Fuel-side summary of a kiss-ref differential (no kiss-ref types cross this
 /// boundary, keeping `classify_floor_verdict` cuda- and dependency-independent).
 #[derive(Debug, Clone)]
@@ -1605,24 +1595,24 @@ fn claimed_op_structural_gate(
     // carries a submitted (elementwise-expressible) decompose. A submitted recipe
     // whose primitive base map differs from Fuel's registered recipe for
     // `claimed` is not the same op; reject before spending any GPU work.
-    if let Some(dec) = &cand.decompose {
-        if !recipe_identity_matches(claimed, dec) {
-            let detail = "submitted recipe's base map differs from Fuel's registered \
-                 recipe for the claimed op — not the same op"
-                .to_string();
-            ledger.upsert(make_record(
-                "recipe_identity",
-                "fail",
-                serde_json::json!({ "detail": detail.clone() }),
-            ));
-            return Err((
-                VerifyVerdict::Fail {
-                    claim: "recipe_identity",
-                    detail,
-                },
-                ledger.records().to_vec(),
-            ));
-        }
+    if let Some(dec) = &cand.decompose
+        && !recipe_identity_matches(claimed, dec)
+    {
+        let detail = "submitted recipe's base map differs from Fuel's registered \
+             recipe for the claimed op — not the same op"
+            .to_string();
+        ledger.upsert(make_record(
+            "recipe_identity",
+            "fail",
+            serde_json::json!({ "detail": detail.clone() }),
+        ));
+        return Err((
+            VerifyVerdict::Fail {
+                claim: "recipe_identity",
+                detail,
+            },
+            ledger.records().to_vec(),
+        ));
     }
 
     // (ii) Probe-arity guard: the registered recipe's `decompose` indexes the
@@ -2238,7 +2228,7 @@ fn verify_candidate_on_probe(
         let transcendental = cand
             .decompose
             .as_ref()
-            .is_some_and(|r| region_contains_transcendental(r));
+            .is_some_and(region_contains_transcendental);
         let widen = |b: Bound| {
             if transcendental {
                 widen_bound_for_transcendental(b)
