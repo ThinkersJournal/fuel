@@ -484,6 +484,16 @@ fn build_probe(family: Family, dtypes: &[DType], seed: u64) -> Option<Probe> {
                 out_seed: None,
             })
         }
+        Family::IndexedMatMul if dtypes == [DType::F32, DType::U32, DType::U32, DType::F32] => {
+            let p = crate::fkc::verify::probe_recipes::indexed_qmatmul_probe(seed)?;
+            Some(Probe {
+                inputs: p.inputs,
+                params: p.params,
+                out_dtype: p.out_dtype,
+                out_shape: p.out_shape,
+                out_seed: p.out_seed,
+            })
+        }
         Family::IndexedMatMul => {
             if dtypes != [DType::F32, DType::U32, DType::F32, DType::F32] {
                 return None;
@@ -2448,7 +2458,8 @@ mod tests {
         // sections, +4 PREDICTED before the run; 629 -> 633 is item 2's 4
         // TopKLastDim sections, +4 PREDICTED; 633 -> 637 is step B's 4 MatMulTopK
         // sections, +4 PREDICTED; 637 -> 645 is the Conv2DEpilogue sections (4 dtypes x no-bias|bias);
-        // 645 -> 646 is row 180's one IndexedMatMul section, f32.)
+        // 645 -> 646 is row 180's one IndexedMatMul section, f32; 646 -> 647 is its
+        // quantized-stack section.)
         //
         // ⚠️ THIS PIN IS NOW A RATCHET RATHER THAN A PROGRESS MARKER, and it
         // still discriminates: a new registration lands in `nothing` until a
@@ -2486,8 +2497,8 @@ mod tests {
         );
         assert_eq!(
             total - nothing,
-            646,
-            "expected all 646 contract-derived entries backed WITHOUT the fill. This table              is built by `register_into`, which does not apply              `fill_unset_cpu_precision` — so this count IS the post-fill-retirement              number for these entries, and a drop means the backing did not actually              move from the fill to contract + record."
+            647,
+            "expected all 647 contract-derived entries backed WITHOUT the fill. This table              is built by `register_into`, which does not apply              `fill_unset_cpu_precision` — so this count IS the post-fill-retirement              number for these entries, and a drop means the backing did not actually              move from the fill to contract + record."
         );
         assert_eq!(
             neither, nothing,

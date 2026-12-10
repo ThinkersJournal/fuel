@@ -1014,6 +1014,31 @@ impl Tensor {
         })
     }
 
+    /// [`Self::indexed_matmul`] over a quantized stack: `weight_bytes` is the
+    /// `U32` block stream of `stack` weights of `[n, k]` each, one after
+    /// another. `Q4_K_M` and `Q6K` are supported.
+    pub fn indexed_qmatmul(
+        &self,
+        ids: &Self,
+        weight_bytes: &Self,
+        quant_type: fuel_graph::QuantType,
+        stack: usize,
+        k: usize,
+        n: usize,
+    ) -> std::result::Result<Self, fuel_ir::Error> {
+        let shape = fuel_graph::registry::indexed_matmul::QuantizedStack {
+            quant_type,
+            stack,
+            k,
+            n,
+        };
+        Ok(Self {
+            inner: self
+                .inner
+                .indexed_qmatmul(&ids.inner, &weight_bytes.inner, shape)?,
+        })
+    }
+
     /// Matmul over a caller-stated split of the contracted axis: slice `i` of
     /// `k_slices` covers `[i*K/s, (i+1)*K/s)` of K, each slice is multiplied
     /// on its own, and the partial products are added in ascending slice

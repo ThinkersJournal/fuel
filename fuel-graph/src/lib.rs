@@ -7947,10 +7947,77 @@ impl NodeHandle {
         let id = self.graph.write().unwrap().push(Node {
             op: Op::Fused(
                 crate::registry::FusedOps::INDEXED_MATMUL,
-                crate::registry::FusedOpParams::IndexedMatMul,
+                crate::registry::FusedOpParams::IndexedMatMul { quantized: None },
             ),
             inputs: vec![self.id, ids.id, weights.id],
             shape: Shape::from_dims(&[rows, n]),
+            dtype: DType::F32,
+        });
+        Ok(Self {
+            graph: self.graph.clone(),
+            id,
+        })
+    }
+
+    /// [`Self::indexed_matmul`] over a quantized stack: `weight_bytes` is the
+    /// flat `U32` block stream of `stack.stack` weights of `[stack.n, stack.k]`
+    /// each, `self` is `[R, k]` F32 and `ids` is `[R]` U32. The output is
+    /// `[R, n]` F32.
+    pub fn indexed_qmatmul(
+        &self,
+        ids: &NodeHandle,
+        weight_bytes: &NodeHandle,
+        stack: crate::registry::indexed_matmul::QuantizedStack,
+    ) -> std::result::Result<NodeHandle, fuel_ir::Error> {
+        use crate::registry::indexed_matmul::QuantizedStack;
+        if !Arc::ptr_eq(&self.graph, &ids.graph) || !Arc::ptr_eq(&self.graph, &weight_bytes.graph) {
+            return Err(fuel_ir::Error::Msg(
+                "indexed_qmatmul: all three operands must live on one graph".into(),
+            )
+            .bt());
+        }
+        let dtypes = [self.dtype(), ids.dtype(), weight_bytes.dtype()];
+        if dtypes != [DType::F32, DType::U32, DType::U32] {
+            return Err(fuel_ir::Error::Msg(format!(
+                "indexed_qmatmul: dtypes must be [F32, U32, U32], got {dtypes:?}"
+            ))
+            .bt());
+        }
+        if !QuantizedStack::FORMATS.contains(&stack.quant_type) {
+            return Err(fuel_ir::Error::Msg(format!(
+                "indexed_qmatmul: no kernel for {:?}; supported: {:?}",
+                stack.quant_type,
+                QuantizedStack::FORMATS,
+            ))
+            .bt());
+        }
+        let (a, i, w) = (self.shape(), ids.shape(), weight_bytes.shape());
+        let rows = match (a.dims(), i.dims()) {
+            (&[rows, k], &[rows_ids]) if rows == rows_ids && k == stack.k => rows,
+            (a, i) => {
+                return Err(fuel_ir::Error::Msg(format!(
+                    "indexed_qmatmul: needs a [R, {}] and ids [R]; got {a:?}, {i:?}",
+                    stack.k,
+                ))
+                .bt());
+            }
+        };
+        if stack.u32_len().map(|len| vec![len]).as_deref() != Some(w.dims()) {
+            return Err(fuel_ir::Error::Msg(format!(
+                "indexed_qmatmul: weight bytes {:?} do not hold {stack:?}",
+                w.dims(),
+            ))
+            .bt());
+        }
+        let id = self.graph.write().unwrap().push(Node {
+            op: Op::Fused(
+                crate::registry::FusedOps::INDEXED_MATMUL,
+                crate::registry::FusedOpParams::IndexedMatMul {
+                    quantized: Some(stack),
+                },
+            ),
+            inputs: vec![self.id, ids.id, weight_bytes.id],
+            shape: Shape::from_dims(&[rows, stack.n]),
             dtype: DType::F32,
         });
         Ok(Self {

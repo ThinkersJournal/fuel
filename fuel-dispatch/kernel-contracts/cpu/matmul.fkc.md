@@ -1005,6 +1005,78 @@ determinism: same_hardware_bitwise
 
 ---
 
+## indexed_qmatmul_f32  (matmul picking a quantized weight per row)
+
+`indexed_matmul_f32` over a stack of Q4_K or Q6_K weights (ROADMAP row 180; `fuel_cpu_backend::byte_kernels::indexed_qmatmul_q4_k_m_f32` and `indexed_qmatmul_q6k_f32`). Reuses `OpParams::QMatMul`: `batch_count` is the stack size and `m` the row count. An id of the stack size or more is an error.
+
+```fkc
+kernel: indexed_qmatmul_f32
+op_kind: IndexedMatMul
+blurb: "Matmul picking a quantized weight per row from a stack (Q4_K, Q6_K); F32; contiguous."
+backend: Cpu
+kernel_source: "portable-cpu"
+entry_point: "fuel_cpu_backend::byte_kernels::indexed_qmatmul_f32"
+kernel_revision_hash: auto
+
+accept:
+  inputs:
+    - name: a
+      dtypes: [F32]
+      layout: { contiguous: required, strided: rejected, broadcast_stride0: rejected, start_offset: rejected, reverse_strides: rejected }
+      rank: "2"
+      shape_constraint: "dim[-1]=k; dim[-2]=m"
+    - name: ids
+      dtypes: [U32]
+      layout: { contiguous: required, strided: rejected, broadcast_stride0: rejected, start_offset: rejected, reverse_strides: rejected }
+      rank: "1"                       # [R]: which weight each row of a uses
+      shape_constraint: "dim[-1]=m"
+    - name: w_q_bytes
+      dtypes: [U32]                   # logical dispatch dtype of the packed block stream
+      layout: { contiguous: required, strided: rejected, broadcast_stride0: rejected, start_offset: rejected, reverse_strides: rejected }
+      rank: "1"
+  op_params:
+    variant: QMatMul
+    fields:
+      quant_type: { kind: QuantType, note: "Q4_K_M or Q6K" }
+      batch_count: { kind: usize, note: "the stack size" }
+      m: { kind: usize, constraint: "== a.dim[0] == ids.dim[0]" }
+      n: { kind: usize, note: "output cols" }
+      k: { kind: usize, constraint: "k % 256 == 0; == a.dim[1]" }
+
+return:
+  outputs:
+    - name: out
+      dtype_rule: passthrough(a)
+      shape_rule: from_params(m, n)
+      layout_guarantee: contiguous
+      aliasing: none
+
+caps:
+  awkward_layout_strategy: requires_contiguous
+  fast_paths:
+    - { when: "all_inputs_contiguous", class: gemm_like }
+  in_place: false
+  alignment_bytes: 64
+  access_granularity_bits: 32
+
+cost:
+  provenance: judge_measured
+  class: gemm_like
+  flops: "2 * m * n * k"
+
+precision:
+  bit_stable_on_same_hardware: true
+  max_ulp: ~
+  max_relative: ~
+  max_absolute: ~
+  audited: true
+  notes: "Each weight row is dequantized to f32 and dotted with the f32 activation row; no activation quantization. An id outside the stack is an error."
+
+determinism: same_hardware_bitwise
+```
+
+---
+
 ## row_scaled_matmul_f32  (matmul * per-row scale, f32)
 
 Matmul with a per-row scale epilogue `out[..b.., i, j] = (Σ_k a[..b.., i, k] * b[..b.., k, j]) * row_scale[..b.., i]` over f32 (ROADMAP row 172 item 1; `fuel_cpu_backend::byte_kernels::row_scaled_matmul_f32`). Three inputs: `a`, `b`, and `row_scale` shaped `[..., M, 1]` (the lhs batch prefix ++ `[M, 1]`). Reuses `OpParams::Matmul` for shape. The dot product is accumulated, stored in the element dtype, then scaled (the decompose's rounding order, so the fused node and its lowering agree). Same GQA-divisible batch contract and contiguous-only layout as `matmul_f32`; planner contiguizes awkward operands first.

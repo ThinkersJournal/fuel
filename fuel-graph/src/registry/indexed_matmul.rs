@@ -5,14 +5,49 @@
 //!
 //! Inputs: `a [R, K]`, `ids [R]` (`U32`), `w [E, K, N]`. Output `[R, N]`.
 //!
-//! Recipe: `Reshape(MatMul(Reshape(a, [R, 1, K]), IndexSelect(w, 0, ids)), [R, N])`.
+//! The stack may instead be quantized block bytes ([`QuantizedStack`]): `w` is
+//! then a flat `U32` tensor holding `E` weights of `[N, K]` blocks one after
+//! another.
+//!
+//! Recipe (dense stack): `Reshape(MatMul(Reshape(a, [R, 1, K]), IndexSelect(w, 0, ids)), [R, N])`.
+//! A quantized stack has no recipe yet, as the K-quant formats of `QMatMul` have
+//! none: `decompose` returns the node unchanged.
 
 use crate::registry::{
     BackwardKind, FusedOpEntry, FusedOpFamily, FusedOpParams, FusedOps, PatternMatch,
     SubgraphPattern,
 };
-use crate::{Graph, Node, NodeId, Op};
+use crate::{Graph, Node, NodeId, Op, QuantType};
 use fuel_ir::{DType, Shape};
+
+/// A quantized stack of weights: `stack` weights of logical shape `[n, k]`, each
+/// `n * k / block_elements` blocks, contiguous in id order.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct QuantizedStack {
+    pub quant_type: QuantType,
+    pub stack: usize,
+    pub k: usize,
+    pub n: usize,
+}
+
+impl QuantizedStack {
+    /// The formats with an indexed kernel.
+    pub const FORMATS: [QuantType; 2] = [QuantType::Q4_K_M, QuantType::Q6K];
+
+    /// Length of the `U32` weight tensor (the byte count rounded up), or `None`
+    /// when `k` is not a whole number of blocks or the size overflows.
+    pub fn u32_len(&self) -> Option<usize> {
+        let block = self.quant_type.elements_per_block();
+        if !self.k.is_multiple_of(block) {
+            return None;
+        }
+        (self.k / block)
+            .checked_mul(self.n)?
+            .checked_mul(self.quant_type.bytes_per_block())?
+            .checked_mul(self.stack)
+            .map(|bytes| bytes.div_ceil(4))
+    }
+}
 
 /// Metadata-side registry entry for IndexedMatMul.
 pub fn entry() -> FusedOpEntry {
@@ -30,11 +65,14 @@ pub fn entry() -> FusedOpEntry {
     }
 }
 
-fn shape_rule(input_shapes: &[Shape], _params: &FusedOpParams) -> Shape {
+fn shape_rule(input_shapes: &[Shape], params: &FusedOpParams) -> Shape {
     debug_assert_eq!(input_shapes.len(), 3, "IndexedMatMul takes (a, ids, w)");
     let a = input_shapes[0].dims();
-    let w = input_shapes[2].dims();
-    Shape::from_dims(&[a[0], w[2]])
+    let n = match params {
+        FusedOpParams::IndexedMatMul { quantized: Some(q) } => q.n,
+        _ => input_shapes[2].dims()[2],
+    };
+    Shape::from_dims(&[a[0], n])
 }
 
 fn dtype_rule(input_dtypes: &[DType], _params: &FusedOpParams) -> DType {
@@ -57,7 +95,7 @@ pub fn operand_extents(
 /// Lower to the primitive recipe. A node that does not have the op's shapes is
 /// returned unchanged (never a panic).
 pub fn decompose(graph: &mut Graph, id: NodeId, params: &FusedOpParams) -> NodeId {
-    if !matches!(params, FusedOpParams::IndexedMatMul) {
+    if !matches!(params, FusedOpParams::IndexedMatMul { quantized: None }) {
         return id;
     }
     let node = graph.node(id);
@@ -135,7 +173,7 @@ pub fn canonical_pattern(graph: &Graph, out_id: NodeId) -> Option<PatternMatch> 
     }
     Some(PatternMatch {
         bindings: vec![(0, a), (1, ids), (2, w)],
-        params: FusedOpParams::IndexedMatMul,
+        params: FusedOpParams::IndexedMatMul { quantized: None },
     })
 }
 
@@ -162,7 +200,8 @@ mod tests {
         let a = node(graph, Op::Const, vec![], &[5, 4], DType::F32);
         let ids = node(graph, Op::Const, vec![], &[5], DType::U32);
         let w = node(graph, Op::Const, vec![], &[3, 4, 2], DType::F32);
-        let op = Op::Fused(FusedOps::INDEXED_MATMUL, FusedOpParams::IndexedMatMul);
+        let params = FusedOpParams::IndexedMatMul { quantized: None };
+        let op = Op::Fused(FusedOps::INDEXED_MATMUL, params);
         let id = node(graph, op, vec![a, ids, w], &[5, 2], DType::F32);
         (id, [a, ids, w])
     }
@@ -171,19 +210,45 @@ mod tests {
     fn decompose_then_pattern_round_trips() {
         let mut g = Graph::new();
         let (id, [a, ids, w]) = fused(&mut g);
-        let root = decompose(&mut g, id, &FusedOpParams::IndexedMatMul);
+        let root = decompose(
+            &mut g,
+            id,
+            &FusedOpParams::IndexedMatMul { quantized: None },
+        );
         assert_ne!(root, id, "the recipe decompose fires");
         assert_eq!(g.node(root).shape.dims(), [5, 2]);
         let m = canonical_pattern(&g, root).expect("the recipe emission re-fuses");
         assert_eq!(m.bindings, vec![(0, a), (1, ids), (2, w)]);
-        assert!(matches!(m.params, FusedOpParams::IndexedMatMul));
+        assert!(matches!(
+            m.params,
+            FusedOpParams::IndexedMatMul { quantized: None }
+        ));
+    }
+
+    #[test]
+    fn a_quantized_stack_has_no_recipe_and_is_left_in_place() {
+        let mut g = Graph::new();
+        let (id, _) = fused(&mut g);
+        let quantized = Some(QuantizedStack {
+            quant_type: QuantType::Q4_K_M,
+            stack: 3,
+            k: 256,
+            n: 2,
+        });
+        let before = g.len();
+        let root = decompose(&mut g, id, &FusedOpParams::IndexedMatMul { quantized });
+        assert_eq!((root, g.len()), (id, before));
     }
 
     #[test]
     fn declines_when_an_inner_node_has_another_consumer() {
         let mut g = Graph::new();
         let (id, _) = fused(&mut g);
-        let root = decompose(&mut g, id, &FusedOpParams::IndexedMatMul);
+        let root = decompose(
+            &mut g,
+            id,
+            &FusedOpParams::IndexedMatMul { quantized: None },
+        );
         let mm = g.node(root).inputs[0];
         node(&mut g, Op::Relu, vec![mm], &[5, 1, 2], DType::F32);
         assert!(canonical_pattern(&g, root).is_none());

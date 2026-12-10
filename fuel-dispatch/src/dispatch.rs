@@ -4500,6 +4500,56 @@ pub(crate) fn indexed_matmul_f32_cpu_wrapper(
     )
 }
 
+/// IndexedMatMul over a quantized stack: inputs `(a [R, K], ids [R], w bytes)`.
+/// `OpParams::QMatMul` carries the format, with the stack size in `batch_count`.
+pub(crate) fn indexed_qmatmul_cpu_wrapper(
+    inputs: &[Arc<RwLock<Storage>>],
+    outputs: &mut [Arc<RwLock<Storage>>],
+    _layouts: &[Layout],
+    params: &OpParams,
+) -> Result<()> {
+    if inputs.len() != 3 || outputs.len() != 1 {
+        return Err(Error::Msg(format!(
+            "indexed_qmatmul wrapper expects 3 inputs (a, ids, w) and 1 output, got {} and {}",
+            inputs.len(),
+            outputs.len(),
+        ))
+        .bt());
+    }
+    let (quant_type, stack, rows, n, k) = match params {
+        OpParams::QMatMul {
+            quant_type,
+            batch_count,
+            m,
+            n,
+            k,
+        } => (*quant_type, *batch_count, *m, *n, *k),
+        other => {
+            return Err(Error::Msg(format!(
+                "indexed_qmatmul wrapper expects OpParams::QMatMul, got {other:?}",
+            ))
+            .bt());
+        }
+    };
+    let a_guard = read_storage(&inputs[0])?;
+    let ids_guard = read_storage(&inputs[1])?;
+    let w_guard = read_storage(&inputs[2])?;
+    let mut out_guard = write_storage(&outputs[0])?;
+    let (a, ids, w) = (
+        cpu_input(&a_guard)?,
+        cpu_input(&ids_guard)?,
+        cpu_input(&w_guard)?,
+    );
+    let out = cpu_output(&mut out_guard)?;
+    use fuel_cpu_backend::byte_kernels as kernels;
+    use fuel_graph::QuantType;
+    match quant_type {
+        QuantType::Q4_K_M => kernels::indexed_qmatmul_q4_k_m_f32(a, ids, w, out, rows, stack, k, n),
+        QuantType::Q6K => kernels::indexed_qmatmul_q6k_f32(a, ids, w, out, rows, stack, k, n),
+        other => Err(Error::Msg(format!("indexed_qmatmul: no CPU kernel for {other:?}",)).bt()),
+    }
+}
+
 // RowScaledMatMul (row 172 item 1): same `(a, b, third, out)` + `OpParams::Matmul`
 // shape as FusedLinear; the third input is the `[..., M, 1]` row scale.
 cpu_fused_linear_wrapper!(

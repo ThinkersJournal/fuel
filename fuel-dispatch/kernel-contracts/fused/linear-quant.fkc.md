@@ -332,6 +332,78 @@ determinism: same_hardware_bitwise
 
 ---
 
+## indexed_qmatmul  (`indexed_matmul` over a stack of quantized weights)
+
+One-line: Matmul picking a quantized weight per row from a stack of GGUF block streams (Q4_K, Q6_K); F32 output.
+
+`FusedOps::INDEXED_MATMUL` with `FusedOpParams::IndexedMatMul { quantized: Some(..) }` (`fuel-graph/src/registry/indexed_matmul.rs`, ROADMAP row 180). Inputs `a` `[R, K]`, `ids` `[R]` (U32) and the U32-typed block bytes of `E` weights of `[N, K]` each, one after another; output `[R, N]`. Row `r` is the `qmatmul` float route over weight `ids[r]`. No `decompose` for the quantized form.
+
+Dispatch key: `(IndexedMatMul, [a, ids, w_q_bytes, out] dtypes, Cpu, "portable-cpu")`; the primitive params are `OpParams::QMatMul` with the stack size in `batch_count`.
+
+```fkc
+kernel: indexed_qmatmul
+fused_op: INDEXED_MATMUL
+blurb: "Matmul picking a quantized weight per row from a stack; Q4_K or Q6_K; F32 output."
+backend: Cpu
+kernel_source: "portable-cpu"
+entry_point: "fuel_dispatch::dispatch::indexed_qmatmul_cpu"
+kernel_revision_hash: auto
+
+accept:
+  inputs:
+    - name: a
+      dtypes: [F32]
+      layout: { contiguous: required, strided: rejected, broadcast_stride0: rejected, start_offset: rejected, reverse_strides: rejected }
+      rank: "2"
+      shape_constraint: "dim[-1]=k; dim[-2]=m"
+    - name: ids
+      dtypes: [U32]
+      layout: { contiguous: required, strided: rejected, broadcast_stride0: rejected, start_offset: rejected, reverse_strides: rejected }
+      rank: "1"                       # [R]: which weight each row of a uses
+      shape_constraint: "dim[-1]=m"
+    - name: w_q_bytes
+      dtypes: [U32]                   # logical dispatch dtype of the packed block stream, as for qmatmul
+      layout: { contiguous: required, strided: rejected, broadcast_stride0: rejected, start_offset: rejected, reverse_strides: rejected }
+      rank: "1"
+  op_params:
+    variant: IndexedMatMul
+
+return:
+  outputs:
+    - name: out
+      dtype_rule: passthrough(a)
+      shape_rule: from_params(m, n)
+      layout_guarantee: contiguous
+      aliasing: none
+
+caps:
+  awkward_layout_strategy: requires_contiguous
+  fast_paths: []
+  in_place: false
+  alignment_bytes: 64
+  access_granularity_bits: 32
+
+cost:
+  provenance: judge_measured
+  class: gemm_like
+  flops: "2 * m * n * k"
+  bytes_moved: "(m * k + m * n) * 4 + m * 4"
+  overhead_ns: ~
+  memory: { device_bytes: 0, host_bytes: "m * n * 4", disk_bytes: 0 }
+
+precision:
+  bit_stable_on_same_hardware: true
+  max_ulp: ~
+  max_relative: ~
+  max_absolute: ~
+  audited: true
+  notes: "Each weight row is dequantized to f32 and dotted with the f32 activation row; no activation quantization. An id outside the stack is an error."
+
+determinism: same_hardware_bitwise
+```
+
+---
+
 ## top_k_last_dim  (top-k values + U32 indices along the last axis)
 
 One-line: The `k` largest values along the last axis and their `U32` indices, bundled `[values ; indices]`; NaN largest, ties lower index.

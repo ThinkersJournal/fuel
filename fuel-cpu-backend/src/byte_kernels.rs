@@ -2054,6 +2054,91 @@ pub fn indexed_matmul_f32(
     Ok(())
 }
 
+macro_rules! indexed_qmatmul_wrapper {
+    ($name:ident, $blk:ty) => {
+        /// [`indexed_matmul_f32`] over a quantized stack of this block format.
+        #[allow(clippy::too_many_arguments)]
+        pub fn $name(
+            a: &CpuStorageBytes,
+            ids: &CpuStorageBytes,
+            w: &CpuStorageBytes,
+            out: &mut CpuStorageBytes,
+            rows: usize,
+            stack: usize,
+            k: usize,
+            n: usize,
+        ) -> Result<()> {
+            indexed_qmatmul_f32::<$blk>(a, ids, w, out, rows, stack, k, n)
+        }
+    };
+}
+
+indexed_qmatmul_wrapper!(indexed_qmatmul_q4_k_m_f32, fuel_quantized::BlockQ4K);
+indexed_qmatmul_wrapper!(indexed_qmatmul_q6k_f32, fuel_quantized::BlockQ6K);
+
+/// [`indexed_matmul_f32`] over a quantized stack: `w` holds `stack` weights of
+/// `[n, k / block]` blocks of `T`, one after another, zero-padded to a whole
+/// `u32`.
+#[allow(clippy::too_many_arguments)]
+fn indexed_qmatmul_f32<T: fuel_quantized::GgmlType>(
+    a: &CpuStorageBytes,
+    ids: &CpuStorageBytes,
+    w: &CpuStorageBytes,
+    out: &mut CpuStorageBytes,
+    rows: usize,
+    stack: usize,
+    k: usize,
+    n: usize,
+) -> Result<()> {
+    const NAME: &str = "indexed_qmatmul";
+    if !k.is_multiple_of(T::BLCK_SIZE) {
+        return Err(Error::Msg(format!(
+            "{NAME}: k={k} must be a multiple of block size {}",
+            T::BLCK_SIZE,
+        )));
+    }
+    let blocks_per_weight = n.saturating_mul(k / T::BLCK_SIZE);
+    let need_w = stack
+        .saturating_mul(blocks_per_weight)
+        .saturating_mul(std::mem::size_of::<T>());
+    let a: &[f32] = a.as_slice()?;
+    let ids: &[u32] = ids.as_slice()?;
+    let out: &mut [f32] = out.as_slice_mut()?;
+    if a.len() != rows * k
+        || ids.len() != rows
+        || w.len_bytes() != need_w.next_multiple_of(4) && w.len_bytes() != need_w
+        || out.len() != rows * n
+    {
+        return Err(Error::Msg(format!(
+            "{NAME}: buffers hold a={} ids={} elements, w={} bytes, out={} elements, which do \
+             not fit rows={rows} stack={stack} k={k} n={n}",
+            a.len(),
+            ids.len(),
+            w.len_bytes(),
+            out.len(),
+        )));
+    }
+    if let Some((row, &id)) = ids
+        .iter()
+        .enumerate()
+        .find(|&(_, &id)| id as usize >= stack)
+    {
+        return Err(Error::Msg(format!(
+            "{NAME}: row {row} picks weight {id} of a stack of {stack}",
+        )));
+    }
+    if n == 0 {
+        return Ok(());
+    }
+    let blocks: &[T] = block_slice_from_bytes::<T>(NAME, &w.bytes()[..need_w])?;
+    for (row, out_row) in out.chunks_exact_mut(n).enumerate() {
+        let weight = &blocks[ids[row] as usize * blocks_per_weight..][..blocks_per_weight];
+        fuel_quantized::matmul::<T>((1, k, n), &a[row * k..][..k], weight, out_row)
+            .map_err(|e| Error::Msg(format!("{NAME}: {e}")).bt())?;
+    }
+    Ok(())
+}
+
 // =============================================================================
 // Rotary position embedding (f32, rotate_half convention)
 // =============================================================================
