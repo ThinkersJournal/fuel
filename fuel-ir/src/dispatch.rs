@@ -563,6 +563,9 @@ pub enum OpKind {
     /// `[..., M, N] = (a @ b) * row_scale`. Reuses `OpParams::Matmul` for shape.
     /// See `FusedOps::ROW_SCALED_MATMUL`.
     RowScaledMatMul,
+    /// `out[r] = a[r] @ w[ids[r]]`. Inputs `(a [R, K], ids [R] U32,
+    /// w [E, K, N])`. See `FusedOps::INDEXED_MATMUL`.
+    IndexedMatMul,
     /// The `k` largest values along the last axis and their `U32` indices
     /// (ROADMAP row 172 item 2). One input `[.., n]`, a bundled two-slot output
     /// `[values .. k ; indices .. k]`; geometry rides in `OpParams::TopKLastDim`.
@@ -712,6 +715,7 @@ impl OpKind {
             OpKind::Nf4Matmul => "nf4_matmul",
             OpKind::AwqMatmul => "awq_matmul",
             OpKind::RowScaledMatMul => "row_scaled_matmul",
+            OpKind::IndexedMatMul => "indexed_matmul",
             OpKind::TopKLastDim => "top_k_last_dim",
             OpKind::MatMulTopK => "matmul_top_k",
             OpKind::Conv2DEpilogue => "conv2d_epilogue",

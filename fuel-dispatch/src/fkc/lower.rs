@@ -202,6 +202,7 @@ pub(crate) fn lower_op_kind(s: &str, section: &str) -> Result<OpKind, FkcError> 
         "ReduceMaxTo" => Some(OpKind::ReduceMaxTo),
         "FusedLinear" => Some(OpKind::FusedLinear),
         "RowScaledMatMul" => Some(OpKind::RowScaledMatMul),
+        "IndexedMatMul" => Some(OpKind::IndexedMatMul),
         "TopKLastDim" => Some(OpKind::TopKLastDim),
         "MatMulTopK" => Some(OpKind::MatMulTopK),
         "Conv2DEpilogue" => Some(OpKind::Conv2DEpilogue),
@@ -370,6 +371,7 @@ pub(crate) fn fused_op_id_for_const_name(s: &str) -> Option<FusedOpId> {
         "TOP_K_LAST_DIM" => FusedOps::TOP_K_LAST_DIM,
         "MATMUL_TOP_K" => FusedOps::MATMUL_TOP_K,
         "CONV2D_EPILOGUE" => FusedOps::CONV2D_EPILOGUE,
+        "INDEXED_MATMUL" => FusedOps::INDEXED_MATMUL,
         _ => return None,
     };
     Some(id)
@@ -2095,6 +2097,7 @@ return:
             "TOP_K_LAST_DIM",
             "MATMUL_TOP_K",
             "CONV2D_EPILOGUE",
+            "INDEXED_MATMUL",
         ]
         .iter()
         .map(|n| super::fused_op_id_for_const_name(n).expect("table arm exists"))

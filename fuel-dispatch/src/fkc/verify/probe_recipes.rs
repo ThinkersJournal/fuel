@@ -1226,6 +1226,33 @@ pub(crate) fn build_primitive_probe(op: OpKind, dtypes: &[DType], seed: u64) -> 
             })
         }
 
+        // IndexedMatMul (row 180): 3 rows over a stack of 2 weights. The ids are
+        // literals: they are indices into the stack, so a generated fill would
+        // be out of range.
+        OpKind::IndexedMatMul => {
+            if dtypes.len() != 4 || dtypes[1] != DType::U32 {
+                return None;
+            }
+            let (rows, stack, k, n) = (3usize, 2usize, 2usize, 2usize);
+            let a = ht(dt, vec![rows * k], &fill_deterministic(rows * k, seed))?;
+            let ids = HostTensor { dtype: DType::U32, shape: vec![rows], bytes: [1_u32, 0, 1].iter().flat_map(|i| i.to_le_bytes()).collect() };
+            let w = ht(dt, vec![stack * k * n], &fill_deterministic(stack * k * n, seed ^ 0x1234))?;
+            Some(Probe {
+                inputs: vec![a, ids, w],
+                params: OpParams::Matmul {
+                    lhs_batch_dims: vec![],
+                    rhs_batch_dims: vec![stack],
+                    m: rows,
+                    n,
+                    k,
+                    m_compute: MatmulM::All,
+                },
+                out_dtype: dt,
+                out_shape: vec![rows * n],
+                out_seed: None,
+            })
+        }
+
         // RowScaledMatMul (row 172 item 1): `(a @ b) * row_scale`, scale `[m, 1]`.
         OpKind::RowScaledMatMul => {
             if dtypes.len() != 4 {

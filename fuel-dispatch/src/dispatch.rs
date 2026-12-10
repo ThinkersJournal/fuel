@@ -4455,6 +4455,51 @@ cpu_fused_linear_wrapper!(
     fuel_cpu_backend::byte_kernels::fused_linear_f16
 );
 
+/// IndexedMatMul (row 180): inputs `(a [R, K], ids [R], w [E, K, N])`.
+/// `OpParams::Matmul` carries the shape: `m = R`, `rhs_batch_dims = [E]`.
+pub(crate) fn indexed_matmul_f32_cpu_wrapper(
+    inputs: &[Arc<RwLock<Storage>>],
+    outputs: &mut [Arc<RwLock<Storage>>],
+    _layouts: &[Layout],
+    params: &OpParams,
+) -> Result<()> {
+    if inputs.len() != 3 || outputs.len() != 1 {
+        return Err(Error::Msg(format!(
+            "indexed_matmul wrapper expects 3 inputs (a, ids, w) and 1 output, got {} and {}",
+            inputs.len(),
+            outputs.len(),
+        ))
+        .bt());
+    }
+    let (rows, n, k, stack) = match params {
+        OpParams::Matmul {
+            rhs_batch_dims,
+            m,
+            n,
+            k,
+            ..
+        } if rhs_batch_dims.len() == 1 => (*m, *n, *k, rhs_batch_dims[0]),
+        other => return Err(Error::Msg(format!(
+            "indexed_matmul wrapper expects OpParams::Matmul with one rhs batch dim, got {other:?}",
+        ))
+        .bt()),
+    };
+    let a_guard = read_storage(&inputs[0])?;
+    let ids_guard = read_storage(&inputs[1])?;
+    let w_guard = read_storage(&inputs[2])?;
+    let mut out_guard = write_storage(&outputs[0])?;
+    fuel_cpu_backend::byte_kernels::indexed_matmul_f32(
+        cpu_input(&a_guard)?,
+        cpu_input(&ids_guard)?,
+        cpu_input(&w_guard)?,
+        cpu_output(&mut out_guard)?,
+        rows,
+        stack,
+        k,
+        n,
+    )
+}
+
 // RowScaledMatMul (row 172 item 1): same `(a, b, third, out)` + `OpParams::Matmul`
 // shape as FusedLinear; the third input is the `[..., M, 1]` row scale.
 cpu_fused_linear_wrapper!(

@@ -84,6 +84,8 @@ enum Family {
     TopKLastDim,
     /// MatMulTopK (row 172 item 2 step B): 2 inputs, `OpParams::MatMulTopK`, bundled output.
     MatMulTopK,
+    /// IndexedMatMul (row 180): 3 inputs (a, ids, w), `OpParams::Matmul`.
+    IndexedMatMul,
     QMatMul,
     InplaceAffine,
     Fsce,
@@ -181,6 +183,11 @@ const TARGETS: &[(FusedOpId, Family, &str)] = &[
         "top_k_last_dim",
     ),
     (FusedOps::MATMUL_TOP_K, Family::MatMulTopK, "matmul_top_k"),
+    (
+        FusedOps::INDEXED_MATMUL,
+        Family::IndexedMatMul,
+        "indexed_matmul",
+    ),
     (FusedOps::QMATMUL, Family::QMatMul, "qmatmul"),
     (
         FusedOps::INPLACE_AFFINE,
@@ -474,6 +481,41 @@ fn build_probe(family: Family, dtypes: &[DType], seed: u64) -> Option<Probe> {
                 params: OpParams::TopKLastDim { rows, n, k },
                 out_dtype: dt,
                 out_shape: vec![total / esz],
+                out_seed: None,
+            })
+        }
+        Family::IndexedMatMul => {
+            if dtypes != [DType::F32, DType::U32, DType::F32, DType::F32] {
+                return None;
+            }
+            let (rows, stack, k, n) = (3usize, 2usize, 2usize, 2usize);
+            let a = ht(
+                DType::F32,
+                vec![rows * k],
+                &fill_deterministic(rows * k, seed),
+            )?;
+            let ids = HostTensor {
+                dtype: DType::U32,
+                shape: vec![rows],
+                bytes: [1_u32, 0, 1].iter().flat_map(|i| i.to_le_bytes()).collect(),
+            };
+            let w = ht(
+                DType::F32,
+                vec![stack * k * n],
+                &fill_deterministic(stack * k * n, seed ^ 0x1234),
+            )?;
+            Some(Probe {
+                inputs: vec![a, ids, w],
+                params: OpParams::Matmul {
+                    lhs_batch_dims: vec![],
+                    rhs_batch_dims: vec![stack],
+                    m: rows,
+                    n,
+                    k,
+                    m_compute: MatmulM::All,
+                },
+                out_dtype: DType::F32,
+                out_shape: vec![rows * n],
                 out_seed: None,
             })
         }
@@ -2405,7 +2447,8 @@ mod tests {
         // (625 -> 629 is row 172 item 1: the 4 RowScaledMatMul primitive CPU
         // sections, +4 PREDICTED before the run; 629 -> 633 is item 2's 4
         // TopKLastDim sections, +4 PREDICTED; 633 -> 637 is step B's 4 MatMulTopK
-        // sections, +4 PREDICTED; 637 -> 645 is the Conv2DEpilogue sections (4 dtypes x no-bias|bias).)
+        // sections, +4 PREDICTED; 637 -> 645 is the Conv2DEpilogue sections (4 dtypes x no-bias|bias);
+        // 645 -> 646 is row 180's one IndexedMatMul section, f32.)
         //
         // ⚠️ THIS PIN IS NOW A RATCHET RATHER THAN A PROGRESS MARKER, and it
         // still discriminates: a new registration lands in `nothing` until a
@@ -2443,8 +2486,8 @@ mod tests {
         );
         assert_eq!(
             total - nothing,
-            645,
-            "expected all 645 contract-derived entries backed WITHOUT the fill. This table              is built by `register_into`, which does not apply              `fill_unset_cpu_precision` — so this count IS the post-fill-retirement              number for these entries, and a drop means the backing did not actually              move from the fill to contract + record."
+            646,
+            "expected all 646 contract-derived entries backed WITHOUT the fill. This table              is built by `register_into`, which does not apply              `fill_unset_cpu_precision` — so this count IS the post-fill-retirement              number for these entries, and a drop means the backing did not actually              move from the fill to contract + record."
         );
         assert_eq!(
             neither, nothing,

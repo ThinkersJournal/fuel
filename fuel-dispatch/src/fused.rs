@@ -2065,10 +2065,11 @@ mod tests {
         // registry entry and the 25th covered op (delta +1, predicted).
         // TOP_K_LAST_DIM (row 172 item 2) is the 27th entry, the 26th covered
         // (delta +1, predicted). MATMUL_TOP_K (row 172 item 2 step B) is the
-        // 28th entry, the 27th covered (delta +1, predicted).
+        // 28th entry, the 27th covered (delta +1, predicted). CONV2D_EPILOGUE is
+        // the 28th covered. INDEXED_MATMUL (row 180) is the 29th (delta +1).
         assert_eq!(
-            covered, 28,
-            "expected 28 fused ops covered by bit-stable CPU impls, got {covered}",
+            covered, 29,
+            "expected 29 fused ops covered by bit-stable CPU impls, got {covered}",
         );
     }
 

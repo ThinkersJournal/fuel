@@ -7910,6 +7910,55 @@ impl NodeHandle {
         Ok((y, last_state))
     }
 
+    /// `out[r] = self[r] @ weights[ids[r]]`: a matmul that picks its weight per
+    /// row from a stack. `self` is `[R, K]` F32, `ids` is `[R]` U32 and
+    /// `weights` is `[E, K, N]` F32; the output is `[R, N]`. An id of `E` or
+    /// more is an error when the graph is realized.
+    pub fn indexed_matmul(
+        &self,
+        ids: &NodeHandle,
+        weights: &NodeHandle,
+    ) -> std::result::Result<NodeHandle, fuel_ir::Error> {
+        if !Arc::ptr_eq(&self.graph, &ids.graph) || !Arc::ptr_eq(&self.graph, &weights.graph) {
+            return Err(fuel_ir::Error::Msg(
+                "indexed_matmul: all three operands must live on one graph".into(),
+            )
+            .bt());
+        }
+        let dtypes = [self.dtype(), ids.dtype(), weights.dtype()];
+        if dtypes != [DType::F32, DType::U32, DType::F32] {
+            return Err(fuel_ir::Error::Msg(format!(
+                "indexed_matmul: dtypes must be [F32, U32, F32], got {dtypes:?}"
+            ))
+            .bt());
+        }
+        let (a, i, w) = (self.shape(), ids.shape(), weights.shape());
+        let Some((rows, _, _, n)) =
+            crate::registry::indexed_matmul::operand_extents(a.dims(), i.dims(), w.dims())
+        else {
+            return Err(fuel_ir::Error::Msg(format!(
+                "indexed_matmul: needs a [R, K], ids [R], weights [E, K, N]; got {:?}, {:?}, {:?}",
+                a.dims(),
+                i.dims(),
+                w.dims(),
+            ))
+            .bt());
+        };
+        let id = self.graph.write().unwrap().push(Node {
+            op: Op::Fused(
+                crate::registry::FusedOps::INDEXED_MATMUL,
+                crate::registry::FusedOpParams::IndexedMatMul,
+            ),
+            inputs: vec![self.id, ids.id, weights.id],
+            shape: Shape::from_dims(&[rows, n]),
+            dtype: DType::F32,
+        });
+        Ok(Self {
+            graph: self.graph.clone(),
+            id,
+        })
+    }
+
     /// TopKLastDim (ROADMAP row 172 item 2): the `k` largest values along the
     /// last axis and their `U32` indices. Returns `(values, indices)`, each
     /// `[.., k]`; descending, NaN largest, ties lower index first. `k` is static

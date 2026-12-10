@@ -2003,6 +2003,57 @@ pub fn index_select_f32(
     )
 }
 
+/// `out[row] = a[row] @ w[ids[row]]` (IndexedMatMul, ROADMAP row 180).
+///
+/// `a` is `[rows, k]`, `ids` is `[rows]`, `w` is `[stack, k, n]`, `out` is
+/// `[rows, n]`, all row-major. An id of `stack` or more is an error.
+#[allow(clippy::too_many_arguments)]
+pub fn indexed_matmul_f32(
+    a: &CpuStorageBytes,
+    ids: &CpuStorageBytes,
+    w: &CpuStorageBytes,
+    out: &mut CpuStorageBytes,
+    rows: usize,
+    stack: usize,
+    k: usize,
+    n: usize,
+) -> Result<()> {
+    let a: &[f32] = a.as_slice()?;
+    let ids: &[u32] = ids.as_slice()?;
+    let w: &[f32] = w.as_slice()?;
+    let out: &mut [f32] = out.as_slice_mut()?;
+    if a.len() != rows * k || ids.len() != rows || w.len() != stack * k * n || out.len() != rows * n
+    {
+        return Err(Error::Msg(format!(
+            "indexed_matmul: buffers hold a={} ids={} w={} out={} elements, which do not fit \
+             rows={rows} stack={stack} k={k} n={n}",
+            a.len(),
+            ids.len(),
+            w.len(),
+            out.len(),
+        )));
+    }
+    if let Some((row, &id)) = ids
+        .iter()
+        .enumerate()
+        .find(|&(_, &id)| id as usize >= stack)
+    {
+        return Err(Error::Msg(format!(
+            "indexed_matmul: row {row} picks weight {id} of a stack of {stack}",
+        )));
+    }
+    for (row, out_row) in out.chunks_exact_mut(n.max(1)).enumerate() {
+        let weight = &w[ids[row] as usize * k * n..][..k * n];
+        out_row.fill(0.0);
+        for (&x, weight_row) in a[row * k..][..k].iter().zip(weight.chunks_exact(n.max(1))) {
+            for (acc, &y) in out_row.iter_mut().zip(weight_row) {
+                *acc += x * y;
+            }
+        }
+    }
+    Ok(())
+}
+
 // =============================================================================
 // Rotary position embedding (f32, rotate_half convention)
 // =============================================================================

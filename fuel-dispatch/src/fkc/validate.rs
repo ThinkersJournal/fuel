@@ -1232,6 +1232,7 @@ variant_table!(
     Nf4Matmul => None,
     AwqMatmul => None,
     RowScaledMatMul => None,
+    IndexedMatMul => None,
     TopKLastDim => None,
     MatMulTopK => None,
     Conv2DEpilogue => None,

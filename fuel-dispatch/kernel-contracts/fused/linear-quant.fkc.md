@@ -259,6 +259,79 @@ determinism: same_hardware_bitwise
 ```
 ---
 
+## indexed_matmul  (matmul picking its weight per row, `a[r] @ w[ids[r]]`)
+
+One-line: Matmul picking its weight per row from a stack; f32; contiguous.
+
+`FusedOps::INDEXED_MATMUL` (id 30; `fuel-graph/src/registry/indexed_matmul.rs`, ROADMAP row 180). Inputs `a` `[R, K]`, `ids` `[R]` (U32) and `w` `[E, K, N]`; output `[R, N]`. `decompose` lowers to `Reshape -> IndexSelect -> MatMul -> Reshape`.
+
+Dispatch key: `(IndexedMatMul, [a, ids, w, out] dtypes, Cpu, "portable-cpu")`.
+
+```fkc
+kernel: indexed_matmul
+fused_op: INDEXED_MATMUL
+blurb: "Matmul picking its weight per row from a stack; f32; contiguous."
+backend: Cpu
+kernel_source: "portable-cpu"
+entry_point: "fuel_dispatch::dispatch::indexed_matmul_cpu"
+kernel_revision_hash: auto
+
+accept:
+  inputs:
+    - name: a
+      dtypes: [F32]
+      layout: { contiguous: required, strided: rejected, broadcast_stride0: rejected, start_offset: rejected, reverse_strides: rejected }
+      rank: "2"
+      shape_constraint: "dim[-1]=k; dim[-2]=m"
+    - name: ids
+      dtypes: [U32]
+      layout: { contiguous: required, strided: rejected, broadcast_stride0: rejected, start_offset: rejected, reverse_strides: rejected }
+      rank: "1"                       # [R]: which weight each row of a uses
+      shape_constraint: "dim[-1]=m"
+    - name: w
+      dtypes: [F32]
+      layout: { contiguous: required, strided: rejected, broadcast_stride0: rejected, start_offset: rejected, reverse_strides: rejected }
+      rank: "3"                       # [E, K, N]
+      shape_constraint: "dim[-2]=k; dim[-1]=n"
+  op_params:
+    variant: IndexedMatMul
+
+return:
+  outputs:
+    - name: out
+      dtype_rule: passthrough(a)
+      shape_rule: from_params(m, n)
+      layout_guarantee: contiguous
+      aliasing: none
+
+caps:
+  awkward_layout_strategy: requires_contiguous
+  fast_paths: []
+  in_place: false
+  alignment_bytes: 64
+  access_granularity_bits: 32
+
+cost:
+  provenance: judge_measured
+  class: gemm_like
+  flops: "2 * m * n * k"
+  bytes_moved: "(m * k + m * k * n + m * n) * 4 + m * 4"
+  overhead_ns: ~
+  memory: { device_bytes: 0, host_bytes: "m * n * 4", disk_bytes: 0 }
+
+precision:
+  bit_stable_on_same_hardware: true
+  max_ulp: ~
+  max_relative: ~
+  max_absolute: ~
+  audited: true
+  notes: "Each output row is accumulated k-ascending from zero in f32. An id outside the stack is an error."
+
+determinism: same_hardware_bitwise
+```
+
+---
+
 ## top_k_last_dim  (top-k values + U32 indices along the last axis)
 
 One-line: The `k` largest values along the last axis and their `U32` indices, bundled `[values ; indices]`; NaN largest, ties lower index.

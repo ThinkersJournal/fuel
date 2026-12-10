@@ -932,6 +932,79 @@ determinism: same_hardware_bitwise
 
 ---
 
+## indexed_matmul_f32  (matmul picking its weight per row, f32)
+
+`out[r] = a[r] @ w[ids[r]]` over f32 (ROADMAP row 180; `fuel_cpu_backend::byte_kernels::indexed_matmul_f32`). Reuses `OpParams::Matmul`: `m` is the row count and `rhs_batch_dims` is `[E]`, the stack size. An id of `E` or more is an error.
+
+```fkc
+kernel: indexed_matmul_f32
+op_kind: IndexedMatMul
+blurb: "Matmul picking its weight per row from a stack (f32); contiguous."
+backend: Cpu
+kernel_source: "portable-cpu"
+entry_point: "fuel_cpu_backend::byte_kernels::indexed_matmul_f32"
+kernel_revision_hash: auto
+
+accept:
+  inputs:
+    - name: a
+      dtypes: [F32]
+      layout: { contiguous: required, strided: rejected, broadcast_stride0: rejected, start_offset: rejected, reverse_strides: rejected }
+      rank: "2"
+      shape_constraint: "dim[-1]=k; dim[-2]=m"
+    - name: ids
+      dtypes: [U32]
+      layout: { contiguous: required, strided: rejected, broadcast_stride0: rejected, start_offset: rejected, reverse_strides: rejected }
+      rank: "1"                       # [R]: which weight each row of a uses
+      shape_constraint: "dim[-1]=m"
+    - name: w
+      dtypes: [F32]
+      layout: { contiguous: required, strided: rejected, broadcast_stride0: rejected, start_offset: rejected, reverse_strides: rejected }
+      rank: "3"                       # [E, K, N]
+      shape_constraint: "dim[-2]=k; dim[-1]=n"
+  op_params:
+    variant: Matmul
+    fields:
+      lhs_batch_dims: { kind: "Vec<usize>", constraint: "empty" }
+      rhs_batch_dims: { kind: "Vec<usize>", constraint: "[w.dim[0]]" }
+      m: { kind: usize, constraint: "== a.dim[0] == ids.dim[0]" }
+      n: { kind: usize, constraint: "== w.dim[2]" }
+      k: { kind: usize, constraint: "== a.dim[1] == w.dim[1]" }
+
+return:
+  outputs:
+    - name: out
+      dtype_rule: passthrough(a)
+      shape_rule: from_params(m, n)
+      layout_guarantee: contiguous
+      aliasing: none
+
+caps:
+  awkward_layout_strategy: requires_contiguous
+  fast_paths:
+    - { when: "all_inputs_contiguous", class: gemm_like }
+  in_place: false
+  alignment_bytes: 64
+  access_granularity_bits: 32
+
+cost:
+  provenance: judge_measured
+  class: gemm_like
+  flops: "2 * m * n * k"
+
+precision:
+  bit_stable_on_same_hardware: true
+  max_ulp: ~
+  max_relative: ~
+  max_absolute: ~
+  audited: true
+  notes: "Each output row is accumulated k-ascending from zero in f32. An id outside the stack is an error."
+
+determinism: same_hardware_bitwise
+```
+
+---
+
 ## row_scaled_matmul_f32  (matmul * per-row scale, f32)
 
 Matmul with a per-row scale epilogue `out[..b.., i, j] = (Σ_k a[..b.., i, k] * b[..b.., k, j]) * row_scale[..b.., i]` over f32 (ROADMAP row 172 item 1; `fuel_cpu_backend::byte_kernels::row_scaled_matmul_f32`). Three inputs: `a`, `b`, and `row_scale` shaped `[..., M, 1]` (the lhs batch prefix ++ `[M, 1]`). Reuses `OpParams::Matmul` for shape. The dot product is accumulated, stored in the element dtype, then scaled (the decompose's rounding order, so the fused node and its lowering agree). Same GQA-divisible batch contract and contiguous-only layout as `matmul_f32`; planner contiguizes awkward operands first.
