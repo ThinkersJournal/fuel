@@ -1884,6 +1884,7 @@ name = "fuel-backend-contract"
 version = "0.89.5"
 dependencies = [
  "fuel-ir",
+ "half",
 ]
 
 [[package]]
