@@ -1,7 +1,7 @@
 # Row 180: run only the selected experts
 
-Status: step 1 done, and the CPU kernels of step 2. The GGUF loader still splits
-the expert stacks.
+Status: steps 1 to 3 done on the CPU, checked on tiny models only. Steps 4 and 5
+not started.
 
 ## Problem
 

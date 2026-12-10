@@ -9,7 +9,8 @@
 //! Q4_0 and the K-quant formats [`WeightStorage::from_ggml_bytes`] admits stay
 //! quantized; BF16 and F16 keep their type; everything else, and the
 //! embeddings, norms and router, becomes f32. Stacked expert tensors
-//! `[experts, out, in]` are split per expert.
+//! `[experts, out, in]` stay whole when all three of a layer are Q4_K or Q6_K
+//! ([`LagunaExperts::Stacked`]); otherwise they are split per expert.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -21,8 +22,9 @@ use fuel_loaders::quantized::gguf_mmap::MmapedContent;
 use fuel_tensor::lazy::WeightStorage;
 
 use crate::models::lazy_laguna::{
-    LagunaAttentionKind, LagunaConfig, LagunaFfn, LagunaGating, LagunaLayerWeights,
-    LagunaMlpWeights, LagunaModel, LagunaRope, LagunaRopeScaling, LagunaWeights,
+    LagunaAttentionKind, LagunaConfig, LagunaExpertStacks, LagunaExperts, LagunaFfn, LagunaGating,
+    LagunaLayerWeights, LagunaMlpWeights, LagunaModel, LagunaRope, LagunaRopeScaling,
+    LagunaStackedWeight, LagunaWeights,
 };
 use crate::models::rope_yarn::YarnRopeParams;
 
@@ -267,6 +269,20 @@ fn linear_from_bytes(
     }
 }
 
+/// The bytes of a stacked expert tensor as one weight, or `None` when the
+/// experts have to be split (not Q4_K or Q6_K, or rows that are not whole
+/// blocks).
+fn stack_from_bytes(bytes: &[u8], dtype: GgmlDType, input: usize) -> Option<LagunaStackedWeight> {
+    let quant_type = match dtype {
+        GgmlDType::Q4K => fuel_graph::QuantType::Q4_K_M,
+        GgmlDType::Q6K => fuel_graph::QuantType::Q6K,
+        _ => return None,
+    };
+    input
+        .is_multiple_of(quant_type.elements_per_block())
+        .then(|| LagunaStackedWeight::from_bytes(quant_type, bytes))
+}
+
 /// The tensors of one mapped file.
 struct Tensors<'a>(&'a MmapedContent);
 
@@ -299,6 +315,19 @@ impl<'a> Tensors<'a> {
     fn linear(&self, name: &str, out: usize, input: usize) -> Result<WeightStorage> {
         let (bytes, dtype) = self.bytes(name, &[out, input])?;
         linear_from_bytes(bytes, dtype, out, input, name)
+    }
+
+    /// A `[n, out, input]` tensor kept whole, when its format has a stacked
+    /// kernel.
+    fn quantized_stack(
+        &self,
+        name: &str,
+        n: usize,
+        out: usize,
+        input: usize,
+    ) -> Result<Option<LagunaStackedWeight>> {
+        let (bytes, dtype) = self.bytes(name, &[n, out, input])?;
+        Ok(stack_from_bytes(bytes, dtype, input))
     }
 
     /// The `n` matrices of a stacked `[n, out, input]` tensor.
@@ -370,17 +399,34 @@ fn weights_from(t: &Tensors<'_>, cfg: &LagunaConfig) -> Result<LagunaWeights> {
             } else {
                 None
             };
-            let experts = t
-                .stacked(&format!("{p}.ffn_gate_exps.weight"), n, inter, h)?
-                .into_iter()
-                .zip(t.stacked(&format!("{p}.ffn_up_exps.weight"), n, inter, h)?)
-                .zip(t.stacked(&format!("{p}.ffn_down_exps.weight"), n, h, inter)?)
-                .map(|((gate_w, up_w), down_w)| LagunaMlpWeights {
-                    gate_w,
-                    up_w,
-                    down_w,
-                })
-                .collect();
+            let gate = format!("{p}.ffn_gate_exps.weight");
+            let up = format!("{p}.ffn_up_exps.weight");
+            let down = format!("{p}.ffn_down_exps.weight");
+            let experts = match (
+                t.quantized_stack(&gate, n, inter, h)?,
+                t.quantized_stack(&up, n, inter, h)?,
+                t.quantized_stack(&down, n, h, inter)?,
+            ) {
+                (Some(gate_w), Some(up_w), Some(down_w)) => {
+                    LagunaExperts::Stacked(LagunaExpertStacks {
+                        gate_w,
+                        up_w,
+                        down_w,
+                    })
+                }
+                _ => LagunaExperts::Separate(
+                    t.stacked(&gate, n, inter, h)?
+                        .into_iter()
+                        .zip(t.stacked(&up, n, inter, h)?)
+                        .zip(t.stacked(&down, n, h, inter)?)
+                        .map(|((gate_w, up_w), down_w)| LagunaMlpWeights {
+                            gate_w,
+                            up_w,
+                            down_w,
+                        })
+                        .collect(),
+                ),
+            };
             LagunaFfn::Moe {
                 router_w: transpose(&router, n, h).into(),
                 score_bias,
@@ -660,6 +706,23 @@ mod tests {
             .1
             .reverse();
         expect(&metadata(), &swapped, name);
+    }
+
+    #[test]
+    fn q4_k_and_q6_k_expert_tensors_stay_stacked() {
+        let bytes = [1_u8, 2, 3, 4, 5, 6];
+        for (dtype, want) in [
+            (GgmlDType::Q4K, fuel_graph::QuantType::Q4_K_M),
+            (GgmlDType::Q6K, fuel_graph::QuantType::Q6K),
+        ] {
+            let w = stack_from_bytes(&bytes, dtype, 512).expect("a stacked format");
+            assert_eq!(w.quant_type, want);
+            assert_eq!(*w.words, [0x0403_0201, 0x0000_0605]);
+        }
+        // Formats without a stacked kernel, and rows that are not whole blocks.
+        assert!(stack_from_bytes(&bytes, GgmlDType::F32, 512).is_none());
+        assert!(stack_from_bytes(&bytes, GgmlDType::Q8_0, 512).is_none());
+        assert!(stack_from_bytes(&bytes, GgmlDType::Q4K, 100).is_none());
     }
 
     #[test]

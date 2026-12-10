@@ -2542,6 +2542,7 @@ version = "0.89.6"
 dependencies = [
  "accelerate-src",
  "anyhow",
+ "bytemuck",
  "byteorder",
  "fuel-cpu-backend",
  "fuel-dispatch",
