@@ -133,7 +133,7 @@ impl LagunaConfig {
         raw.resolve()
     }
 
-    fn validate(&self) -> Result<()> {
+    pub(crate) fn validate(&self) -> Result<()> {
         let bad = |what: String| Err(Error::Msg(format!("Laguna config: {what}")));
         let n = self.num_hidden_layers;
         if self.attention_heads.len() != n || self.attention_kinds.len() != n {
@@ -719,7 +719,7 @@ impl LagunaWeights {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     include!("lazy_laguna_goldens.rs");
@@ -836,7 +836,7 @@ mod tests {
 
     /// The generator's tiny config: five layers (full, three sliding, full),
     /// dense MLP in layer 0, 4 or 6 query heads over 2 key/value heads.
-    fn tiny_json(variant: &str) -> String {
+    pub(crate) fn tiny_json(variant: &str) -> String {
         format!(
             r#"{{
                 "vocab_size": 16, "hidden_size": 16, "intermediate_size": 24,
@@ -866,14 +866,14 @@ mod tests {
         )
     }
 
-    const PER_HEAD: &str = r#""gating": "per-head", "norm_topk_prob": true"#;
+    pub(crate) const PER_HEAD: &str = r#""gating": "per-head", "norm_topk_prob": true"#;
     const PER_ELEMENT: &str =
         r#""gating": true, "norm_topk_prob": false, "moe_router_logit_softcapping": 2.0"#;
     const TOKENS: [u32; 8] = [1, 5, 9, 2, 14, 3, 7, 11];
 
     // f32 on both sides. Measured on CPU: 4.5e-6 for the matching runs, above
     // 1.0 for every control below.
-    const TOL: f32 = 5e-5;
+    pub(crate) const TOL: f32 = 5e-5;
 
     fn per_head() -> LagunaModel {
         model(
@@ -882,12 +882,12 @@ mod tests {
         )
     }
 
-    fn logits(m: &LagunaModel) -> Vec<f32> {
+    pub(crate) fn logits(m: &LagunaModel) -> Vec<f32> {
         m.forward(&TOKENS).unwrap().realize_f32()
     }
 
     /// Largest difference relative to `max(1, |want|)`.
-    fn worst(got: &[f32], want: &[f32]) -> f32 {
+    pub(crate) fn worst(got: &[f32], want: &[f32]) -> f32 {
         assert_eq!(got.len(), want.len());
         got.iter()
             .zip(want)
@@ -942,7 +942,10 @@ mod tests {
 
     /// The tiny model's tensors under the published checkpoint's names, in its
     /// `[out, input]` layout.
-    fn checkpoint(cfg: &LagunaConfig, bias_scale: f32) -> Vec<(String, Vec<usize>, Vec<f32>)> {
+    pub(crate) fn checkpoint(
+        cfg: &LagunaConfig,
+        bias_scale: f32,
+    ) -> Vec<(String, Vec<usize>, Vec<f32>)> {
         let (h, d, kv) = (cfg.hidden_size, cfg.head_dim, cfg.num_key_value_heads);
         let mut out = Vec::new();
         let mut put = |name: String, shape: Vec<usize>, data: Vec<f32>| {

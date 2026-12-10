@@ -1546,6 +1546,7 @@ fuel-transformers/src/models/lazy_hiera.rs	not-traced	candle-transformers/src/mo
 fuel-transformers/src/models/lazy_jina_bert.rs	not-traced	candle-transformers/src/models/blip_text.rs	21 of 419 lines also appear in candle (mostly candle-transformers/src/models/blip_text.rs); not judged
 fuel-transformers/src/models/lazy_kv_cache.rs	not-traced	candle-nn/src/kv_cache.rs	same file name as candle candle-nn/src/kv_cache.rs; a port or re-expression is presumed until judged
 fuel-transformers/src/models/lazy_laguna.rs	not-traced	candle-transformers/src/models/qwen2_moe.rs	24 of 481 lines also appear in candle (mostly candle-transformers/src/models/qwen2_moe.rs); not judged
+fuel-transformers/src/models/lazy_laguna_gguf.rs	not-traced		lives in a directory that mirrors candle-transformers/src/models/; no same-name file; not judged
 fuel-transformers/src/models/lazy_laguna_goldens.rs	not-traced		lives in a directory that mirrors candle-transformers/src/models/; no same-name file; not judged
 fuel-transformers/src/models/lazy_lfm2.rs	not-traced	candle-transformers/src/models/granite.rs	20 of 646 lines also appear in candle (mostly candle-transformers/src/models/granite.rs); not judged
 fuel-transformers/src/models/lazy_llama2c.rs	not-traced		lives in a directory that mirrors candle-transformers/src/models/; no same-name file; not judged
