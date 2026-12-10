@@ -467,15 +467,33 @@ impl MaskPlan {
 /// here rather than presented as symmetric.
 #[derive(Clone, Debug, PartialEq)]
 pub struct RopePlan {
-    bases: Vec<f64>,
+    variants: RopeVariants,
     per_layer: Vec<usize>,
+}
+
+/// What each variant of a [`RopePlan`] is computed from.
+#[derive(Clone, Debug, PartialEq)]
+enum RopeVariants {
+    /// A RoPE base per variant, each filling the whole table width.
+    Bases(Vec<f64>),
+    /// Explicit frequencies per variant (scaled or partial RoPE).
+    Frequencies(Vec<RopeVariant>),
+}
+
+/// One variant of [`RopePlan::from_frequencies`].
+#[derive(Clone, Debug, PartialEq)]
+pub struct RopeVariant {
+    /// Inverse frequencies; the variant rotates `2 * inv_freq.len()` features.
+    pub inv_freq: Vec<f64>,
+    /// Multiplier on cos and sin.
+    pub attention_factor: f64,
 }
 
 impl RopePlan {
     /// The single-base plan — what every family except Gemma3 uses.
     pub fn single(base: f64, n_layers: usize) -> Self {
         Self {
-            bases: vec![base],
+            variants: RopeVariants::Bases(vec![base]),
             per_layer: vec![0; n_layers],
         }
     }
@@ -499,7 +517,49 @@ impl RopePlan {
             ))
             .bt());
         }
-        Ok(Self { bases, per_layer })
+        Ok(Self {
+            variants: RopeVariants::Bases(bases),
+            per_layer,
+        })
+    }
+
+    /// A plan whose variants carry their own frequencies and may rotate
+    /// different numbers of features.
+    ///
+    /// Each variant's `[seq, 2 * inv_freq.len()]` table is left-aligned in a
+    /// row of [`DecodeDims::rope_width`], zero-filled to the right, so a layer
+    /// rotating fewer features slices the first `2 * inv_freq.len()` columns.
+    /// A variant wider than `rope_width` is an error at graph build.
+    pub fn from_frequencies(variants: Vec<RopeVariant>, per_layer: Vec<usize>) -> Result<Self> {
+        if variants.is_empty() {
+            return Err(
+                fuel_ir::Error::Msg("RopePlan: needs at least one variant".to_string()).bt(),
+            );
+        }
+        if let Some((li, v)) = per_layer
+            .iter()
+            .enumerate()
+            .find(|(_, v)| **v >= variants.len())
+        {
+            return Err(fuel_ir::Error::Msg(format!(
+                "RopePlan: layer {li} selects RoPE variant {v} but only {} \
+                 variant(s) are defined",
+                variants.len(),
+            ))
+            .bt());
+        }
+        Ok(Self {
+            variants: RopeVariants::Frequencies(variants),
+            per_layer,
+        })
+    }
+
+    /// Whether every variant's frequencies fit in a table `width` wide.
+    fn fits_width(&self, width: usize) -> bool {
+        match &self.variants {
+            RopeVariants::Bases(_) => true,
+            RopeVariants::Frequencies(f) => f.iter().all(|v| 2 * v.inv_freq.len() <= width),
+        }
     }
 
     /// **Two-base per-layer selection, TOTAL by construction** — the sibling of
@@ -532,14 +592,17 @@ impl RopePlan {
             (true, false) => Self::single(base_when_true, n_layers),
             (false, true) => Self::single(base_when_false, n_layers),
             _ => Self {
-                bases: vec![base_when_true, base_when_false],
+                variants: RopeVariants::Bases(vec![base_when_true, base_when_false]),
                 per_layer,
             },
         }
     }
 
     pub fn n_variants(&self) -> usize {
-        self.bases.len()
+        match &self.variants {
+            RopeVariants::Bases(b) => b.len(),
+            RopeVariants::Frequencies(f) => f.len(),
+        }
     }
 
     pub fn n_layers(&self) -> usize {
@@ -556,7 +619,7 @@ impl RopePlan {
     /// recomputed and rebound every token, so baking them would forfeit plan
     /// reuse across a change already handled correctly.
     pub fn mix_into(&self, h: &mut crate::decode_shape::ShapeKeyHasher) {
-        h.mix_u64(self.bases.len() as u64);
+        h.mix_u64(self.n_variants() as u64);
         for v in &self.per_layer {
             h.mix_u64(*v as u64);
         }
@@ -581,10 +644,33 @@ fn build_rope_variants(
     }
     let mut cos = Vec::with_capacity(plan.n_variants() * seq * width);
     let mut sin = Vec::with_capacity(plan.n_variants() * seq * width);
-    for base in &plan.bases {
-        let (c, s) = fuel_graph::build_rope_tables(*base, cached_len, seq, width);
-        cos.extend_from_slice(&c);
-        sin.extend_from_slice(&s);
+    match &plan.variants {
+        RopeVariants::Bases(bases) => {
+            for base in bases {
+                let (c, s) = fuel_graph::build_rope_tables(*base, cached_len, seq, width);
+                cos.extend_from_slice(&c);
+                sin.extend_from_slice(&s);
+            }
+        }
+        RopeVariants::Frequencies(variants) => {
+            for v in variants {
+                // `build_decode_graph` refuses a variant wider than the table.
+                let dim = (2 * v.inv_freq.len()).min(width);
+                let (c, s) = fuel_graph::build_rope_tables_with_inv_freq(
+                    &v.inv_freq[..dim / 2],
+                    cached_len,
+                    seq,
+                    dim,
+                );
+                let scale = v.attention_factor as f32;
+                for (out, table) in [(&mut cos, c), (&mut sin, s)] {
+                    for row in 0..seq {
+                        out.extend(table[row * dim..(row + 1) * dim].iter().map(|x| x * scale));
+                        out.extend(std::iter::repeat_n(0.0, width - dim));
+                    }
+                }
+            }
+        }
     }
     (cos, sin)
 }
@@ -873,6 +959,20 @@ fn build_decode_graph<M: DecodeBackbone + ?Sized>(
             "{family}::{entry}: RoPE plan covers {} layer(s) but the model has {}",
             rope_plan.n_layers(),
             dims.n_layers,
+        ))
+        .bt());
+    }
+    if !rope_plan.fits_width(dims.rope_width) {
+        return Err(fuel_ir::Error::Msg(format!(
+            "{family}::{entry}: a RoPE variant is wider than the table width {}",
+            dims.rope_width,
+        ))
+        .bt());
+    }
+    if rope_inv_freq.is_some() && matches!(rope_plan.variants, RopeVariants::Frequencies(_)) {
+        return Err(fuel_ir::Error::Msg(format!(
+            "{family}::{entry}: this model declares its own RoPE frequencies; a \
+             rope_inv_freq override is not accepted",
         ))
         .bt());
     }
@@ -1491,5 +1591,47 @@ mod mask_plan_tests {
             MaskPlan::new(vec![], vec![]).is_err(),
             "a plan needs a variant"
         );
+    }
+}
+
+#[cfg(test)]
+mod rope_frequency_tests {
+    use super::*;
+
+    fn variant(inv_freq: &[f64], attention_factor: f64) -> RopeVariant {
+        RopeVariant {
+            inv_freq: inv_freq.to_vec(),
+            attention_factor,
+        }
+    }
+
+    /// A narrow variant is left-aligned in its row and scaled; a full-width
+    /// one fills it.
+    #[test]
+    fn narrow_variants_are_left_aligned_and_zero_filled() {
+        let plan = RopePlan::from_frequencies(
+            vec![variant(&[0.5], 2.0), variant(&[1.0, 0.25], 1.0)],
+            vec![0, 1],
+        )
+        .unwrap();
+        let (cos, sin) = build_rope_variants(&plan, 4, 3, 2, None);
+        assert_eq!((cos.len(), sin.len()), (16, 16));
+        for (row, pos) in [3.0_f64, 4.0].into_iter().enumerate() {
+            let c = 2.0 * (0.5 * pos).cos() as f32;
+            let s = 2.0 * (0.5 * pos).sin() as f32;
+            assert_eq!(cos[row * 4..row * 4 + 4], [c, c, 0.0, 0.0]);
+            assert_eq!(sin[row * 4..row * 4 + 4], [s, s, 0.0, 0.0]);
+        }
+        let (want, _) = fuel_graph::build_rope_tables_with_inv_freq(&[1.0, 0.25], 3, 2, 4);
+        assert_eq!(cos[8..], want[..]);
+    }
+
+    #[test]
+    fn bad_variant_selections_and_widths_are_refused() {
+        assert!(RopePlan::from_frequencies(vec![], vec![]).is_err());
+        assert!(RopePlan::from_frequencies(vec![variant(&[1.0], 1.0)], vec![1]).is_err());
+        let wide = RopePlan::from_frequencies(vec![variant(&[1.0, 0.5], 1.0)], vec![0]).unwrap();
+        assert!(wide.fits_width(4));
+        assert!(!wide.fits_width(2));
     }
 }

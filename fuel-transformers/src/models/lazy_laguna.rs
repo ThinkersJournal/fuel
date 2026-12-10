@@ -14,11 +14,13 @@
 //! - the router scores experts with a sigmoid, keeps the top k, and adds a
 //!   shared expert.
 //!
-//! This is the prefill-only path. Experts held as quantized stacks
-//! ([`LagunaExperts::Stacked`], what the GGUF loader builds for Q4_K and Q6_K)
-//! run only for the tokens that selected them (ROADMAP row 180); experts held
-//! separately are all evaluated and the unselected ones get weight zero. There
-//! is no KV-cache decode yet.
+//! Experts held as quantized stacks ([`LagunaExperts::Stacked`], what the GGUF
+//! loader builds for Q4_K and Q6_K) run only for the tokens that selected them
+//! (ROADMAP row 180); experts held separately are all evaluated and the
+//! unselected ones get weight zero.
+//!
+//! [`LagunaModel::forward`] recomputes the whole prefix;
+//! [`LagunaModel::forward_decode_step`] decodes against a KV cache.
 
 use std::sync::Arc;
 
@@ -63,7 +65,7 @@ pub enum LagunaRopeScaling {
 
 impl LagunaRope {
     /// Number of rotated features of a head of `head_dim`.
-    fn rotary_dim(&self, head_dim: usize) -> Result<usize> {
+    pub(crate) fn rotary_dim(&self, head_dim: usize) -> Result<usize> {
         let dim = (head_dim as f64 * self.partial_rotary_factor) as usize;
         if dim == 0 || dim > head_dim || !dim.is_multiple_of(2) {
             return Err(Error::Msg(format!(
@@ -75,7 +77,7 @@ impl LagunaRope {
         Ok(dim)
     }
 
-    fn frequencies(&self, rotary_dim: usize) -> Result<RopeFrequencies> {
+    pub(crate) fn frequencies(&self, rotary_dim: usize) -> Result<RopeFrequencies> {
         match &self.scaling {
             LagunaRopeScaling::Default { rope_theta } => Ok(RopeFrequencies {
                 inv_freq: (0..rotary_dim / 2)
@@ -439,6 +441,9 @@ pub struct LagunaLayerWeights {
 
 #[derive(Debug, Clone)]
 pub struct LagunaWeights {
+    /// Identity of this weight set, so a held decode plan is not reused
+    /// across loads.
+    pub instance: fuel_tensor::decode_shape::ModelInstanceId,
     /// `[vocab_size, hidden_size]`.
     pub token_embedding: Arc<[f32]>,
     pub layers: Vec<LagunaLayerWeights>,
@@ -508,34 +513,37 @@ impl LagunaModel {
             h = h.add(&self.attention(&x, layer, cfg.attention_heads[i], rope, mask)?)?;
 
             let x = h.rms_norm_affine(layer.ffn_norm_gain.clone(), cfg.rms_norm_eps)?;
-            let ffn = match (&layer.ffn, cfg.layer_uses_moe(i)) {
-                (LagunaFfn::Dense(mlp), false) => self.mlp(&x, mlp, cfg.intermediate_size)?,
-                (
-                    LagunaFfn::Moe {
-                        router_w,
-                        score_bias,
-                        experts,
-                        shared,
-                    },
-                    true,
-                ) => {
-                    let routed = self.routed(&x, router_w, score_bias.as_ref(), experts)?;
-                    let shared = self.mlp(&x, shared, cfg.shared_expert_intermediate_size)?;
-                    routed
-                        .mul_scalar(cfg.moe_routed_scaling_factor)
-                        .add(&shared)?
-                }
-                (_, uses_moe) => {
-                    return Err(Error::Msg(format!(
-                        "LagunaModel: layer {i} must be {} by the config",
-                        if uses_moe { "MoE" } else { "dense" },
-                    )));
-                }
-            };
-            h = h.add(&ffn)?;
+            h = h.add(&self.feed_forward(i, &x)?)?;
         }
 
         h.rms_norm_affine(self.weights.final_norm_gain.clone(), cfg.rms_norm_eps)
+    }
+
+    /// The FFN of layer `i`, on its normed input.
+    pub(crate) fn feed_forward(&self, i: usize, x: &Tensor) -> Result<Tensor> {
+        let cfg = &self.config;
+        match (&self.weights.layers[i].ffn, cfg.layer_uses_moe(i)) {
+            (LagunaFfn::Dense(mlp), false) => self.mlp(x, mlp, cfg.intermediate_size),
+            (
+                LagunaFfn::Moe {
+                    router_w,
+                    score_bias,
+                    experts,
+                    shared,
+                },
+                true,
+            ) => {
+                let routed = self.routed(x, router_w, score_bias.as_ref(), experts)?;
+                let shared = self.mlp(x, shared, cfg.shared_expert_intermediate_size)?;
+                routed
+                    .mul_scalar(cfg.moe_routed_scaling_factor)
+                    .add(&shared)
+            }
+            (_, uses_moe) => Err(Error::Msg(format!(
+                "LagunaModel: layer {i} must be {} by the config",
+                if uses_moe { "MoE" } else { "dense" },
+            ))),
+        }
     }
 
     fn attention(
@@ -567,13 +575,26 @@ impl LagunaModel {
             .split_heads(kv, d)?
             .repeat_interleave(1_usize, heads / kv)?;
 
-        let mut out = q
+        let out = q
             .matmul(&k.transpose()?)?
             .mul_scalar(1.0 / (d as f64).sqrt())
             .broadcast_add(mask)?
             .softmax_last_dim()?
             .matmul(&v)?;
+        self.gate_and_project(x, layer, heads, out)
+    }
 
+    /// The attention output gate and `o_proj`, on `[1, heads, seq, head_dim]`.
+    /// `x` is the normed attention input.
+    pub(crate) fn gate_and_project(
+        &self,
+        x: &Tensor,
+        layer: &LagunaLayerWeights,
+        heads: usize,
+        mut out: Tensor,
+    ) -> Result<Tensor> {
+        let cfg = &self.config;
+        let (hidden, d) = (cfg.hidden_size, cfg.head_dim);
         let out = match (cfg.gating, &layer.attn_gate) {
             (LagunaGating::None, None) => out.merge_heads()?,
             (LagunaGating::PerHead, Some(g)) => {
@@ -807,6 +828,7 @@ impl LagunaWeights {
         }
 
         Ok(Self {
+            instance: fuel_tensor::decode_shape::ModelInstanceId::next(),
             token_embedding: vector("model.embed_tokens.weight".into(), cfg.vocab_size * h)?,
             layers,
             final_norm_gain: vector("model.norm.weight".into(), h)?,
@@ -860,7 +882,7 @@ pub(crate) mod tests {
         }
     }
 
-    fn model(cfg: LagunaConfig, bias_scale: f32) -> LagunaModel {
+    pub(crate) fn model(cfg: LagunaConfig, bias_scale: f32) -> LagunaModel {
         let (h, d, kv) = (cfg.hidden_size, cfg.head_dim, cfg.num_key_value_heads);
         let layers = (0..cfg.num_hidden_layers)
             .map(|i| {
@@ -926,6 +948,7 @@ pub(crate) mod tests {
             })
             .collect();
         let weights = LagunaWeights {
+            instance: fuel_tensor::decode_shape::ModelInstanceId::next(),
             token_embedding: fill("model.embed_tokens.weight", cfg.vocab_size * h).into(),
             layers,
             final_norm_gain: gain("model.norm.weight", h),
@@ -972,7 +995,7 @@ pub(crate) mod tests {
     pub(crate) const PER_HEAD: &str = r#""gating": "per-head", "norm_topk_prob": true"#;
     const PER_ELEMENT: &str =
         r#""gating": true, "norm_topk_prob": false, "moe_router_logit_softcapping": 2.0"#;
-    const TOKENS: [u32; 8] = [1, 5, 9, 2, 14, 3, 7, 11];
+    pub(crate) const TOKENS: [u32; 8] = [1, 5, 9, 2, 14, 3, 7, 11];
 
     // f32 on both sides. Measured on CPU: 4.5e-6 for the matching runs, above
     // 1.0 for every control below.
@@ -1046,7 +1069,7 @@ pub(crate) mod tests {
     /// The tiny model with experts wide enough for K-quant blocks, each expert
     /// matrix quantized: Q4_K for gate and up, Q6_K for down. Returns it twice,
     /// with the experts held separately and as stacks of the same bytes.
-    fn quantized_pair() -> (LagunaModel, LagunaModel) {
+    pub(crate) fn quantized_pair() -> (LagunaModel, LagunaModel) {
         use fuel_quantized::{BlockQ4K, BlockQ6K, GgmlType};
         let json = tiny_json(PER_HEAD)
             .replace(r#""hidden_size": 16"#, r#""hidden_size": 256"#)

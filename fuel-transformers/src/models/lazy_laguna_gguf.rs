@@ -453,6 +453,7 @@ fn weights_from(t: &Tensors<'_>, cfg: &LagunaConfig) -> Result<LagunaWeights> {
     }
 
     Ok(LagunaWeights {
+        instance: fuel_tensor::decode_shape::ModelInstanceId::next(),
         token_embedding: t.f32("token_embd.weight", &[cfg.vocab_size, h])?.into(),
         layers,
         final_norm_gain: vector("output_norm.weight".into(), h)?,
