@@ -3,6 +3,11 @@ This documents the main changes to the `fuel` workspace.
 
 > **0.42.0 is not a `main` version.** It is reserved for a seam-only crates.io release (`fuel-kernel-seam-types` and `fuel-kernel-seam` on `unpopped-vocab` ^0.43.2) cut from the branch `seam-vocab-043`. Versions on `main` go 0.41.x, then 0.43.0 (the vocabulary bump); do not stamp 0.42.0 on `main`.
 
+## v0.89.4 - 2026-12-10 (PM-allocated; not breaking: YaRN rotary frequencies and top_k_last_dim; written by pm-assist from the PR body)
+
+- **Added:** `fuel-transformers` `models::rope_yarn` (`YarnRopeParams`, `RopeFrequencies`, `yarn_rope_frequencies`) gives YaRN rotary frequencies, including partial rotary, with Transformers credit in `THIRD-PARTY-NOTICES.md`; `fuel-tensor` gains `Tensor::top_k_last_dim`, usable with `gather` for F32 and BF16 values.
+- **Changed:** the `fuel-dispatch` executor sizes and tags a contiguous operand copy of a bundled slot with the reader's graph dtype.
+
 ## v0.89.3 - 2026-12-10 (PM-allocated; not breaking: CUDA lint cleanup and roadmap rows; written by pm-assist from the PR body)
 
 - Clippy fixes for building with CUDA and without `dev-tools`; the removed items are inside private modules.

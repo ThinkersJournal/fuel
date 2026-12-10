@@ -164,3 +164,4 @@ pub mod lazy_yi;
 pub mod lazy_yolov3;
 pub mod lazy_yolov8;
 pub mod lazy_z_image;
+pub mod rope_yarn;

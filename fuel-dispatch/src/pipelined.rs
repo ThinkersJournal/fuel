@@ -6387,7 +6387,7 @@ fn execute_work_item(
                 if already_contig {
                     source_arc
                 } else {
-                    auto_contiguize(&source_arc, &source_layout)?
+                    auto_contiguize(&source_arc, &source_layout, None)?
                 }
             };
             let source_layout_kernel = fuel_ir::Layout::contiguous(source_layout.shape().clone());
@@ -6491,7 +6491,7 @@ fn execute_work_item(
                 if already_contig {
                     source_arc
                 } else {
-                    auto_contiguize(&source_arc, &source_layout)?
+                    auto_contiguize(&source_arc, &source_layout, None)?
                 }
             };
             let source_layout_kernel = fuel_ir::Layout::contiguous(source_layout.shape().clone());
@@ -6592,7 +6592,7 @@ fn execute_work_item(
                 if already_contig {
                     source_arc
                 } else {
-                    auto_contiguize(&source_arc, &source_layout)?
+                    auto_contiguize(&source_arc, &source_layout, None)?
                 }
             };
             let source_layout_kernel = fuel_ir::Layout::contiguous(source_layout.shape().clone());
@@ -6940,7 +6940,7 @@ fn execute_work_item(
             let src_input = if already_contig {
                 src_arc
             } else {
-                auto_contiguize(&src_arc, &src_layout)?
+                auto_contiguize(&src_arc, &src_layout, None)?
             };
             let kernel_input_layout = fuel_ir::Layout::contiguous(src_layout.shape().clone());
             // CapturedRun build-out (4b-ζ): in Reuse (capture/replay) mode,
@@ -7106,7 +7106,7 @@ fn execute_work_item(
                 _ => None,
             };
             let out_arc = if let Some(dest_arc) = reuse_arc {
-                contiguize_into(&dest_arc, &input_arc, &input_layout)?;
+                contiguize_into(&dest_arc, &input_arc, &input_layout, item.dtype)?;
                 dest_arc
             } else if input_layout.is_contiguous() && input_layout.start_offset() == 0 {
                 // Zero-copy when the input is already contiguous + zero
@@ -7115,7 +7115,7 @@ fn execute_work_item(
                 input_arc
             } else {
                 // Allocate + copy via the contiguize kernel.
-                let arc = auto_contiguize(&input_arc, &input_layout)?;
+                let arc = auto_contiguize(&input_arc, &input_layout, Some(item.dtype))?;
                 if let Some(p) = persistent.as_deref_mut()
                     && p.mode == PersistentMode::Record
                 {
@@ -7165,7 +7165,7 @@ fn execute_work_item(
             // a separate concern from stride support.
             let kernel_handles_strided = compiled.caps.strided_input;
             let t_gather = crate::compiled::op_profile::PhaseTimer::start("kernel.gather_inputs");
-            for in_id in &item.inputs {
+            for (operand, in_id) in item.inputs.iter().enumerate() {
                 let in_arc = cache.get(in_id).cloned().ok_or_else(|| {
                     Error::Msg(format!(
                         "PipelinedExecutor: input {:?} of {:?} not realized",
@@ -7196,7 +7196,12 @@ fn execute_work_item(
                 // assumes storage.len_bytes() == layout.elem_count() *
                 // dtype.size_bytes(). Until kernels universally trust
                 // layout over storage, we conservatively materialize.
-                let in_dtype = in_arc.read().map_err(|_| poisoned("input storage"))?.dtype;
+                // `compiled.dtypes` lists the inputs in order, then outputs.
+                let slot_dtype = compiled.dtypes.get(operand).copied();
+                let in_dtype = element_dtype(
+                    &*in_arc.read().map_err(|_| poisoned("input storage"))?,
+                    slot_dtype,
+                );
                 let in_len_bytes = in_arc
                     .read()
                     .map_err(|_| poisoned("input storage"))?
@@ -7212,7 +7217,7 @@ fn execute_work_item(
                     input_arcs.push(in_arc);
                     kernel_layouts.push(in_layout);
                 } else {
-                    let contig_arc = auto_contiguize(&in_arc, &in_layout)?;
+                    let contig_arc = auto_contiguize(&in_arc, &in_layout, slot_dtype)?;
                     input_arcs.push(contig_arc);
                     kernel_layouts.push(fuel_ir::Layout::contiguous(in_layout.shape().clone()));
                 }
@@ -8225,6 +8230,16 @@ fn defer_evicted_vulkan_buffer(
     Ok(())
 }
 
+/// The dtype of the elements a reader of `storage` sees: for a bundled
+/// storage, the reader's own graph dtype (`slot_dtype`) when given; otherwise
+/// the storage's tag.
+fn element_dtype(storage: &Storage, slot_dtype: Option<DType>) -> DType {
+    match slot_dtype {
+        Some(d) if storage.bundle().is_some() => d,
+        _ => storage.dtype,
+    }
+}
+
 /// Materialize a contiguous Storage Arc from a non-contiguous one.
 /// Allocates a fresh buffer on the input's backend and copies the
 /// strided / offset / broadcast input into it via the backend's
@@ -8233,12 +8248,19 @@ fn defer_evicted_vulkan_buffer(
 /// duration of one kernel call (the upstream view op's output stays
 /// in the cache so other consumers still see the strided view).
 ///
+/// `slot_dtype` is the graph dtype of the value being read, when the caller
+/// has it (see [`element_dtype`]).
+///
 /// Stage 4 of Layout-on-Node — auto-Contiguize.
-fn auto_contiguize(arc: &Arc<RwLock<Storage>>, layout: &Layout) -> Result<Arc<RwLock<Storage>>> {
+fn auto_contiguize(
+    arc: &Arc<RwLock<Storage>>,
+    layout: &Layout,
+    slot_dtype: Option<DType>,
+) -> Result<Arc<RwLock<Storage>>> {
     let in_guard = arc
         .read()
         .map_err(|_| poisoned("input storage lock during auto_contiguize"))?;
-    let dtype = in_guard.dtype;
+    let dtype = element_dtype(&in_guard, slot_dtype);
     let dtype_size = dtype.size_in_bytes();
     let new_storage = match &in_guard.inner {
         fuel_memory::BackendStorage::Cpu(c) => {
@@ -8332,6 +8354,7 @@ fn contiguize_into(
     dest: &Arc<RwLock<Storage>>,
     arc: &Arc<RwLock<Storage>>,
     layout: &Layout,
+    slot_dtype: DType,
 ) -> Result<()> {
     let in_guard = arc
         .read()
@@ -8339,7 +8362,7 @@ fn contiguize_into(
     match &in_guard.inner {
         #[cfg(feature = "cuda")]
         fuel_memory::BackendStorage::Cuda(src_cuda) => {
-            let dtype_size = in_guard.dtype.size_in_bytes();
+            let dtype_size = element_dtype(&in_guard, Some(slot_dtype)).size_in_bytes();
             let mut dest_guard = dest
                 .write()
                 .map_err(|_| poisoned("dest storage lock during contiguize_into"))?;

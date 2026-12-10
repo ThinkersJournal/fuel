@@ -1426,6 +1426,14 @@ impl Tensor {
         }
     }
 
+    /// The `k` largest values along the last axis and their `U32` indices,
+    /// each `[.., k]`: descending, NaN largest, ties lower index first. A bad
+    /// `k`, a non-float dtype or a rank-0 input is an `Err`.
+    pub fn top_k_last_dim(&self, k: usize) -> std::result::Result<(Self, Self), fuel_ir::Error> {
+        let (values, indices) = self.inner.top_k_last_dim(k)?;
+        Ok((Self { inner: values }, Self { inner: indices }))
+    }
+
     /// Sum along a single dimension (dim removed from output). Bad
     /// `dim` surfaces as a typed error at build time. Accepts any [`Dim`].
     pub fn sum_dim<D: Dim>(&self, dim: D) -> std::result::Result<Self, fuel_ir::Error> {
@@ -10511,6 +10519,19 @@ mod phase_a1_wrapper_tests {
         assert_eq!(v[1], 61.0); // 1 + 20 + 40
         assert_eq!(v[2], 1.0);
         assert_eq!(v[3], 1.0);
+    }
+
+    /// The indices of `top_k_last_dim` work as `gather` indices, for F32 and
+    /// BF16 values.
+    #[test]
+    fn top_k_indices_feed_gather() {
+        let data = vec![1.0, 5.0, 4.0, 2.0, 3.0, 9.0, 0.0, 8.0, 7.0, 6.0];
+        for dtype in [DType::F32, DType::BF16] {
+            let x = cpu_f32(data.clone(), &[2, 5]);
+            let (_, indices) = x.to_dtype(dtype).unwrap().top_k_last_dim(3).unwrap();
+            let picked = x.gather(1, &indices).unwrap().realize_f32();
+            assert_eq!(picked, vec![5.0, 4.0, 3.0, 9.0, 8.0, 7.0], "{dtype:?}");
+        }
     }
 
     #[test]

@@ -330,6 +330,7 @@ DEALINGS IN THE SOFTWARE.
 - Origin: https://github.com/huggingface/transformers, Apache License 2.0, `src/transformers/convert_slow_tokenizer.py`, "Copyright 2018 The HuggingFace Inc. team." (read at commit `ca8c871ede62b521a75a2ddfc5e1968ac9c8e097`; the licence text is in this repository's `LICENSE-APACHE`).
 - Used by: `fuel-examples/examples/marian-mt/python/convert_slow_tokenizer.py`, whose `MarianConverter.__init__` reproduces text of transformers' `SpmConverter.__init__`: the comment line `# from .utils import sentencepiece_model_pb2 as model_pb2` (lines 155 and 702 there) and the byte-fallback warning message (line 712 there, "The sentencepiece tokenizer that you are converting to a fast tokenizer uses the byte fallback option ..."). The class itself is a candle-authored subclass; the copied text is the derivation, so the file is stamped `Apache-2.0` and carries the copyright line above.
 - Not verified: whether older transformers revisions carried a `MarianConverter` this file came from; only the verbatim text above is established.
+- Also used by: `fuel-transformers/src/models/rope_yarn.rs` (the YaRN inverse-frequency and attention-factor formula, re-implemented in Rust from `_compute_yarn_parameters` and `yarn_get_mscale` in `src/transformers/modeling_rope_utils.py`, "Copyright 2024 The HuggingFace Team.", read at commit `ae61745a79914d83b8e600cea57341af82f19eb2`; no source copied). Its test constants are output of transformers 5.27.0.
 
 ## bitsandbytes
 
