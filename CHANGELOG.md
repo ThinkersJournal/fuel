@@ -3,6 +3,11 @@ This documents the main changes to the `fuel` workspace.
 
 > **0.42.0 is not a `main` version.** It is reserved for a seam-only crates.io release (`fuel-kernel-seam-types` and `fuel-kernel-seam` on `unpopped-vocab` ^0.43.2) cut from the branch `seam-vocab-043`. Versions on `main` go 0.41.x, then 0.43.0 (the vocabulary bump); do not stamp 0.42.0 on `main`.
 
+## v0.89.5 - 2026-12-10 (PM-allocated; not breaking: LagunaModel prefill on CPU and a serde update; written by pm-assist from the PR body)
+
+- **Added:** `fuel-transformers` LagunaModel prefill on CPU (row 178, second slice), matched against the reference code on a tiny synthetic config. Real Laguna weights have not been loaded and BF16 has not been run.
+- **Changed:** `serde_json` floor 1.0.99 -> 1.0.157, the patched version for RUSTSEC-2026-0649, -0650 and -0659; `serde` floor 1.0.171 -> 1.0.230.
+
 ## v0.89.4 - 2026-12-10 (PM-allocated; not breaking: YaRN rotary frequencies and top_k_last_dim; written by pm-assist from the PR body)
 
 - **Added:** `fuel-transformers` `models::rope_yarn` (`YarnRopeParams`, `RopeFrequencies`, `yarn_rope_frequencies`) gives YaRN rotary frequencies, including partial rotary, with Transformers credit in `THIRD-PARTY-NOTICES.md`; `fuel-tensor` gains `Tensor::top_k_last_dim`, usable with `gather` for F32 and BF16 values.
