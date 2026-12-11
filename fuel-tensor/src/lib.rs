@@ -48,6 +48,7 @@ pub use const_residency::WeightResidencyStats;
 pub mod cpu_accel;
 pub mod cuda_backend;
 pub mod decode_shape;
+pub mod decode_state_bytes;
 pub mod device;
 pub mod dtype;
 pub mod factories;
