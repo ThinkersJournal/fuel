@@ -10,4 +10,5 @@
     version.workspace    = true
 
 [dependencies]
+    half = { workspace = true }
     fuel-ir = { workspace = true }

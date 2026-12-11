@@ -2091,7 +2091,8 @@ const WEIGHT_RESIDENCY_SHARE_PERCENT: u64 = 40;
 
 /// The byte cap for `device`'s weight residency, or `None` for no residency.
 ///
-/// `FUEL_WEIGHT_RESIDENCY_BYTES` wins when set. Otherwise the cap is [`WEIGHT_RESIDENCY_SHARE_PERCENT`]
+/// `FUEL_WEIGHT_RESIDENCY_BYTES` wins when set. Otherwise the CPU device has no cap (every entry is
+/// storage its realizes would each have built for themselves), and for any other device the cap is [`WEIGHT_RESIDENCY_SHARE_PERCENT`]
 /// of the device's reported total memory (Vulkan: the `VK_EXT_memory_budget` device-local budget; CUDA:
 /// the driver's total). A device that cannot report it (a Vulkan driver without that extension, a
 /// backend with no runtime surface) gets `None`: no signal means no residency, never a guessed cap,
@@ -2100,8 +2101,32 @@ fn weight_residency_cap(device: &Device) -> Option<u64> {
     if let Ok(v) = std::env::var(WEIGHT_RESIDENCY_BYTES_ENV) {
         return v.trim().parse::<u64>().ok().filter(|&n| n > 0);
     }
+    if device.location() == DeviceLocation::Cpu {
+        return Some(u64::MAX);
+    }
     let total = device.as_dyn().as_backend_runtime()?.total_bytes()?;
     Some(total / 100 * WEIGHT_RESIDENCY_SHARE_PERCENT).filter(|&n| n > 0)
+}
+
+/// A new storage handle over the same CPU bytes as `shared`. The bytes are reference counted and
+/// copied on write, so nothing is duplicated until somebody writes.
+fn own_cpu_handle(shared: &Arc<RwLock<Storage>>) -> Result<Arc<RwLock<Storage>>> {
+    let guard = shared
+        .read()
+        .map_err(|_| Error::Msg("resident weight lock poisoned".into()).bt())?;
+    #[allow(unreachable_patterns)] // only `Cpu` exists at default features
+    let bytes = match &guard.inner {
+        BackendStorage::Cpu(bytes) => bytes.clone(),
+        _ => {
+            return Err(
+                Error::Msg("a CPU device's resident weight is not CPU storage".into()).bt(),
+            );
+        }
+    };
+    Ok(Arc::new(RwLock::new(Storage::new(
+        BackendStorage::Cpu(bytes),
+        guard.dtype,
+    ))))
 }
 
 impl InferenceContext {
@@ -2344,15 +2369,16 @@ impl InferenceContext {
         )
     }
 
-    /// [`Self::cloned_persistent`] plus, on a non-CPU device, the resident device copy of every weight
-    /// `Const` of `graph` whose source array this device has already uploaded (uploading it now the
-    /// first time). `build_const_cache` skips every node already in the cache, so a seeded weight costs
-    /// the realize nothing. Per-call arrays (no live source) are left to `build_const_cache`.
+    /// [`Self::cloned_persistent`] plus the resident copy of every weight `Const` of `graph` whose
+    /// source array this device has already uploaded (uploading it now the first time).
+    /// `build_const_cache` skips every node already in the cache, so a seeded weight costs the realize
+    /// nothing. Per-call arrays (no live source) are left to `build_const_cache`.
+    ///
+    /// On the CPU every context gets its own handle onto the resident bytes, so a write through one
+    /// handle copies first and no other context sees it.
     fn realize_cache(&self, graph: &Arc<RwLock<Graph>>) -> Result<StorageCache> {
         let mut cache = self.cloned_persistent();
-        if self.device.location() == DeviceLocation::Cpu
-            || std::env::var(WEIGHT_RESIDENCY_ENV).as_deref() == Ok("0")
-        {
+        if std::env::var(WEIGHT_RESIDENCY_ENV).as_deref() == Ok("0") {
             return Ok(cache);
         }
         let Some(cap) = weight_residency_cap(&self.device) else {
@@ -2394,6 +2420,11 @@ impl InferenceContext {
                 crate::pipelined_bridge::upload_host_buffer_to_device(&self.device, host)
             })?;
             if let Some(storage) = resident {
+                let storage = if self.device.location() == DeviceLocation::Cpu {
+                    own_cpu_handle(&storage)?
+                } else {
+                    storage
+                };
                 cache.insert(id, storage);
             }
         }
@@ -3084,10 +3115,77 @@ mod tests {
         assert!(LatentKvCache::with_capacity(1, 4, vec![], DType::F32, &device).is_err());
     }
 
-    /// ROADMAP row 172 control: a CPU realize never touches the device's weight residency (no upload, no
-    /// entry, no hit), and the weights it computes with are exactly the source arrays.
+    /// The CPU storage a fresh context seeds for one `Const` built from `data`.
+    fn seeded_cpu_weight(dev: &Device, data: &Arc<[f32]>) -> Arc<RwLock<Storage>> {
+        let t = fuel_graph::NodeHandle::from_f32(
+            Arc::clone(data),
+            Shape::from_dims(&[data.len()]),
+            dev.as_dyn(),
+        )
+        .unwrap();
+        let cache = InferenceContext::new(dev.clone())
+            .realize_cache(t.graph())
+            .expect("seed");
+        Arc::clone(cache.get(&t.id()).expect("the weight Const is seeded"))
+    }
+
+    #[allow(unreachable_patterns)] // only `Cpu` exists at default features
+    fn cpu_data_ptr(storage: &Arc<RwLock<Storage>>) -> *const u8 {
+        match &storage.read().unwrap().inner {
+            BackendStorage::Cpu(b) => b.bytes().as_ptr(),
+            _ => panic!("expected CPU storage"),
+        }
+    }
+
+    /// Two CPU sessions on one device read one copy of a weight, each through its own handle: a write
+    /// through one handle copies first, so the other session still reads the original bytes.
     #[test]
-    fn a_cpu_realize_leaves_the_weight_residency_untouched() {
+    #[allow(unreachable_patterns)] // only `Cpu` exists at default features
+    fn two_cpu_contexts_share_one_copy_of_a_weight() {
+        let dev = Device::cpu();
+        let w: Arc<[f32]> = vec![1.0, 2.0, 3.0].into();
+        let first = seeded_cpu_weight(&dev, &w);
+        let second = seeded_cpu_weight(&dev, &w);
+        assert_eq!(
+            cpu_data_ptr(&first),
+            cpu_data_ptr(&second),
+            "one shared copy"
+        );
+        assert!(
+            !Arc::ptr_eq(&first, &second),
+            "each session has its own handle"
+        );
+        let stats = dev.weight_residency_stats();
+        assert_eq!((stats.uploads, stats.hits, stats.resident), (1, 1, 1));
+
+        match &mut first.write().unwrap().inner {
+            BackendStorage::Cpu(b) => b.bytes_mut()[..4].copy_from_slice(&9.0_f32.to_le_bytes()),
+            _ => panic!("expected CPU storage"),
+        }
+        let read = |s: &Arc<RwLock<Storage>>| match &s.read().unwrap().inner {
+            BackendStorage::Cpu(b) => b.as_slice::<f32>().unwrap().to_vec(),
+            _ => panic!("expected CPU storage"),
+        };
+        assert_eq!(read(&first), vec![9.0, 2.0, 3.0]);
+        assert_eq!(read(&second), vec![1.0, 2.0, 3.0]);
+        assert_eq!(read(&seeded_cpu_weight(&dev, &w)), vec![1.0, 2.0, 3.0]);
+    }
+
+    /// Sibling control: equal bytes in two source arrays are two weights, never one.
+    #[test]
+    fn two_cpu_weights_with_equal_bytes_are_not_shared() {
+        let dev = Device::cpu();
+        let a: Arc<[f32]> = vec![1.0, 2.0, 3.0].into();
+        let b: Arc<[f32]> = vec![1.0, 2.0, 3.0].into();
+        let first = seeded_cpu_weight(&dev, &a);
+        let second = seeded_cpu_weight(&dev, &b);
+        assert_ne!(cpu_data_ptr(&first), cpu_data_ptr(&second));
+        assert_eq!(dev.weight_residency_stats().uploads, 2);
+    }
+
+    /// A CPU realize that uses the shared copy computes with exactly the source values.
+    #[test]
+    fn a_cpu_realize_reads_the_shared_weight() {
         let dev = Device::cpu();
         let w: Arc<[f32]> = vec![1.0, 2.0, 3.0].into();
         let a =
@@ -3097,22 +3195,12 @@ mod tests {
             .const_f32_like(Arc::clone(&w), Shape::from_dims(&[3]))
             .unwrap();
         let y = a.add(&b);
-        assert_eq!(
-            a.graph().read().unwrap().const_origins().count(),
-            2,
-            "both weight Consts recorded their origin"
-        );
-        let ctx = InferenceContext::new(dev.clone());
         for _ in 0..2 {
-            let out = ctx
+            let out = InferenceContext::new(dev.clone())
                 .realize_one_as_with_env::<f32>(y.graph(), y.id(), &SymEnv::new())
                 .expect("cpu realize");
             assert_eq!(out, vec![2.0, 4.0, 6.0]);
         }
-        assert_eq!(
-            dev.weight_residency_stats(),
-            crate::WeightResidencyStats::default(),
-            "a CPU device must never use the residency"
-        );
+        assert_eq!(dev.weight_residency_stats().uploads, 1);
     }
 }

@@ -109,7 +109,35 @@ fn pipeline_from_pre(pre: &str) -> Result<Pipeline> {
     const REGEX_QWEN2: &str = r"(?:'[sS]|'[tT]|'[rR][eE]|'[vV][eE]|'[mM]|'[lL][lL]|'[dD])|[^\r\n\p{L}\p{N}]?\p{L}+|\p{N}| ?[^\s\p{L}\p{N}]+[\r\n]*|\s*[\r\n]+|\s+(?!\S)|\s+";
     const REGEX_LLAMA3: &str = r"(?:'[sS]|'[tT]|'[rR][eE]|'[vV][eE]|'[mM]|'[lL][lL]|'[dD])|[^\r\n\p{L}\p{N}]?\p{L}+|\p{N}{1,3}| ?[^\s\p{L}\p{N}]+[\r\n]*|\s*[\r\n]+|\s+(?!\S)|\s+";
 
+    // `poolside/Laguna-XS-2.1` tokenizer.json: runs of newlines join the text
+    // that follows them, then a GPT-style split.
+    const REGEX_LAGUNA_NEWLINES: &str = r"(?:\r?\n)+(?!\r?\n)";
+    const REGEX_LAGUNA: &str = r"(?i:'s|'t|'re|'ve|'m|'ll|'d)|[^\r\n\p{L}\p{N}]?\p{L}+|\p{N}| ?[^\s\p{L}\p{N}]+[\r\n]*|\s*[\r\n]+|\s+(?!\S)|\s+";
+
     Ok(match pre {
+        "laguna" => {
+            let split = |regex: &str, behavior| {
+                Split::new(SplitPattern::Regex(regex.to_string()), behavior, false)
+                    .map_err(Error::wrap)
+            };
+            Pipeline {
+                normalizer: None,
+                pretokenizer: Some(
+                    Sequence::new(vec![
+                        split(
+                            REGEX_LAGUNA_NEWLINES,
+                            SplitDelimiterBehavior::MergedWithNext,
+                        )?
+                        .into(),
+                        split(REGEX_LAGUNA, SplitDelimiterBehavior::Isolated)?.into(),
+                        ByteLevelPre::new(false, true, false).into(),
+                    ])
+                    .into(),
+                ),
+                decoder: Some(ByteLevelDecoder::new(true, true, true).into()),
+                post_processor: Some(ByteLevelProcessor::new(false, true, false).into()),
+            }
+        }
         // Matches Qwen2 tokenizer.json settings
         "qwen2" => Pipeline {
             normalizer: Some(NFC.into()),
@@ -286,13 +314,23 @@ impl TokenizerFromGguf for Tokenizer {
         // Mark special tokens so decode(skip_special_tokens = true) behaves as expected
         if let Ok(gguf_file::Value::Array(arr)) = metadata_value(ct, "tokenizer.ggml.token_type") {
             let mut specials = Vec::new();
+            let mut user_defined = Vec::new();
             for (idx, v) in arr.iter().enumerate() {
                 let ty = gguf_value_to_u32(v)?;
                 // Aligns with llama_token_type: treat non-normal/non-byte tokens as special.
                 let is_special = matches!(ty, 2..=5);
                 if is_special && let Some(tok) = tokens.get(idx) {
-                    specials.push(AddedToken::from(tok.clone(), true));
+                    // Laguna's user-defined tokens (`<think>`, `<tool_call>`, ...)
+                    // are matched whole but are part of the decoded text.
+                    if pre == "laguna" && ty == 4 {
+                        user_defined.push(AddedToken::from(tok.clone(), false).normalized(false));
+                    } else {
+                        specials.push(AddedToken::from(tok.clone(), true));
+                    }
                 }
+            }
+            if !user_defined.is_empty() {
+                tokenizer.add_tokens(user_defined).map_err(Error::wrap)?;
             }
             if !specials.is_empty() {
                 // tokenizers 0.23 takes an owned-item iterator (was `&[AddedToken]`)
@@ -329,5 +367,65 @@ impl TokenizerFromGguf for Tokenizer {
         }
 
         Ok(tokenizer)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gguf_file::Value;
+
+    /// A byte-level vocabulary with one user-defined and one control token.
+    fn tokenizer(pre: &str) -> Tokenizer {
+        let strings =
+            |v: &[&str]| Value::Array(v.iter().map(|s| Value::String(s.to_string())).collect());
+        let metadata = [
+            ("tokenizer.ggml.model", Value::String("gpt2".into())),
+            ("tokenizer.ggml.pre", Value::String(pre.into())),
+            (
+                "tokenizer.ggml.tokens",
+                // `Ġ` is a space and `Ċ` a newline in byte-level BPE.
+                strings(&["a", "b", "Ġ", "Ċ", "ĠĊ", "<think>", "<end>"]),
+            ),
+            ("tokenizer.ggml.merges", strings(&["Ġ Ċ"])),
+            (
+                "tokenizer.ggml.token_type",
+                Value::Array([1, 1, 1, 1, 1, 4, 3].map(Value::I32).to_vec()),
+            ),
+        ];
+        let content = gguf_file::Content {
+            magic: fuel_formats::gguf::VersionedMagic::GgufV3,
+            metadata: metadata
+                .into_iter()
+                .map(|(k, v)| (k.to_string(), v))
+                .collect(),
+            tensor_infos: Default::default(),
+            unsupported_tensors: Default::default(),
+            tensor_data_offset: 0,
+        };
+        Tokenizer::from_gguf(&content).unwrap()
+    }
+
+    fn ids(t: &Tokenizer, text: &str) -> Vec<u32> {
+        t.encode(text, false).unwrap().get_ids().to_vec()
+    }
+
+    /// A newline run starts a new piece, so the space before it is not joined
+    /// to it. The expected ids are what `poolside/Laguna-XS-2.1`'s
+    /// tokenizer.json rules give; `qwen2` is the contrast.
+    #[test]
+    fn laguna_splits_before_a_newline_run() {
+        assert_eq!(ids(&tokenizer("laguna"), "a \nb"), [0, 2, 3, 1]);
+        assert_eq!(ids(&tokenizer("qwen2"), "a \nb"), [0, 4, 1]);
+    }
+
+    #[test]
+    fn laguna_user_defined_tokens_survive_skip_special_decoding() {
+        let t = tokenizer("laguna");
+        assert_eq!(ids(&t, "<think><end>"), [5, 6]);
+        assert_eq!(t.decode(&[5, 6], true).unwrap(), "<think>");
+        assert_eq!(t.decode(&[5, 6], false).unwrap(), "<think><end>");
+        // Other pre-types treat both as special.
+        assert_eq!(tokenizer("qwen2").decode(&[5, 6], true).unwrap(), "");
     }
 }

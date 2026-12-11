@@ -6,7 +6,7 @@
 //! device handle. `CpuBackendStorage` is a backward-compat alias for `CpuStorage`.
 
 use float8::F8E4M3;
-use fuel_backend_contract::dyn_backend::{DynBackendDevice, DynBackendStorage};
+use fuel_backend_contract::dyn_backend::{DynBackendDevice, DynBackendStorage, SharedHostArray};
 use fuel_cpu_kernels::erf;
 use fuel_ir::conv::{ParamsConv1D, ParamsConv2D, ParamsConvTranspose1D, ParamsConvTranspose2D};
 use fuel_ir::op::{BinaryOp, CmpOp, ReduceOp, UnaryOp};
@@ -1484,6 +1484,15 @@ impl DynBackendDevice for CpuBackendDevice {
 
     fn storage_from_host_buffer_dyn(&self, buf: &HostBuffer) -> Result<Box<dyn DynBackendStorage>> {
         Ok(Box::new(CpuStorage(buf.clone())))
+    }
+
+    fn storage_from_shared_host_dyn(
+        &self,
+        array: &SharedHostArray,
+    ) -> Option<Box<dyn DynBackendStorage>> {
+        Some(Box::new(crate::shared_storage::SharedCpuStorage::new(
+            array.clone(),
+        )))
     }
 
     fn storage_from_host_buffer_owned_dyn(

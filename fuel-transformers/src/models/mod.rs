@@ -57,6 +57,7 @@ pub mod lazy_hiera;
 pub mod lazy_jina_bert;
 pub mod lazy_kv_cache;
 pub mod lazy_laguna;
+pub mod lazy_laguna_gguf;
 pub mod lazy_lfm2;
 pub mod lazy_llama2c;
 pub mod lazy_llama_full;

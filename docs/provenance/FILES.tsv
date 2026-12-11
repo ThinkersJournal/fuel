@@ -299,6 +299,7 @@ fuel-cpu-backend/src/lib.rs	not-traced	candle-core/examples/basics.rs	3 of 29 li
 fuel-cpu-backend/src/ops.rs	candle-modified	candle-core/src/cpu_backend/mod.rs	rename/copy 38%; 68% of 876 lines verbatim
 fuel-cpu-backend/src/probe.rs	own		no lineage; 0 of 34 lines verbatim in candle (0%)
 fuel-cpu-backend/src/quantized.rs	not-traced	candle-core/src/quantized/mod.rs	18 of 79 lines also appear in candle (mostly candle-core/src/quantized/mod.rs); not judged
+fuel-cpu-backend/src/shared_storage.rs	own		no lineage; 3 of 131 lines verbatim in candle (2%)
 fuel-cpu-backend/src/system_memory.rs	own		no lineage; 1 of 115 lines verbatim in candle (1%)
 fuel-cpu-backend/src/utils.rs	candle-modified	candle-core/src/cpu_backend/utils.rs	rename/copy 87%; 85% of 211 lines verbatim
 fuel-cpu-backend/tests/bf16_minmax_move_or_round.rs	own		no lineage; 1 of 84 lines verbatim in candle (1%)
@@ -1546,6 +1547,7 @@ fuel-transformers/src/models/lazy_hiera.rs	not-traced	candle-transformers/src/mo
 fuel-transformers/src/models/lazy_jina_bert.rs	not-traced	candle-transformers/src/models/blip_text.rs	21 of 419 lines also appear in candle (mostly candle-transformers/src/models/blip_text.rs); not judged
 fuel-transformers/src/models/lazy_kv_cache.rs	not-traced	candle-nn/src/kv_cache.rs	same file name as candle candle-nn/src/kv_cache.rs; a port or re-expression is presumed until judged
 fuel-transformers/src/models/lazy_laguna.rs	not-traced	candle-transformers/src/models/qwen2_moe.rs	24 of 481 lines also appear in candle (mostly candle-transformers/src/models/qwen2_moe.rs); not judged
+fuel-transformers/src/models/lazy_laguna_gguf.rs	not-traced		lives in a directory that mirrors candle-transformers/src/models/; no same-name file; not judged
 fuel-transformers/src/models/lazy_laguna_goldens.rs	not-traced		lives in a directory that mirrors candle-transformers/src/models/; no same-name file; not judged
 fuel-transformers/src/models/lazy_lfm2.rs	not-traced	candle-transformers/src/models/granite.rs	20 of 646 lines also appear in candle (mostly candle-transformers/src/models/granite.rs); not judged
 fuel-transformers/src/models/lazy_llama2c.rs	not-traced		lives in a directory that mirrors candle-transformers/src/models/; no same-name file; not judged

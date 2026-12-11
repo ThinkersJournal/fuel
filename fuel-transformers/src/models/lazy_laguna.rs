@@ -133,7 +133,7 @@ impl LagunaConfig {
         raw.resolve()
     }
 
-    fn validate(&self) -> Result<()> {
+    pub(crate) fn validate(&self) -> Result<()> {
         let bad = |what: String| Err(Error::Msg(format!("Laguna config: {what}")));
         let n = self.num_hidden_layers;
         if self.attention_heads.len() != n || self.attention_kinds.len() != n {
@@ -621,8 +621,105 @@ fn causal_mask(anchor: &Tensor, seq: usize, window: Option<usize>) -> Result<Ten
     anchor.const_f32_like(data, Shape::from_dims(&[1, 1, seq, seq]))
 }
 
+// ---- HuggingFace safetensors loader ----------------------------------------
+
+impl LagunaWeights {
+    /// Load a `LagunaForCausalLM` checkpoint. Linear weights keep BF16 when the
+    /// file is BF16; embeddings, norm gains and the router are read as f32.
+    ///
+    /// The router's selection bias is read from `mlp.experts.` (the published
+    /// checkpoints) or `mlp.gate.` (the reference module's own name), and is
+    /// absent if neither is in the file. `lm_head.weight` is required.
+    pub fn load_from_mmapped(
+        st: &fuel_formats::safetensors::MmapedSafetensors,
+        cfg: &LagunaConfig,
+    ) -> Result<Self> {
+        use fuel_tensor::lazy::{
+            load_tensor_as_f32, load_transposed_matrix,
+            load_transposed_matrix_preserve_dtype as linear,
+        };
+        cfg.validate()?;
+        let h = cfg.hidden_size;
+        let kv_dim = cfg.num_key_value_heads * cfg.head_dim;
+
+        let vector = |name: String, len: usize| -> Result<Arc<[f32]>> {
+            let v = load_tensor_as_f32(st, &name)?;
+            if v.len() != len {
+                return Err(Error::Msg(format!(
+                    "Laguna weights: {name:?} has {} elements, expected {len}",
+                    v.len(),
+                )));
+            }
+            Ok(v.into())
+        };
+        let mlp = |prefix: String, inter: usize| -> Result<LagunaMlpWeights> {
+            Ok(LagunaMlpWeights {
+                gate_w: linear(st, &format!("{prefix}.gate_proj.weight"), inter, h)?,
+                up_w: linear(st, &format!("{prefix}.up_proj.weight"), inter, h)?,
+                down_w: linear(st, &format!("{prefix}.down_proj.weight"), h, inter)?,
+            })
+        };
+
+        let mut layers = Vec::with_capacity(cfg.num_hidden_layers);
+        for i in 0..cfg.num_hidden_layers {
+            let p = format!("model.layers.{i}");
+            let a = format!("{p}.self_attn");
+            let heads = cfg.attention_heads[i];
+            let q_dim = heads * cfg.head_dim;
+            let gate_out = match cfg.gating {
+                LagunaGating::None => None,
+                LagunaGating::PerHead => Some(heads),
+                LagunaGating::PerElement => Some(q_dim),
+            };
+            let ffn = if cfg.layer_uses_moe(i) {
+                let n = cfg.num_experts;
+                let router_w =
+                    load_transposed_matrix(st, &format!("{p}.mlp.gate.weight"), n, h)?.into();
+                let bias_name = ["experts", "gate"]
+                    .map(|m| format!("{p}.mlp.{m}.e_score_correction_bias"))
+                    .into_iter()
+                    .find(|name| st.get(name).is_ok());
+                LagunaFfn::Moe {
+                    router_w,
+                    score_bias: bias_name.map(|name| vector(name, n)).transpose()?,
+                    experts: (0..n)
+                        .map(|e| mlp(format!("{p}.mlp.experts.{e}"), cfg.moe_intermediate_size))
+                        .collect::<Result<_>>()?,
+                    shared: mlp(
+                        format!("{p}.mlp.shared_expert"),
+                        cfg.shared_expert_intermediate_size,
+                    )?,
+                }
+            } else {
+                LagunaFfn::Dense(mlp(format!("{p}.mlp"), cfg.intermediate_size)?)
+            };
+            layers.push(LagunaLayerWeights {
+                attn_norm_gain: vector(format!("{p}.input_layernorm.weight"), h)?,
+                ffn_norm_gain: vector(format!("{p}.post_attention_layernorm.weight"), h)?,
+                attn_q: linear(st, &format!("{a}.q_proj.weight"), q_dim, h)?,
+                attn_k: linear(st, &format!("{a}.k_proj.weight"), kv_dim, h)?,
+                attn_v: linear(st, &format!("{a}.v_proj.weight"), kv_dim, h)?,
+                attn_o: linear(st, &format!("{a}.o_proj.weight"), h, q_dim)?,
+                attn_gate: gate_out
+                    .map(|o| linear(st, &format!("{a}.g_proj.weight"), o, h))
+                    .transpose()?,
+                q_norm_gain: vector(format!("{a}.q_norm.weight"), cfg.head_dim)?,
+                k_norm_gain: vector(format!("{a}.k_norm.weight"), cfg.head_dim)?,
+                ffn,
+            });
+        }
+
+        Ok(Self {
+            token_embedding: vector("model.embed_tokens.weight".into(), cfg.vocab_size * h)?,
+            layers,
+            final_norm_gain: vector("model.norm.weight".into(), h)?,
+            output: linear(st, "lm_head.weight", cfg.vocab_size, h)?,
+        })
+    }
+}
+
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     include!("lazy_laguna_goldens.rs");
@@ -739,7 +836,7 @@ mod tests {
 
     /// The generator's tiny config: five layers (full, three sliding, full),
     /// dense MLP in layer 0, 4 or 6 query heads over 2 key/value heads.
-    fn tiny_json(variant: &str) -> String {
+    pub(crate) fn tiny_json(variant: &str) -> String {
         format!(
             r#"{{
                 "vocab_size": 16, "hidden_size": 16, "intermediate_size": 24,
@@ -769,14 +866,14 @@ mod tests {
         )
     }
 
-    const PER_HEAD: &str = r#""gating": "per-head", "norm_topk_prob": true"#;
+    pub(crate) const PER_HEAD: &str = r#""gating": "per-head", "norm_topk_prob": true"#;
     const PER_ELEMENT: &str =
         r#""gating": true, "norm_topk_prob": false, "moe_router_logit_softcapping": 2.0"#;
     const TOKENS: [u32; 8] = [1, 5, 9, 2, 14, 3, 7, 11];
 
     // f32 on both sides. Measured on CPU: 4.5e-6 for the matching runs, above
     // 1.0 for every control below.
-    const TOL: f32 = 5e-5;
+    pub(crate) const TOL: f32 = 5e-5;
 
     fn per_head() -> LagunaModel {
         model(
@@ -785,12 +882,12 @@ mod tests {
         )
     }
 
-    fn logits(m: &LagunaModel) -> Vec<f32> {
+    pub(crate) fn logits(m: &LagunaModel) -> Vec<f32> {
         m.forward(&TOKENS).unwrap().realize_f32()
     }
 
     /// Largest difference relative to `max(1, |want|)`.
-    fn worst(got: &[f32], want: &[f32]) -> f32 {
+    pub(crate) fn worst(got: &[f32], want: &[f32]) -> f32 {
         assert_eq!(got.len(), want.len());
         got.iter()
             .zip(want)
@@ -841,6 +938,164 @@ mod tests {
             println!("{name}: worst difference {d:e}");
             assert!(d > 10.0 * TOL, "{name} moved the logits by only {d:e}");
         }
+    }
+
+    /// The tiny model's tensors under the published checkpoint's names, in its
+    /// `[out, input]` layout.
+    pub(crate) fn checkpoint(
+        cfg: &LagunaConfig,
+        bias_scale: f32,
+    ) -> Vec<(String, Vec<usize>, Vec<f32>)> {
+        let (h, d, kv) = (cfg.hidden_size, cfg.head_dim, cfg.num_key_value_heads);
+        let mut out = Vec::new();
+        let mut put = |name: String, shape: Vec<usize>, data: Vec<f32>| {
+            assert_eq!(shape.iter().product::<usize>(), data.len(), "{name}");
+            out.push((name, shape, data));
+        };
+        let raw = |name: &str, shape: &[usize]| fill(name, shape.iter().product());
+        let norm = |name: &str, n: usize| gain(name, n).to_vec();
+        for (name, shape) in [
+            ("model.embed_tokens.weight", [cfg.vocab_size, h]),
+            ("lm_head.weight", [cfg.vocab_size, h]),
+        ] {
+            put(name.into(), shape.to_vec(), raw(name, &shape));
+        }
+        let n = "model.norm.weight";
+        put(n.into(), vec![h], norm(n, h));
+        for i in 0..cfg.num_hidden_layers {
+            let p = format!("model.layers.{i}");
+            let a = format!("{p}.self_attn");
+            let heads = cfg.attention_heads[i];
+            for (name, len) in [
+                (format!("{p}.input_layernorm.weight"), h),
+                (format!("{p}.post_attention_layernorm.weight"), h),
+                (format!("{a}.q_norm.weight"), d),
+                (format!("{a}.k_norm.weight"), d),
+            ] {
+                let data = norm(&name, len);
+                put(name, vec![len], data);
+            }
+            let gate_out = match cfg.gating {
+                LagunaGating::PerHead => heads,
+                _ => heads * d,
+            };
+            let mut matrices = vec![
+                (format!("{a}.q_proj.weight"), [heads * d, h]),
+                (format!("{a}.k_proj.weight"), [kv * d, h]),
+                (format!("{a}.v_proj.weight"), [kv * d, h]),
+                (format!("{a}.o_proj.weight"), [h, heads * d]),
+                (format!("{a}.g_proj.weight"), [gate_out, h]),
+            ];
+            let mut mlp = |prefix: String, inter: usize| {
+                matrices.push((format!("{prefix}.gate_proj.weight"), [inter, h]));
+                matrices.push((format!("{prefix}.up_proj.weight"), [inter, h]));
+                matrices.push((format!("{prefix}.down_proj.weight"), [h, inter]));
+            };
+            if cfg.layer_uses_moe(i) {
+                mlp(
+                    format!("{p}.mlp.shared_expert"),
+                    cfg.shared_expert_intermediate_size,
+                );
+                let (e_n, inter) = (cfg.num_experts, cfg.moe_intermediate_size);
+                let router = format!("{p}.mlp.gate.weight");
+                let data = raw(&router, &[e_n, h]);
+                put(router, vec![e_n, h], data);
+                let bias = fill(&format!("{p}.mlp.gate.e_score_correction_bias"), e_n);
+                put(
+                    format!("{p}.mlp.experts.e_score_correction_bias"),
+                    vec![e_n],
+                    bias.iter().map(|v| bias_scale * v).collect(),
+                );
+                for e in 0..e_n {
+                    // The reference module stacks gate and up in one tensor.
+                    let gate_up = fill(&format!("{p}.mlp.experts.gate_up_proj.{e}"), 2 * inter * h);
+                    let (gate, up) = gate_up.split_at(inter * h);
+                    let ep = format!("{p}.mlp.experts.{e}");
+                    put(
+                        format!("{ep}.gate_proj.weight"),
+                        vec![inter, h],
+                        gate.to_vec(),
+                    );
+                    put(format!("{ep}.up_proj.weight"), vec![inter, h], up.to_vec());
+                    let down = fill(&format!("{p}.mlp.experts.down_proj.{e}"), h * inter);
+                    put(format!("{ep}.down_proj.weight"), vec![h, inter], down);
+                }
+            } else {
+                mlp(format!("{p}.mlp"), cfg.intermediate_size);
+            }
+            for (name, shape) in matrices {
+                let data = raw(&name, &shape);
+                put(name, shape.to_vec(), data);
+            }
+        }
+        out
+    }
+
+    /// Write `tensors` as two safetensors shards and load them.
+    fn load_shards(
+        tensors: &[(String, Vec<usize>, Vec<f32>)],
+        cfg: &LagunaConfig,
+    ) -> Result<LagunaWeights> {
+        use safetensors::tensor::TensorView;
+        let dir = tempfile::tempdir().unwrap();
+        let paths: Vec<_> = tensors
+            .chunks(tensors.len().div_ceil(2))
+            .enumerate()
+            .map(|(i, shard)| {
+                let bytes: Vec<Vec<u8>> = shard
+                    .iter()
+                    .map(|(_, _, d)| d.iter().flat_map(|v| v.to_le_bytes()).collect())
+                    .collect();
+                let views = shard.iter().zip(&bytes).map(|((name, shape, _), b)| {
+                    let view = TensorView::new(safetensors::Dtype::F32, shape.clone(), b).unwrap();
+                    (name.clone(), view)
+                });
+                let path = dir.path().join(format!("model-{i}.safetensors"));
+                std::fs::write(&path, safetensors::serialize(views, None).unwrap()).unwrap();
+                path
+            })
+            .collect();
+        // SAFETY: the files were just written and nothing else touches them.
+        let st = unsafe { fuel_formats::safetensors::MmapedSafetensors::multi(&paths) }.unwrap();
+        LagunaWeights::load_from_mmapped(&st, cfg)
+    }
+
+    #[test]
+    fn a_sharded_checkpoint_loads_to_the_reference_logits() {
+        for (variant, bias_scale, want) in [
+            (PER_HEAD, 0.0, &PER_HEAD_LOGITS[..]),
+            (PER_ELEMENT, 0.5, &PER_ELEMENT_LOGITS[..]),
+        ] {
+            let config = LagunaConfig::from_hf_json_str(&tiny_json(variant)).unwrap();
+            let weights = load_shards(&checkpoint(&config, bias_scale), &config).unwrap();
+            let d = worst(&logits(&LagunaModel { config, weights }), want);
+            println!("loaded {variant}: worst difference {d:e}");
+            assert!(d < TOL, "{variant}: worst difference {d:e}");
+        }
+    }
+
+    #[test]
+    fn a_missing_or_misshapen_tensor_is_an_error_that_names_it() {
+        let config = LagunaConfig::from_hf_json_str(&tiny_json(PER_HEAD)).unwrap();
+        let all = checkpoint(&config, 0.0);
+        for name in [
+            "lm_head.weight",
+            "model.layers.1.self_attn.g_proj.weight",
+            "model.layers.2.mlp.experts.5.up_proj.weight",
+        ] {
+            let mut missing = all.clone();
+            missing.retain(|(n, _, _)| n != name);
+            assert_eq!(missing.len() + 1, all.len(), "{name} is in the fixture");
+            let err = load_shards(&missing, &config).expect_err(name);
+            assert!(err.to_string().contains(name), "{name}: {err}");
+        }
+        let name = "model.layers.0.self_attn.q_norm.weight";
+        let mut short = all.clone();
+        let t = short.iter_mut().find(|(n, _, _)| n == name).unwrap();
+        t.1 = vec![t.2.len() - 1];
+        t.2.pop();
+        let err = load_shards(&short, &config).expect_err(name);
+        assert!(err.to_string().contains(name), "{name}: {err}");
     }
 
     #[test]

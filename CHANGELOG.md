@@ -3,6 +3,13 @@ This documents the main changes to the `fuel` workspace.
 
 > **0.42.0 is not a `main` version.** It is reserved for a seam-only crates.io release (`fuel-kernel-seam-types` and `fuel-kernel-seam` on `unpopped-vocab` ^0.43.2) cut from the branch `seam-vocab-043`. Versions on `main` go 0.41.x, then 0.43.0 (the vocabulary bump); do not stamp 0.42.0 on `main`.
 
+## v0.89.6 - 2026-12-11 (PM-allocated; not breaking: Laguna loaders and tokenizer, shared CPU weight storage; written by pm-assist from the PR body)
+
+- `LagunaWeights::load_from_mmapped` (safetensors, sharded or not) and `LagunaModel::from_gguf` load Laguna checkpoints; Q4_0 and K-quant weights stay quantized. Tested on tiny synthetic files; real weights have not been loaded and BF16 has not been run.
+- `fuel-loaders`: `laguna` GGUF tokenizer pre-type.
+- `InferenceContext` contexts on one CPU `Device` read one copy of each weight, each through its own copy-on-write handle (`FUEL_WEIGHT_RESIDENCY=0` turns it off). On the CPU, a `Const` built from an array the caller still holds reads that array.
+- New: `SharedHostArray` and `DynBackendDevice::storage_from_shared_host_dyn` (defaults to `None`). `fuel-backend-contract` now depends on `half`.
+
 ## v0.89.5 - 2026-12-10 (PM-allocated; not breaking: LagunaModel prefill on CPU and a serde update; written by pm-assist from the PR body)
 
 - **Added:** `fuel-transformers` LagunaModel prefill on CPU (row 178, second slice), matched against the reference code on a tiny synthetic config. Real Laguna weights have not been loaded and BF16 has not been run.

@@ -298,7 +298,8 @@ impl Device {
 
     /// Counters of this device's weight residency: how many weight `Const`s were served from an
     /// earlier upload, how many were uploaded, how many were evicted and how many are resident now.
-    /// Shared by every clone of this `Device`; always zero on a CPU device.
+    /// Shared by every clone of this `Device`. On a CPU device an "upload" is the one shared copy of a
+    /// weight that every context on the device reads.
     pub fn weight_residency_stats(&self) -> crate::const_residency::WeightResidencyStats {
         self.weights
             .0

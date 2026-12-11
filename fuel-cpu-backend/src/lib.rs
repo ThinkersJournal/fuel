@@ -25,6 +25,7 @@ pub mod host_storage;
 pub mod ops;
 pub mod probe;
 pub mod quantized;
+mod shared_storage;
 pub mod system_memory;
 pub mod utils;
 

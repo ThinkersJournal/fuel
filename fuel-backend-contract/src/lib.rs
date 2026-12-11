@@ -55,6 +55,6 @@ pub mod storage;
 pub use backend::{
     BackendCapabilityProvider, BackendRuntime, BackendStorage, BackendStreams, HostStorage,
 };
-pub use dyn_backend::{DynBackendDevice, DynBackendStorage};
+pub use dyn_backend::{DynBackendDevice, DynBackendStorage, SharedHostArray};
 pub use quantized::{DynQuantizedStorage, QuantizedDeviceKernels};
 pub use storage::{Storage, allocate_bundled_storage};

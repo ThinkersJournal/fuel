@@ -64,6 +64,7 @@ pub use run::{
 pub use shape::primitive_shape;
 
 use crate::registry::{FusedOpId, FusedOpParams};
+use fuel_backend_contract::SharedHostArray;
 use fuel_backend_contract::Storage;
 use fuel_ir::{DType, DeviceLocation, DynScalar, Layout, Scalar, Shape, SymId, probe::BackendId};
 use half::{bf16, f16};
@@ -1588,6 +1589,53 @@ fn op_short_name(op: &Op) -> &'static str {
 /// G2 helper: element count of a `HostBuffer`. Used by NodeHandle's
 /// constructors to validate that the supplied data matches the
 /// declared shape's `elem_count` before allocating Storage.
+/// What a `Const`'s storage is built from.
+enum SlotSource {
+    /// A buffer the storage takes over.
+    Owned(fuel_ir::HostBuffer),
+    /// The caller's array: read in place when the caller keeps it and the device can,
+    /// copied otherwise, so an array handed over by value is not kept alive.
+    Shared(SharedHostArray),
+}
+
+impl From<fuel_ir::HostBuffer> for SlotSource {
+    fn from(buf: fuel_ir::HostBuffer) -> Self {
+        Self::Owned(buf)
+    }
+}
+
+impl From<SharedHostArray> for SlotSource {
+    fn from(array: SharedHostArray) -> Self {
+        Self::Shared(array)
+    }
+}
+
+impl SlotSource {
+    fn elem_count(&self) -> usize {
+        match self {
+            Self::Owned(buf) => host_buffer_elem_count(buf),
+            Self::Shared(array) => array.len(),
+        }
+    }
+
+    fn into_storage(
+        self,
+        device: &Arc<dyn fuel_backend_contract::DynBackendDevice>,
+    ) -> Result<Box<dyn fuel_backend_contract::DynBackendStorage>, fuel_ir::Error> {
+        match self {
+            Self::Owned(buf) => device.storage_from_host_buffer_owned_dyn(buf),
+            Self::Shared(array) => {
+                if array.is_held_elsewhere()
+                    && let Some(storage) = device.storage_from_shared_host_dyn(&array)
+                {
+                    return Ok(storage);
+                }
+                device.storage_from_host_buffer_owned_dyn(array.to_host_buffer())
+            }
+        }
+    }
+}
+
 fn host_buffer_elem_count(buf: &fuel_ir::HostBuffer) -> usize {
     use fuel_ir::HostBuffer;
     match buf {
@@ -3987,8 +4035,8 @@ impl NodeHandle {
         device: &Arc<dyn fuel_backend_contract::DynBackendDevice>,
     ) -> Result<Self, fuel_ir::Error> {
         let v: Arc<[f32]> = data.into();
-        let buf = fuel_ir::HostBuffer::F32(v.to_vec());
         let origin = ConstOrigin::of(&v, DType::F32);
+        let buf = SharedHostArray::F32(v);
         Self::from_host_buffer(buf, DType::F32, shape, device).map(|h| h.with_origin(origin))
     }
 
@@ -4012,8 +4060,8 @@ impl NodeHandle {
         device: &Arc<dyn fuel_backend_contract::DynBackendDevice>,
     ) -> Result<Self, fuel_ir::Error> {
         let v: Arc<[bf16]> = data.into();
-        let buf = fuel_ir::HostBuffer::BF16(v.to_vec());
         let origin = ConstOrigin::of(&v, DType::BF16);
+        let buf = SharedHostArray::BF16(v);
         Self::from_host_buffer(buf, DType::BF16, shape, device).map(|h| h.with_origin(origin))
     }
 
@@ -4025,8 +4073,8 @@ impl NodeHandle {
         device: &Arc<dyn fuel_backend_contract::DynBackendDevice>,
     ) -> Result<Self, fuel_ir::Error> {
         let v: Arc<[f16]> = data.into();
-        let buf = fuel_ir::HostBuffer::F16(v.to_vec());
         let origin = ConstOrigin::of(&v, DType::F16);
+        let buf = SharedHostArray::F16(v);
         Self::from_host_buffer(buf, DType::F16, shape, device).map(|h| h.with_origin(origin))
     }
 
@@ -4043,8 +4091,8 @@ impl NodeHandle {
         device: &Arc<dyn fuel_backend_contract::DynBackendDevice>,
     ) -> Result<Self, fuel_ir::Error> {
         let v: Arc<[u32]> = data.into();
-        let buf = fuel_ir::HostBuffer::U32(v.to_vec());
         let origin = ConstOrigin::of(&v, DType::U32);
+        let buf = SharedHostArray::U32(v);
         Self::from_host_buffer(buf, DType::U32, shape, device).map(|h| h.with_origin(origin))
     }
 
@@ -4052,7 +4100,7 @@ impl NodeHandle {
     /// register the slot, emit `Op::Const`. Per-dtype `from_*` methods
     /// delegate here.
     fn from_host_buffer(
-        buf: fuel_ir::HostBuffer,
+        buf: impl Into<SlotSource>,
         dtype: DType,
         shape: impl Into<Shape>,
         device: &Arc<dyn fuel_backend_contract::DynBackendDevice>,
@@ -4066,13 +4114,14 @@ impl NodeHandle {
     /// supplies the graph instead of one being minted.
     fn from_host_buffer_on(
         graph: &SharedGraph,
-        buf: fuel_ir::HostBuffer,
+        buf: impl Into<SlotSource>,
         dtype: DType,
         shape: impl Into<Shape>,
         device: &Arc<dyn fuel_backend_contract::DynBackendDevice>,
     ) -> Result<Self, fuel_ir::Error> {
         let shape = shape.into();
-        let n = host_buffer_elem_count(&buf);
+        let buf = buf.into();
+        let n = buf.elem_count();
         // GAP-003: was `assert_eq!`. The message is preserved VERBATIM because
         // `docs/gaps.md` and `CLAUDE.md` both anchor on it -- a prose anchor is
         // rename-proof, so changing the words here would orphan two citations
@@ -4086,13 +4135,11 @@ impl NodeHandle {
         // GAP-003: was `.expect(...)`. This is the sibling panic the row's
         // anchor could not see -- it carries a DIFFERENT message, and a
         // message-specific anchor is blind to exactly that.
-        let backend_storage = device
-            .storage_from_host_buffer_owned_dyn(buf)
-            .map_err(|e| {
-                fuel_ir::Error::Msg(format!(
-                    "NodeHandle::from_*: device.storage_from_host_buffer_owned_dyn failed: {e}"
-                ))
-            })?;
+        let backend_storage = buf.into_storage(device).map_err(|e| {
+            fuel_ir::Error::Msg(format!(
+                "NodeHandle::from_*: device.storage_from_host_buffer_owned_dyn failed: {e}"
+            ))
+        })?;
         let storage_arc = Arc::new(RwLock::new(Storage::from_dyn(backend_storage)));
         let id = {
             let mut g = graph.write().unwrap();
@@ -4133,8 +4180,8 @@ impl NodeHandle {
         device: &Arc<dyn fuel_backend_contract::DynBackendDevice>,
     ) -> Result<Self, fuel_ir::Error> {
         let v: Arc<[f32]> = data.into();
-        let buf = fuel_ir::HostBuffer::F32(v.to_vec());
         let origin = ConstOrigin::of(&v, DType::F32);
+        let buf = SharedHostArray::F32(v);
         Self::from_host_buffer_on(graph, buf, DType::F32, shape, device)
             .map(|h| h.with_origin(origin))
     }
@@ -4162,8 +4209,8 @@ impl NodeHandle {
         device: &Arc<dyn fuel_backend_contract::DynBackendDevice>,
     ) -> Result<Self, fuel_ir::Error> {
         let v: Arc<[half::bf16]> = data.into();
-        let buf = fuel_ir::HostBuffer::BF16(v.to_vec());
         let origin = ConstOrigin::of(&v, DType::BF16);
+        let buf = SharedHostArray::BF16(v);
         Self::from_host_buffer_on(graph, buf, DType::BF16, shape, device)
             .map(|h| h.with_origin(origin))
     }
@@ -4176,8 +4223,8 @@ impl NodeHandle {
         device: &Arc<dyn fuel_backend_contract::DynBackendDevice>,
     ) -> Result<Self, fuel_ir::Error> {
         let v: Arc<[half::f16]> = data.into();
-        let buf = fuel_ir::HostBuffer::F16(v.to_vec());
         let origin = ConstOrigin::of(&v, DType::F16);
+        let buf = SharedHostArray::F16(v);
         Self::from_host_buffer_on(graph, buf, DType::F16, shape, device)
             .map(|h| h.with_origin(origin))
     }
@@ -4191,8 +4238,8 @@ impl NodeHandle {
         device: &Arc<dyn fuel_backend_contract::DynBackendDevice>,
     ) -> Result<Self, fuel_ir::Error> {
         let v: Arc<[u32]> = data.into();
-        let buf = fuel_ir::HostBuffer::U32(v.to_vec());
         let origin = ConstOrigin::of(&v, DType::U32);
+        let buf = SharedHostArray::U32(v);
         Self::from_host_buffer_on(graph, buf, DType::U32, shape, device)
             .map(|h| h.with_origin(origin))
     }
@@ -4249,7 +4296,7 @@ impl NodeHandle {
     ) -> Result<Self, fuel_ir::Error> {
         let v: Arc<[f32]> = data.into();
         let origin = ConstOrigin::of(&v, DType::F32);
-        self.const_like_host_buffer(fuel_ir::HostBuffer::F32(v.to_vec()), DType::F32, shape)
+        self.const_like_host_buffer(SharedHostArray::F32(v), DType::F32, shape)
             .map(|h| h.with_origin(origin))
     }
 
@@ -4271,7 +4318,7 @@ impl NodeHandle {
     ) -> Result<Self, fuel_ir::Error> {
         let v: Arc<[bf16]> = data.into();
         let origin = ConstOrigin::of(&v, DType::BF16);
-        self.const_like_host_buffer(fuel_ir::HostBuffer::BF16(v.to_vec()), DType::BF16, shape)
+        self.const_like_host_buffer(SharedHostArray::BF16(v), DType::BF16, shape)
             .map(|h| h.with_origin(origin))
     }
 
@@ -4283,7 +4330,7 @@ impl NodeHandle {
     ) -> Result<Self, fuel_ir::Error> {
         let v: Arc<[f16]> = data.into();
         let origin = ConstOrigin::of(&v, DType::F16);
-        self.const_like_host_buffer(fuel_ir::HostBuffer::F16(v.to_vec()), DType::F16, shape)
+        self.const_like_host_buffer(SharedHostArray::F16(v), DType::F16, shape)
             .map(|h| h.with_origin(origin))
     }
 
@@ -4295,7 +4342,7 @@ impl NodeHandle {
     ) -> Result<Self, fuel_ir::Error> {
         let v: Arc<[u32]> = data.into();
         let origin = ConstOrigin::of(&v, DType::U32);
-        self.const_like_host_buffer(fuel_ir::HostBuffer::U32(v.to_vec()), DType::U32, shape)
+        self.const_like_host_buffer(SharedHostArray::U32(v), DType::U32, shape)
             .map(|h| h.with_origin(origin))
     }
 
@@ -4309,7 +4356,7 @@ impl NodeHandle {
     ) -> Result<Self, fuel_ir::Error> {
         let v: Arc<[u8]> = data.into();
         let origin = ConstOrigin::of(&v, DType::U8);
-        self.const_like_host_buffer(fuel_ir::HostBuffer::U8(v.to_vec()), DType::U8, shape)
+        self.const_like_host_buffer(SharedHostArray::U8(v), DType::U8, shape)
             .map(|h| h.with_origin(origin))
     }
 
@@ -4341,12 +4388,13 @@ impl NodeHandle {
 
     fn const_like_host_buffer(
         &self,
-        buf: fuel_ir::HostBuffer,
+        buf: impl Into<SlotSource>,
         dtype: DType,
         shape: impl Into<Shape>,
     ) -> Result<Self, fuel_ir::Error> {
         let shape = shape.into();
-        let n = host_buffer_elem_count(&buf);
+        let buf = buf.into();
+        let n = buf.elem_count();
         // GAP-003: was `assert_eq!`. The message is preserved VERBATIM -- gaps.md
         // and CLAUDE.md both anchor on this prose, and a prose anchor is the one
         // an identifier rename cannot reach.
@@ -4359,13 +4407,11 @@ impl NodeHandle {
         let device = pick_device_from_graph(&self.graph);
         // GAP-003: the sibling panic, converted with it -- the same pair
         // `from_host_buffer_on` had, and the second anchor the row named.
-        let backend_storage = device
-            .storage_from_host_buffer_owned_dyn(buf)
-            .map_err(|e| {
-                fuel_ir::Error::Msg(format!(
-                    "NodeHandle::const_like: device.storage_from_host_buffer_owned_dyn failed: {e}"
-                ))
-            })?;
+        let backend_storage = buf.into_storage(&device).map_err(|e| {
+            fuel_ir::Error::Msg(format!(
+                "NodeHandle::const_like: device.storage_from_host_buffer_owned_dyn failed: {e}"
+            ))
+        })?;
         let storage_arc = Arc::new(RwLock::new(Storage::from_dyn(backend_storage)));
         let id = {
             let mut g = self.graph.write().unwrap();
@@ -12455,6 +12501,36 @@ fn accumulate_grad(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A CPU `Const` built from an array its caller keeps holds that array, not a second copy.
+    #[test]
+    fn a_cpu_const_of_a_kept_array_shares_it() {
+        let w: Arc<[f32]> = vec![1.0, 2.0, 3.0].into();
+        let a = NodeHandle::from_f32(Arc::clone(&w), Shape::from_dims(&[3]), cpu_dev()).unwrap();
+        assert_eq!(Arc::strong_count(&w), 2, "the slot holds the source array");
+        let b = a
+            .const_f32_like(Arc::clone(&w), Shape::from_dims(&[3]))
+            .unwrap();
+        assert_eq!(Arc::strong_count(&w), 3, "so does a sibling's slot");
+        let slot = b.storage_for().unwrap();
+        let host = slot.read().unwrap().to_cpu_storage().unwrap();
+        match host {
+            fuel_ir::HostBuffer::F32(v) => assert_eq!(v, vec![1.0, 2.0, 3.0]),
+            other => panic!("expected F32, got {:?}", other.dtype()),
+        }
+        drop((a, b, slot));
+        assert_eq!(Arc::strong_count(&w), 1, "dropping the graph releases it");
+    }
+
+    /// An array handed over by value is copied: nothing keeps it alive, so it is never
+    /// mistaken for a model weight.
+    #[test]
+    fn a_cpu_const_of_a_per_call_array_does_not_keep_it() {
+        let a = NodeHandle::from_u32(vec![7_u32, 8], Shape::from_dims(&[2]), cpu_dev()).unwrap();
+        let g = a.graph().read().unwrap();
+        let (_, origin) = g.const_origins().next().expect("origin recorded");
+        assert!(origin.pin().is_none());
+    }
 
     /// Phase 7.5 G2: tests need a real device to allocate slot
     /// storage through the new constructor API. `cpu_dev()` returns a

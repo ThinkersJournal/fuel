@@ -286,6 +286,75 @@ pub trait DynBackendStorage: Send + Sync + std::fmt::Debug {
     fn as_any_mut(&mut self) -> &mut dyn Any;
 }
 
+/// A host array that a caller shares with a storage instead of giving it a copy
+/// (see [`DynBackendDevice::storage_from_shared_host_dyn`]).
+#[derive(Debug, Clone)]
+#[non_exhaustive]
+pub enum SharedHostArray {
+    /// `u8` elements.
+    U8(Arc<[u8]>),
+    /// `u32` elements.
+    U32(Arc<[u32]>),
+    /// `bf16` elements.
+    BF16(Arc<[half::bf16]>),
+    /// `f16` elements.
+    F16(Arc<[half::f16]>),
+    /// `f32` elements.
+    F32(Arc<[f32]>),
+}
+
+impl SharedHostArray {
+    /// The element dtype.
+    pub fn dtype(&self) -> DType {
+        match self {
+            Self::U8(_) => DType::U8,
+            Self::U32(_) => DType::U32,
+            Self::BF16(_) => DType::BF16,
+            Self::F16(_) => DType::F16,
+            Self::F32(_) => DType::F32,
+        }
+    }
+
+    /// The element count.
+    pub fn len(&self) -> usize {
+        match self {
+            Self::U8(a) => a.len(),
+            Self::U32(a) => a.len(),
+            Self::BF16(a) => a.len(),
+            Self::F16(a) => a.len(),
+            Self::F32(a) => a.len(),
+        }
+    }
+
+    /// Whether the array has no elements.
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
+    /// Whether anything besides this handle holds the array.
+    pub fn is_held_elsewhere(&self) -> bool {
+        let holders = match self {
+            Self::U8(a) => Arc::strong_count(a),
+            Self::U32(a) => Arc::strong_count(a),
+            Self::BF16(a) => Arc::strong_count(a),
+            Self::F16(a) => Arc::strong_count(a),
+            Self::F32(a) => Arc::strong_count(a),
+        };
+        holders > 1
+    }
+
+    /// An owned copy of the elements.
+    pub fn to_host_buffer(&self) -> HostBuffer {
+        match self {
+            Self::U8(a) => HostBuffer::U8(a.to_vec()),
+            Self::U32(a) => HostBuffer::U32(a.to_vec()),
+            Self::BF16(a) => HostBuffer::BF16(a.to_vec()),
+            Self::F16(a) => HostBuffer::F16(a.to_vec()),
+            Self::F32(a) => HostBuffer::F32(a.to_vec()),
+        }
+    }
+}
+
 /// Object-safe device abstraction. The generic `BackendDevice` trait this
 /// once mirrored was DELETED in the 2026-04-30 backend-agnostic refactor;
 /// backends implement this trait directly.
@@ -324,6 +393,16 @@ pub trait DynBackendDevice: Send + Sync + std::fmt::Debug {
 
     /// Create storage from a host buffer (borrowed).
     fn storage_from_host_buffer_dyn(&self, buf: &HostBuffer) -> Result<Box<dyn DynBackendStorage>>;
+
+    /// A storage that reads `array` in place instead of copying it, or `None` if this
+    /// device cannot. The default is `None`: a device whose memory is not host memory
+    /// has to copy.
+    fn storage_from_shared_host_dyn(
+        &self,
+        _array: &SharedHostArray,
+    ) -> Option<Box<dyn DynBackendStorage>> {
+        None
+    }
 
     /// Create storage from a host buffer (owned).
     fn storage_from_host_buffer_owned_dyn(
