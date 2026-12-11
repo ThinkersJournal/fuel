@@ -11,9 +11,10 @@ use crate::models::lazy_qwen3_5::{Qwen3_5Layer, Qwen3_5Mixer, Qwen3_5Model};
 use crate::models::lazy_qwen3_5_attn::{AttnPast, gated_full_attention_cached};
 use crate::models::lazy_qwen3_5_forward::mlp_block;
 use crate::models::lazy_qwen3_5_gdn::{GdnState, gated_delta_net_mixer};
-use fuel_ir::Shape;
 use fuel_ir::error::{Error, Result};
+use fuel_ir::{DType, Shape};
 use fuel_tensor::Device;
+use fuel_tensor::decode_state_bytes::{DecodeState, StateLayer, StateTensor};
 use fuel_tensor::lazy::{Tensor, realize_many_f32};
 use std::sync::Arc;
 
@@ -237,4 +238,128 @@ fn stored_entry(
             len,
         },
     })
+}
+
+fn f32_state(values: &[f32], dims: &[usize]) -> StateTensor {
+    StateTensor {
+        dtype: DType::F32,
+        dims: dims.to_vec(),
+        bytes: values.iter().flat_map(|v| v.to_le_bytes()).collect(),
+    }
+}
+
+/// The values of `t`, if it is an f32 tensor of exactly `dims`.
+fn f32_values(t: &StateTensor, dims: &[usize]) -> Option<Vec<f32>> {
+    let n: usize = dims.iter().try_fold(1_usize, |n, &d| n.checked_mul(d))?;
+    let (chunks, rest) = t.bytes.as_chunks::<4>();
+    (t.dtype == DType::F32 && t.dims == dims && rest.is_empty() && chunks.len() == n)
+        .then(|| chunks.iter().map(|b| f32::from_le_bytes(*b)).collect())
+}
+
+impl Qwen3_5Model {
+    /// The `(recurrent state, conv window)` shapes of a Gated DeltaNet layer.
+    fn gdn_dims(&self) -> ([usize; 3], [usize; 3]) {
+        let c = &self.config;
+        (
+            [
+                c.linear_num_value_heads,
+                c.linear_key_head_dim,
+                c.linear_value_head_dim,
+            ],
+            [1, c.linear_conv_dim(), c.linear_conv_kernel_dim - 1],
+        )
+    }
+
+    /// `cache` as a [`DecodeState`] named with `model_tag` (ROADMAP row 132).
+    pub fn export_cache(&self, cache: &Qwen3_5Cache, model_tag: &str) -> Result<DecodeState> {
+        let c = &self.config;
+        let (s_dims, w_dims) = self.gdn_dims();
+        if cache.layers.len() != self.weights.layers.len() {
+            return Err(Error::Msg(
+                "Qwen3_5Model::export_cache: cache is from another model".into(),
+            )
+            .bt());
+        }
+        let layers = cache
+            .layers
+            .iter()
+            .map(|l| match l {
+                LayerCache::Empty => StateLayer::Empty,
+                LayerCache::Gdn {
+                    recurrent,
+                    conv_window,
+                } => StateLayer::Recurrent {
+                    state: f32_state(recurrent, &s_dims),
+                    window: f32_state(conv_window, &w_dims),
+                },
+                LayerCache::Attn { k, v, len } => {
+                    let dims = [c.num_key_value_heads, *len, c.head_dim];
+                    StateLayer::KeyValue {
+                        k: f32_state(k, &dims),
+                        v: f32_state(v, &dims),
+                    }
+                }
+            })
+            .collect();
+        Ok(DecodeState {
+            model_tag: model_tag.to_string(),
+            position: cache.len,
+            layers,
+        })
+    }
+
+    /// A cache continuing from `state`. Refuses a different model tag or layer count, and any
+    /// layer whose kind, shape or dtype is not what this model keeps at that index.
+    pub fn restore_cache(&self, state: &DecodeState, model_tag: &str) -> Result<Qwen3_5Cache> {
+        state.expect_model(model_tag, self.weights.layers.len())?;
+        let layers = state
+            .layers
+            .iter()
+            .zip(&self.weights.layers)
+            .enumerate()
+            .map(|(i, (saved, layer))| {
+                self.restored_layer(saved, &layer.mixer, state.position)
+                    .ok_or_else(|| {
+                        Error::Msg(format!(
+                            "Qwen3_5Model::restore_cache: layer {i} does not match this model"
+                        ))
+                        .bt()
+                    })
+            })
+            .collect::<Result<Vec<_>>>()?;
+        Ok(Qwen3_5Cache {
+            layers,
+            len: state.position,
+        })
+    }
+
+    fn restored_layer(
+        &self,
+        saved: &StateLayer,
+        mixer: &Qwen3_5Mixer,
+        len: usize,
+    ) -> Option<LayerCache> {
+        let c = &self.config;
+        match (saved, mixer) {
+            (StateLayer::Empty, _) => (len == 0).then_some(LayerCache::Empty),
+            (StateLayer::Recurrent { state, window }, Qwen3_5Mixer::GatedDeltaNet(_))
+                if len > 0 =>
+            {
+                let (s_dims, w_dims) = self.gdn_dims();
+                Some(LayerCache::Gdn {
+                    recurrent: f32_values(state, &s_dims)?,
+                    conv_window: f32_values(window, &w_dims)?,
+                })
+            }
+            (StateLayer::KeyValue { k, v }, Qwen3_5Mixer::FullAttention(_)) if len > 0 => {
+                let dims = [c.num_key_value_heads, len, c.head_dim];
+                Some(LayerCache::Attn {
+                    k: f32_values(k, &dims)?,
+                    v: f32_values(v, &dims)?,
+                    len,
+                })
+            }
+            _ => None,
+        }
+    }
 }
