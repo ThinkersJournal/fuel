@@ -24,6 +24,8 @@ use fuel_ir::{DType, Error, Result, Shape};
 
 use crate::Device;
 use crate::inference_context::{KvCache, KvSlot};
+use crate::kv_block_pool_device::{BlockKind, DeviceKvPool};
+use fuel_kv_pool::SessionHandle;
 
 const MAGIC: &[u8; 8] = b"FUELSTAT";
 const VERSION: u32 = 1;
@@ -388,6 +390,152 @@ impl KvCache {
     }
 }
 
+impl DeviceKvPool {
+    /// A resident session's keys and values as a [`DecodeState`], in the same head-major
+    /// `[n_kv_heads, position, head_dim]` form as [`KvCache::export_state`] (the pool stores a
+    /// block position-major, so this transposes). The result restores into a [`KvCache`] as well
+    /// as into a pool.
+    pub fn export_session_state(
+        &self,
+        session: SessionHandle,
+        model_tag: &str,
+    ) -> Result<DecodeState> {
+        let g = self.geometry();
+        let dtype = self.dtype();
+        let (_, width) = elem_bytes(dtype)?;
+        let position = self
+            .core()
+            .filled_tokens(session)
+            .ok_or_else(|| bad("unknown session"))?;
+        let table = self
+            .core()
+            .session_block_table(session)
+            .map_err(|e| bad(format!("session is not resident: {e:?}")))?;
+        let row = g.head_dim * width;
+        let dims = vec![g.n_kv_heads, position, g.head_dim];
+        let read = |layer: usize, kind: BlockKind| -> Result<StateTensor> {
+            let mut bytes = vec![0u8; byte_len(dtype, &dims)?];
+            for (b, &phys) in table.iter().enumerate() {
+                let block = self.read_block_bytes(layer, kind, phys)?;
+                let first = b * g.block_size;
+                for p in first..position.min(first + g.block_size) {
+                    for h in 0..g.n_kv_heads {
+                        let src = ((p - first) * g.n_kv_heads + h) * row;
+                        let dst = (h * position + p) * row;
+                        bytes[dst..dst + row].copy_from_slice(&block[src..src + row]);
+                    }
+                }
+            }
+            Ok(StateTensor {
+                dtype,
+                dims: dims.clone(),
+                bytes,
+            })
+        };
+        let layers = (0..g.n_layers)
+            .map(|l| {
+                if position == 0 {
+                    return Ok(StateLayer::Empty);
+                }
+                Ok(StateLayer::KeyValue {
+                    k: read(l, BlockKind::K)?,
+                    v: read(l, BlockKind::V)?,
+                })
+            })
+            .collect::<Result<Vec<_>>>()?;
+        Ok(DecodeState {
+            model_tag: model_tag.to_string(),
+            position,
+            layers,
+        })
+    }
+
+    /// Open a new session holding `state`, ready for the next token. Refuses a different model
+    /// tag, layer count, KV-head count, head size or dtype, and a pool without enough free
+    /// blocks; a refused or failed restore leaves no session behind.
+    pub fn restore_session_state(
+        &mut self,
+        state: &DecodeState,
+        model_tag: &str,
+    ) -> Result<SessionHandle> {
+        let g = self.geometry();
+        let dtype = self.dtype();
+        let (_, width) = elem_bytes(dtype)?;
+        state.expect_model(model_tag, g.n_layers)?;
+        let dims = [g.n_kv_heads, state.position, g.head_dim];
+        let want = byte_len(dtype, &dims)?;
+        let fits = |t: &StateTensor| t.dtype == dtype && t.dims == dims && t.bytes.len() == want;
+        for (i, layer) in state.layers.iter().enumerate() {
+            let ok = match layer {
+                StateLayer::Empty => state.position == 0,
+                StateLayer::KeyValue { k, v } => state.position > 0 && fits(k) && fits(v),
+                StateLayer::Recurrent { .. } => false,
+            };
+            if !ok {
+                return Err(bad(format!(
+                    "layer {i} does not match the pool ({dtype:?} {dims:?} keys and values)"
+                )));
+            }
+        }
+        let need = self.core().blocks_required(0, state.position);
+        if need > self.core().free_blocks() {
+            return Err(bad(format!(
+                "{need} blocks needed, {} free",
+                self.core().free_blocks()
+            )));
+        }
+        let session = self.core_mut().open();
+        match self.fill_session(session, state, width) {
+            Ok(()) => Ok(session),
+            Err(e) => {
+                self.core_mut().discard(session);
+                Err(e)
+            }
+        }
+    }
+
+    fn fill_session(
+        &mut self,
+        session: SessionHandle,
+        state: &DecodeState,
+        width: usize,
+    ) -> Result<()> {
+        let g = self.geometry();
+        if state.position == 0 {
+            return Ok(());
+        }
+        self.core_mut()
+            .append(session, state.position)
+            .map_err(|e| bad(format!("{e:?}")))?;
+        let table = self
+            .core()
+            .session_block_table(session)
+            .map_err(|e| bad(format!("{e:?}")))?;
+        let row = g.head_dim * width;
+        for (layer, saved) in state.layers.iter().enumerate() {
+            let StateLayer::KeyValue { k, v } = saved else {
+                continue;
+            };
+            for (kind, tensor) in [(BlockKind::K, k), (BlockKind::V, v)] {
+                for (b, &phys) in table.iter().enumerate() {
+                    let first = b * g.block_size;
+                    // A partial last block keeps zeros past the filled tokens.
+                    let mut block = vec![0u8; g.block_size * g.n_kv_heads * row];
+                    for p in first..state.position.min(first + g.block_size) {
+                        for h in 0..g.n_kv_heads {
+                            let dst = ((p - first) * g.n_kv_heads + h) * row;
+                            let src = (h * state.position + p) * row;
+                            block[dst..dst + row].copy_from_slice(&tensor.bytes[src..src + row]);
+                        }
+                    }
+                    self.write_block_bytes(layer, kind, phys, &block)?;
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -500,5 +648,82 @@ mod tests {
             assert!(err.contains(why), "expected {why:?}, got: {err}");
             assert_eq!(target.cached_len, 0);
         }
+    }
+
+    fn pool(num_blocks: usize, device: &Device) -> DeviceKvPool {
+        let geom = fuel_kv_pool::KvGeometry {
+            n_layers: 2,
+            num_blocks,
+            block_size: 4,
+            n_kv_heads: 2,
+            head_dim: 3,
+            elem_size: 4,
+        };
+        DeviceKvPool::new(geom, DType::F32, device).unwrap()
+    }
+
+    /// A session of 6 tokens (one full block, one partial) holding distinctive values.
+    fn filled_session(pool: &mut DeviceKvPool, len: usize) -> SessionHandle {
+        let s = pool.core_mut().open();
+        pool.core_mut().append(s, len).unwrap();
+        let table = pool.core().session_block_table(s).unwrap();
+        for (b, &phys) in table.iter().enumerate() {
+            for layer in 0..2 {
+                for (kind, base) in [(BlockKind::K, 100.0), (BlockKind::V, 5000.0)] {
+                    let vals: Vec<f32> = (0..4 * 2 * 3)
+                        .map(|i| base + (layer * 1000 + b * 100 + i) as f32)
+                        .collect();
+                    pool.write_block_bytes(layer, kind, phys, bytemuck::cast_slice(&vals))
+                        .unwrap();
+                }
+            }
+        }
+        s
+    }
+
+    /// Pool state is head-major, so it round-trips through a pool with other block numbers and
+    /// through a contiguous cache, and a failed restore leaves no session.
+    #[test]
+    fn a_paged_session_state_moves_between_pools_and_caches() {
+        let device = Device::cpu();
+        let mut a = pool(8, &device);
+        let sa = filled_session(&mut a, 6);
+        let saved = a.export_session_state(sa, "m").unwrap();
+        assert_eq!(saved.position, 6);
+
+        // Another pool whose first blocks are taken, so the physical ids differ.
+        let mut b = pool(12, &device);
+        let _other = filled_session(&mut b, 8);
+        let sb = b.restore_session_state(&saved, "m").unwrap();
+        assert_eq!(b.export_session_state(sb, "m").unwrap(), saved);
+
+        // The same state restores into a KvCache and exports unchanged.
+        let mut cache = KvCache::with_capacity(2, 2, 3, 9, DType::F32, &device).unwrap();
+        cache.restore_state(&saved, "m", &device).unwrap();
+        assert_eq!(cache.export_state("m", &device).unwrap(), saved);
+        // And back into a pool.
+        let mut c = pool(8, &device);
+        let sc = c
+            .restore_session_state(&cache.export_state("m", &device).unwrap(), "m")
+            .unwrap();
+        assert_eq!(c.export_session_state(sc, "m").unwrap(), saved);
+
+        // Refusals: tag, geometry, and a pool too small (it must be left untouched).
+        let mut small = pool(1, &device);
+        let free = small.core().free_blocks();
+        for (pool, tag, why) in [
+            (&mut pool(8, &device), "x", "saved for model"),
+            (&mut small, "m", "blocks needed"),
+        ] {
+            let err = pool
+                .restore_session_state(&saved, tag)
+                .unwrap_err()
+                .to_string();
+            assert!(err.contains(why), "expected {why:?}, got {err}");
+        }
+        assert_eq!(small.core().free_blocks(), free);
+        let mut wrong = saved.clone();
+        wrong.layers.pop();
+        assert!(pool(8, &device).restore_session_state(&wrong, "m").is_err());
     }
 }

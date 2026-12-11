@@ -5,10 +5,12 @@
 use std::sync::Arc;
 
 use fuel_ir::DType;
+use fuel_kv_pool::KvGeometry;
 use fuel_model_llama::{LlamaConfig, LlamaModel, LlamaWeights};
 use fuel_tensor::Device;
 use fuel_tensor::decode_state_bytes::DecodeState;
 use fuel_tensor::inference_context::{DecodeSession, InferenceContext, KvCache};
+use fuel_tensor::kv_block_pool_device::DeviceKvPool;
 use fuel_tensor::lazy::LayerWeights;
 
 const PROMPT: [u32; 5] = [1, 2, 3, 4, 5];
@@ -76,7 +78,7 @@ struct Session {
     plan: Option<DecodeSession>,
 }
 
-fn session(capacity: usize) -> Session {
+fn session_with_capacity(capacity: usize) -> Session {
     let c = config();
     let device = Device::cpu();
     Session {
@@ -102,7 +104,7 @@ fn feed(model: &LlamaModel, s: &mut Session, tokens: &[u32]) -> Vec<f32> {
 
 /// Prompt, then two single tokens (so the saved session holds a compiled decode plan).
 fn warmed(model: &LlamaModel) -> Session {
-    let mut s = session(16);
+    let mut s = session_with_capacity(16);
     feed(model, &mut s, &PROMPT);
     for t in BEFORE_SAVE {
         feed(model, &mut s, &[t]);
@@ -143,7 +145,7 @@ fn a_restored_session_continues_like_the_uninterrupted_one() {
     let want = continue_from(&model, &mut original);
 
     // A fresh session of a different capacity, restored from the bytes alone.
-    let mut restored = session(24);
+    let mut restored = session_with_capacity(24);
     restored
         .cache
         .restore_state(&DecodeState::from_bytes(&bytes).unwrap(), "tiny", &device)
@@ -155,11 +157,99 @@ fn a_restored_session_continues_like_the_uninterrupted_one() {
 
     // Control: the same position with zeroed keys and values is far off, so the restored
     // bytes are what carry the result.
-    let mut blank = session(24);
+    let mut blank = session_with_capacity(24);
     blank.cache.cached_len = restored.cache.cached_len - AFTER_SAVE.len();
     let off = max_diff(&continue_from(&model, &mut blank), &want);
     assert!(
         off > 100.0 * TOL,
         "the oracle cannot see the cache: {off:e}"
     );
+}
+
+fn fresh_pool(num_blocks: usize) -> DeviceKvPool {
+    let c = config();
+    let geom = KvGeometry {
+        n_layers: c.n_layers,
+        num_blocks,
+        block_size: 4,
+        n_kv_heads: c.n_kv_heads,
+        head_dim: c.head_dim,
+        elem_size: 4,
+    };
+    DeviceKvPool::new(geom, DType::F32, &Device::cpu()).unwrap()
+}
+
+/// The paged path: seven tokens through a pool, save the session, restore it into a different
+/// pool, and the next three tokens' logits equal the uninterrupted session's.
+#[test]
+fn a_restored_paged_session_continues_like_the_uninterrupted_one() {
+    let model = model();
+    let first: Vec<u32> = PROMPT.iter().chain(&BEFORE_SAVE).copied().collect();
+
+    let mut pool = fresh_pool(16);
+    let session = pool.core_mut().open();
+    for &t in &first {
+        model.forward_paged_step(t, &mut pool, session).unwrap();
+    }
+    let bytes = pool
+        .export_session_state(session, "tiny")
+        .unwrap()
+        .to_bytes()
+        .unwrap();
+    let want: Vec<Vec<f32>> = AFTER_SAVE
+        .iter()
+        .map(|&t| model.forward_paged_step(t, &mut pool, session).unwrap())
+        .collect();
+
+    // A pool of another size whose first blocks are already in use.
+    let mut other = fresh_pool(24);
+    let busy = other.core_mut().open();
+    other.core_mut().append(busy, 9).unwrap();
+    let restored = other
+        .restore_session_state(&DecodeState::from_bytes(&bytes).unwrap(), "tiny")
+        .unwrap();
+    let got: Vec<Vec<f32>> = AFTER_SAVE
+        .iter()
+        .map(|&t| model.forward_paged_step(t, &mut other, restored).unwrap())
+        .collect();
+    let drift = max_diff(&got, &want);
+    assert!(drift < TOL, "restored paged session drifted by {drift:e}");
+
+    // Control: a session at the same position with nothing in its blocks is far off.
+    let blank = other.core_mut().open();
+    other.core_mut().append(blank, first.len()).unwrap();
+    let off: Vec<Vec<f32>> = AFTER_SAVE
+        .iter()
+        .map(|&t| model.forward_paged_step(t, &mut other, blank).unwrap())
+        .collect();
+    assert!(
+        max_diff(&off, &want) > 100.0 * TOL,
+        "the oracle cannot see the pool"
+    );
+}
+
+/// One saved state restores into either storage: a paged session's state continues in a
+/// contiguous cache like the uninterrupted paged session (both within the same tolerance).
+#[test]
+fn a_paged_state_continues_in_a_contiguous_cache() {
+    let model = model();
+    let first: Vec<u32> = PROMPT.iter().chain(&BEFORE_SAVE).copied().collect();
+    let mut pool = fresh_pool(16);
+    let session = pool.core_mut().open();
+    for &t in &first {
+        model.forward_paged_step(t, &mut pool, session).unwrap();
+    }
+    let state = pool.export_session_state(session, "tiny").unwrap();
+    let want: Vec<Vec<f32>> = AFTER_SAVE
+        .iter()
+        .map(|&t| model.forward_paged_step(t, &mut pool, session).unwrap())
+        .collect();
+
+    let mut s = session_with_capacity(16);
+    s.cache
+        .restore_state(&state, "tiny", &Device::cpu())
+        .unwrap();
+    let got = continue_from(&model, &mut s);
+    let drift = max_diff(&got, &want);
+    assert!(drift < TOL, "paged to contiguous drifted by {drift:e}");
 }
