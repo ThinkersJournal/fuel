@@ -5609,15 +5609,95 @@ fn qmatmul_generic_f32<T: fuel_quantized::GgmlType>(
     for b in 0..batch_count {
         let act_off = b * act_per_batch;
         let out_off = b * out_per_batch;
-        fuel_quantized::matmul::<T>(
-            (m, k, n),
-            &act_view[act_off..act_off + act_per_batch],
-            weight_view,
-            &mut out_view[out_off..out_off + out_per_batch],
-        )
-        .map_err(|e| Error::Msg(format!("{name}: {e}")).bt())?;
+        let act = &act_view[act_off..act_off + act_per_batch];
+        let dst = &mut out_view[out_off..out_off + out_per_batch];
+        if m >= QGEMM_MIN_ROWS {
+            qmatmul_tiled_gemm::<T>((m, k, n), act, weight_view, dst);
+        } else {
+            fuel_quantized::matmul::<T>((m, k, n), act, weight_view, dst)
+                .map_err(|e| Error::Msg(format!("{name}: {e}")).bt())?;
+        }
     }
     Ok(())
+}
+
+/// Fewest activation rows at which the quantized matmul uses [`qmatmul_tiled_gemm`]; below it,
+/// one dot product per weight row and activation row is used.
+///
+/// Measured 2026-12-11 (release, Q4_K and Q8_0, n = k = 2048, a busy 24-thread laptop, best of
+/// 5): the tiled product took 1.1 to 1.75 times less time than the dots at 256 to 1024 rows, and
+/// from 0.3 to 1.7 times (mostly slower) at 8 to 140 rows.
+const QGEMM_MIN_ROWS: usize = 256;
+
+/// Weight rows dequantized together into one `gemm` right-hand side.
+const QGEMM_TILE: usize = 64;
+
+/// `dst[m, n] = lhs[m, k] x w^T`: dequantize `QGEMM_TILE` weight rows to f32, multiply that tile
+/// with `gemm`, and repeat. The float route of `fuel_quantized::matmul` (weights to f32 before any
+/// multiply, activations never quantized) with a blocked product in place of per-row dots.
+///
+/// Each tile runs single-threaded and the tile boundaries depend only on `n`, so the result does
+/// not depend on the thread count.
+///
+/// The caller has checked `lhs.len() == m * k`, `dst.len() == m * n`, `w.len() == n * k /
+/// T::BLCK_SIZE`, `k % T::BLCK_SIZE == 0`, and that `m` and `n` are not zero.
+fn qmatmul_tiled_gemm<T: fuel_quantized::GgmlType>(
+    (m, k, n): (usize, usize, usize),
+    lhs: &[f32],
+    w: &[T],
+    dst: &mut [f32],
+) {
+    use rayon::prelude::*;
+    assert_eq!(lhs.len(), m * k);
+    assert_eq!(dst.len(), m * n);
+    let blocks_per_row = k / T::BLCK_SIZE;
+    // Column-major (`m` values per weight row), so each task owns a disjoint chunk.
+    let mut tmp = vec![0f32; m * n];
+    tmp.par_chunks_mut(m * QGEMM_TILE)
+        .enumerate()
+        .for_each_init(
+            || vec![0f32; QGEMM_TILE * k],
+            |buf, (tile, out)| {
+                let rows = out.len() / m;
+                let first = tile * QGEMM_TILE;
+                let buf = &mut buf[..rows * k];
+                T::to_float(
+                    &w[first * blocks_per_row..(first + rows) * blocks_per_row],
+                    buf,
+                );
+                // SAFETY: `out` holds `m * rows` values (column stride `m`, row stride 1), `lhs`
+                // holds `m * k` (row-major) and `buf` holds `rows * k`, read as a `k x rows` matrix
+                // with column stride `k` and row stride 1. `out` aliases neither input.
+                unsafe {
+                    gemm::gemm(
+                        m,
+                        rows,
+                        k,
+                        out.as_mut_ptr(),
+                        m as isize,
+                        1,
+                        false,
+                        lhs.as_ptr(),
+                        1,
+                        k as isize,
+                        buf.as_ptr(),
+                        k as isize,
+                        1,
+                        0.0f32,
+                        1.0f32,
+                        false,
+                        false,
+                        false,
+                        gemm::Parallelism::None,
+                    );
+                }
+            },
+        );
+    for (col, values) in tmp.chunks_exact(m).enumerate() {
+        for (row, v) in values.iter().enumerate() {
+            dst[row * n + col] = *v;
+        }
+    }
 }
 
 /// Q4_0 quantized matmul. Activations F32, weights `[n,

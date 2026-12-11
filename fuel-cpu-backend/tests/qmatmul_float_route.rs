@@ -126,8 +126,15 @@ fn check<T: GgmlType>(
     kernel: Kernel,
     weights: impl Fn(&mut Lcg, usize, usize) -> Vec<u8>,
 ) {
-    // 19 rows: not a multiple of the 8-row tile, so the ragged tile is exercised.
-    for &(batch, m, n, k) in &[(1, 1, 19, 512), (2, 5, 19, 512), (1, 3, 8, 256)] {
+    // Under 256 activation rows the kernel takes the per-row dot path, from 256 the tiled `gemm`
+    // path. 150 weight rows are two 64-row tiles and a ragged one of 22; 19 is one ragged tile.
+    for &(batch, m, n, k) in &[
+        (1, 1, 19, 512),
+        (2, 5, 19, 512),
+        (1, 3, 8, 256),
+        (1, 256, 150, 256),
+        (2, 300, 19, 256),
+    ] {
         let mut rng = Lcg(0x5EED ^ (n * k) as u64);
         let wbytes = weights(&mut rng, n, k);
         let w = dequant::<T>(&wbytes);
@@ -213,6 +220,35 @@ fn iq3_s() {
     check::<BlockIq3S>("iq3_s", bk::qmatmul_iq3_s_f32, |r, n, k| {
         random_blocks::<BlockIq3S>(r, n, k)
     });
+}
+
+/// The contract claims `bit_stable_on_same_hardware`: the tiled path gives the same bits on every
+/// call and on any thread count.
+#[test]
+fn the_tiled_path_repeats_bit_for_bit_on_any_thread_count() {
+    let (m, n, k) = (300, 150, 256);
+    let mut rng = Lcg(0xB17);
+    let w = CpuStorageBytes::from_bytes(&quantized::<BlockQ4K>(&mut rng, n, k));
+    let x = CpuStorageBytes::from_slice(&rng.unit(m * k));
+    let run = |threads: usize| -> Vec<u32> {
+        let pool = rayon::ThreadPoolBuilder::new()
+            .num_threads(threads)
+            .build()
+            .unwrap();
+        pool.install(|| {
+            let mut out = CpuStorageBytes::from_zero_bytes(m * n * 4);
+            bk::qmatmul_q4_k_m_f32(&x, &w, &mut out, 1, m, n, k).unwrap();
+            out.as_slice::<f32>()
+                .unwrap()
+                .iter()
+                .map(|v| v.to_bits())
+                .collect()
+        })
+    };
+    let one = run(1);
+    for threads in [1, 3, 8] {
+        assert_eq!(run(threads), one, "{threads} threads");
+    }
 }
 
 /// A `k` that is not a whole number of blocks is a typed error, never a short read.
