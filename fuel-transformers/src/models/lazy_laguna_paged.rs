@@ -3,8 +3,11 @@
 //! [`DeviceKvPool`], attention is `Op::PagedAttn`, and sliding layers bound it
 //! by the model's window. The pool keeps every token for every layer.
 //!
-//! Each call builds and realizes one graph per session. Rows of a batched step
-//! run one after another: expert routing is built for one row at a time.
+//! [`LagunaModel::forward_paged_step_persistent`] builds and optimizes one
+//! graph per session and re-binds only each token's data. Expert routing is part
+//! of the graph, so each realization selects experts again. Rows of a batched
+//! step build their own graphs and run one after another: routing is built for
+//! one row at a time.
 
 use std::sync::Arc;
 
@@ -15,9 +18,15 @@ use fuel_kv_pool::{PhysBlockId, SessionHandle};
 use fuel_tensor::inference_context::{PagedDecodePlan, PagedDecodeSession};
 use fuel_tensor::kv_block_pool_device::DeviceKvPool;
 use fuel_tensor::lazy::Tensor;
+use fuel_tensor::persistent_decode::DecodeBackbone;
 
 use crate::models::lazy_laguna::{LagunaAttentionKind, LagunaModel, LagunaRope};
-use crate::models::paged_step::{bind_pool_layer, reserve_paged_slots};
+use crate::models::paged_step::{
+    HeldPagedGraph, PAGED_WRITE_SYM, PagedAdvance, bind_pool_layer, reserve_paged_slot_padded,
+    reserve_paged_slots, upload_paged_token_data,
+};
+
+const WHO: &str = "LagunaModel paged step";
 
 /// One row of a paged step: its token, where it lands, and its page table.
 struct Row<'a> {
@@ -35,12 +44,21 @@ struct Rotary {
     dim: usize,
 }
 
+/// Where a step writes its new key and value.
+enum KvWrite {
+    /// A concrete (block, slot), for a graph used once.
+    Slot((PhysBlockId, usize)),
+    /// A flattened offset bound per token, for a held graph: a device tensor,
+    /// or `None` where it rides the `SymEnv`.
+    Offset(Option<Tensor>),
+}
+
 /// What every layer of one row's step reads.
 struct StepInputs<'a> {
     pool: &'a DeviceKvPool,
     block_table: Tensor,
     context_lens: Tensor,
-    write: (PhysBlockId, usize),
+    write: KvWrite,
     full: Rotary,
     sliding: Rotary,
 }
@@ -95,19 +113,183 @@ impl LagunaModel {
             .collect()
     }
 
-    /// The paged scheduler's per-token entry. No graph is held yet, so both
-    /// plans build the step afresh and `decode_session` is cleared.
+    /// The paged scheduler's per-token entry. `PlanOnce` builds and optimizes
+    /// the step's graph on the first token and holds it in `decode_session`;
+    /// later tokens re-bind the token, rotary rows, page table, length and write
+    /// offset. `Replan` drops any held graph and builds the step afresh.
+    ///
+    /// `max_blocks_cap` fixes the held graph's page-table width and must cover
+    /// every block the session will use; a smaller one is an error that leaves
+    /// the session where it was.
     pub fn forward_paged_step_persistent(
         &self,
         token: u32,
         pool: &mut DeviceKvPool,
         session: SessionHandle,
-        _max_blocks_cap: usize,
-        _plan: PagedDecodePlan,
+        max_blocks_cap: usize,
+        plan: PagedDecodePlan,
         decode_session: &mut Option<PagedDecodeSession>,
     ) -> Result<Vec<f32>> {
-        *decode_session = None;
-        self.forward_paged_step(token, pool, session)
+        if matches!(plan, PagedDecodePlan::Replan) {
+            *decode_session = None;
+            return self.forward_paged_step(token, pool, session);
+        }
+        self.check_paged_step(&[token], pool)?;
+        let g = pool.geometry();
+        let (n_layers, block_size) = (g.n_layers, g.block_size);
+        if let Some(held) = decode_session.as_ref()
+            && !held.is_valid_for(
+                max_blocks_cap,
+                n_layers,
+                block_size,
+                pool.dtype(),
+                self.decode_shape_key(),
+                pool.alloc_id(),
+            )
+        {
+            *decode_session = None;
+        }
+        let adv = reserve_paged_slot_padded(WHO, pool, session, max_blocks_cap)?;
+        if let Some(held) = decode_session.as_ref() {
+            // What the graph was built with decides the offset carrier.
+            let data = self.paged_token_data(pool, token, &adv, held.offset_node().is_some())?;
+            let sym_env = held.per_token_sym_env(adv.linear)?;
+            match held.realize_token(&pool.device().clone(), data, &sym_env) {
+                // The session is already advanced: rebuild for the same token.
+                Err(e) if matches!(e.root_cause(), Error::TopologyChanged { .. }) => {
+                    *decode_session = None
+                }
+                other => return other,
+            }
+        }
+        let use_device_offset = pool.device().is_cpu() || pool.device().is_cuda();
+        let held = self.build_held_graph(pool, max_blocks_cap, use_device_offset)?;
+        let data = self.paged_token_data(pool, token, &adv, use_device_offset)?;
+        let (held, logits) = held.realize_into_session(
+            pool,
+            &data,
+            adv.linear,
+            self.decode_shape_key(),
+            max_blocks_cap,
+        )?;
+        *decode_session = Some(held);
+        Ok(logits)
+    }
+
+    /// One token's data for the held graph. Both rotary settings share a row:
+    /// the full-attention one first, the sliding one after it.
+    fn paged_token_data(
+        &self,
+        pool: &DeviceKvPool,
+        token: u32,
+        adv: &PagedAdvance,
+        use_device_offset: bool,
+    ) -> Result<fuel_tensor::inference_context::PagedDecodeTokenData> {
+        let cfg = &self.config;
+        let (mut cos, mut sin) = (Vec::new(), Vec::new());
+        for rope in [&cfg.full_rope, &cfg.sliding_rope] {
+            let dim = rope.rotary_dim(cfg.head_dim)?;
+            let (c, s) = rope.frequencies(dim)?.tables(adv.tok_pos, 1);
+            cos.extend(c);
+            sin.extend(s);
+        }
+        upload_paged_token_data(pool.device(), token, (cos, sin), adv, use_device_offset)
+    }
+
+    /// The one-token step over placeholders, its pool buffers bound.
+    fn build_held_graph(
+        &self,
+        pool: &DeviceKvPool,
+        max_blocks_cap: usize,
+        use_device_offset: bool,
+    ) -> Result<HeldPagedGraph> {
+        let cfg = &self.config;
+        let embed = Tensor::from_f32(
+            self.weights.token_embedding.clone(),
+            Shape::from_dims(&[cfg.vocab_size, cfg.hidden_size]),
+            pool.device(),
+        )?;
+        let token_ids = embed.const_placeholder_like(Shape::from_dims(&[1]), DType::U32);
+        let h = embed
+            .index_select(0, &token_ids)?
+            .reshape(Shape::from_dims(&[1, 1, cfg.hidden_size]))?;
+        let full_dim = cfg.full_rope.rotary_dim(cfg.head_dim)?;
+        let sliding_dim = cfg.sliding_rope.rotary_dim(cfg.head_dim)?;
+        let rope_shape = Shape::from_dims(&[1, full_dim + sliding_dim]);
+        let cos = h.const_placeholder_like(rope_shape.clone(), DType::F32);
+        let sin = h.const_placeholder_like(rope_shape, DType::F32);
+        let rotary = |start: usize, dim: usize| -> Result<Rotary> {
+            Ok(Rotary {
+                cos: cos.slice(1_usize, start, dim)?,
+                sin: sin.slice(1_usize, start, dim)?,
+                dim,
+            })
+        };
+        let step = StepInputs {
+            pool,
+            block_table: h
+                .const_placeholder_like(Shape::from_dims(&[1, max_blocks_cap.max(1)]), DType::U32),
+            context_lens: h.const_placeholder_like(Shape::from_dims(&[1]), DType::U32),
+            write: KvWrite::Offset(
+                use_device_offset
+                    .then(|| h.const_placeholder_like(Shape::from_dims(&[]), DType::I64)),
+            ),
+            full: rotary(0, full_dim)?,
+            sliding: rotary(full_dim, sliding_dim)?,
+        };
+        let mut cache = StorageCache::new();
+        let (logits, kv_nodes) = self.paged_logits(h, &step, &mut cache)?;
+        let offset_node = match &step.write {
+            KvWrite::Offset(off) => off.as_ref().map(|t| t.graph_tensor().id()),
+            KvWrite::Slot(_) => None,
+        };
+        Ok(HeldPagedGraph {
+            logits_node: logits.graph_tensor().id(),
+            graph: logits.graph_tensor().graph().clone(),
+            data_nodes: [
+                token_ids.graph_tensor().id(),
+                cos.graph_tensor().id(),
+                sin.graph_tensor().id(),
+                step.block_table.graph_tensor().id(),
+                step.context_lens.graph_tensor().id(),
+            ],
+            offset_node,
+            kv_nodes,
+            cache,
+        })
+    }
+
+    /// Every layer, the final norm and the head: `[vocab_size]` f32 logits and
+    /// each layer's `(k, v)` pool placeholders, which `cache` binds.
+    fn paged_logits(
+        &self,
+        mut h: Tensor,
+        step: &StepInputs<'_>,
+        cache: &mut StorageCache,
+    ) -> Result<(Tensor, Vec<(fuel_graph::NodeId, fuel_graph::NodeId)>)> {
+        let cfg = &self.config;
+        let pool = step.pool;
+        // The offset write addresses the pool with blocks and slots collapsed.
+        let shape = match step.write {
+            KvWrite::Slot(_) => pool.pool_shape().clone(),
+            KvWrite::Offset(_) => pool.pool_shape_flat(),
+        };
+        let mut kv_nodes = Vec::with_capacity(cfg.num_hidden_layers);
+        for i in 0..cfg.num_hidden_layers {
+            let k_ph = h.const_placeholder_like(shape.clone(), pool.dtype());
+            let v_ph = h.const_placeholder_like(shape.clone(), pool.dtype());
+            kv_nodes.push(bind_pool_layer(WHO, pool, i, &k_ph, &v_ph, cache)?);
+            h = self.apply_paged_layer(i, &h, (&k_ph, &v_ph), step)?;
+        }
+        let normed =
+            h.rms_norm_affine(Arc::clone(&self.weights.final_norm_gain), cfg.rms_norm_eps)?;
+        let logits = self
+            .weights
+            .output
+            .apply_linear(&normed, cfg.hidden_size, cfg.vocab_size)?
+            .reshape(Shape::from_dims(&[cfg.vocab_size]))?
+            .to_dtype(DType::F32)?;
+        Ok((logits, kv_nodes))
     }
 
     fn check_paged_step(&self, tokens: &[u32], pool: &DeviceKvPool) -> Result<()> {
@@ -144,7 +326,7 @@ impl LagunaModel {
     fn run_paged_row(&self, pool: &DeviceKvPool, row: &Row<'_>) -> Result<Vec<f32>> {
         let cfg = &self.config;
         let device = pool.device().clone();
-        let mut h = Tensor::embed_tokens(
+        let h = Tensor::embed_tokens(
             self.weights.token_embedding.clone(),
             cfg.vocab_size,
             cfg.hidden_size,
@@ -168,25 +350,12 @@ impl LagunaModel {
                 Shape::from_dims(&[1, row.block_table.len()]),
             )?,
             context_lens: h.const_u32_like(vec![row.context_len], Shape::from_dims(&[1]))?,
-            write: row.write,
+            write: KvWrite::Slot(row.write),
             full: rotary(&cfg.full_rope)?,
             sliding: rotary(&cfg.sliding_rope)?,
         };
         let mut cache = StorageCache::new();
-        for i in 0..cfg.num_hidden_layers {
-            let k_ph = h.const_placeholder_like(pool.pool_shape().clone(), pool.dtype());
-            let v_ph = h.const_placeholder_like(pool.pool_shape().clone(), pool.dtype());
-            bind_pool_layer("LagunaModel paged step", pool, i, &k_ph, &v_ph, &mut cache)?;
-            h = self.apply_paged_layer(i, &h, (&k_ph, &v_ph), &step)?;
-        }
-        let normed =
-            h.rms_norm_affine(Arc::clone(&self.weights.final_norm_gain), cfg.rms_norm_eps)?;
-        let logits = self
-            .weights
-            .output
-            .apply_linear(&normed, cfg.hidden_size, cfg.vocab_size)?
-            .reshape(Shape::from_dims(&[cfg.vocab_size]))?
-            .to_dtype(DType::F32)?;
+        let (logits, _) = self.paged_logits(h, &step, &mut cache)?;
         fuel_tensor::pipelined_bridge::realize_one_as_with_initial::<f32>(
             logits.graph_tensor().graph(),
             logits.graph_tensor().id(),
@@ -232,9 +401,9 @@ impl LagunaModel {
             .apply_linear(&normed, hidden, kv * d)?
             .split_heads(kv, d)?
             .to_dtype(stored)?;
-        let attended = step
-            .pool
-            .build_decode_attn_windowed(
+        let scale = (1.0 / (d as f64).sqrt()) as f32;
+        let attended = match &step.write {
+            KvWrite::Slot(slot) => step.pool.build_decode_attn_windowed(
                 k_ph,
                 v_ph,
                 &q,
@@ -242,11 +411,25 @@ impl LagunaModel {
                 &v,
                 &step.block_table,
                 &step.context_lens,
-                &[step.write],
-                (1.0 / (d as f64).sqrt()) as f32,
+                &[*slot],
+                scale,
                 window,
-            )?
-            .to_dtype(x.dtype())?;
+            )?,
+            KvWrite::Offset(offset) => step.pool.build_decode_attn_off_windowed(
+                k_ph,
+                v_ph,
+                &q,
+                &k,
+                &v,
+                &step.block_table,
+                &step.context_lens,
+                offset.as_ref(),
+                PAGED_WRITE_SYM,
+                scale,
+                window,
+            )?,
+        }
+        .to_dtype(x.dtype())?;
         let h = x.add(&self.gate_and_project(&normed, layer, heads, attended)?)?;
 
         let normed = h.rms_norm_affine(layer.ffn_norm_gain.clone(), cfg.rms_norm_eps)?;
@@ -336,9 +519,50 @@ mod tests {
         for (name, mutate) in cases {
             let mut wrong = right.clone();
             mutate(&mut wrong.config);
-            let d = against_forward(&right, &decode(&wrong));
-            println!("{name}: worst difference {d:e}");
-            assert!(d > 10.0 * TOL, "{name} moved the logits by only {d:e}");
+            let held = decode_held(&wrong).0;
+            for (path, rows) in [("rebuilt", decode(&wrong)), ("held", held)] {
+                let d = against_forward(&right, &rows);
+                println!("{name}, {path}: worst difference {d:e}");
+                assert!(d > 10.0 * TOL, "{name}, {path}: moved by only {d:e}");
+            }
+        }
+    }
+
+    fn decode_held(m: &LagunaModel) -> (Vec<Vec<f32>>, Option<PagedDecodeSession>) {
+        let mut pool = pool(m);
+        let session = pool.core_mut().open();
+        let mut held = None;
+        let rows = TOKENS
+            .iter()
+            .map(|&t| {
+                m.forward_paged_step_persistent(
+                    t,
+                    &mut pool,
+                    session,
+                    8,
+                    PagedDecodePlan::PlanOnce,
+                    &mut held,
+                )
+                .unwrap()
+            })
+            .collect();
+        (rows, held)
+    }
+
+    /// One graph serves every token after the first, and the expert choice,
+    /// which is data-dependent, is made again each time.
+    /// (The tiny model's picks differ from position to position, so a frozen
+    /// choice would not match the full forward pass.)
+    #[test]
+    fn held_paged_decode_reuses_one_graph() {
+        let (_, stacked) = quantized_pair();
+        for m in [tiny(), stacked] {
+            let (rows, held) = decode_held(&m);
+            let d = against_forward(&m, &rows);
+            println!("held paged decode: worst difference {d:e}");
+            assert!(d < TOL, "worst difference {d:e}");
+            let held = held.expect("PlanOnce holds a session");
+            assert_eq!(held.realize_count(), TOKENS.len() - 1);
         }
     }
 

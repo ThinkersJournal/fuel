@@ -1,13 +1,14 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 //! The host side of a paged decode step, shared by the models that decode on a
 //! [`DeviceKvPool`]: reserve each session's next KV slot (rejecting everything
-//! that can be rejected before any session is advanced) and bind a layer's pool
-//! buffers.
+//! that can be rejected before any session is advanced), bind a layer's pool
+//! buffers, and turn a freshly built plan-once step into a held session.
 
 use std::sync::Arc;
 
 use fuel_ir::error::{Error, Result};
 use fuel_kv_pool::{PhysBlockId, SessionHandle};
+use fuel_tensor::inference_context::{PagedDecodeSession, PagedDecodeTokenData};
 use fuel_tensor::kv_block_pool_device::{DeviceKvPool, PageTableHost};
 use fuel_tensor::lazy::Tensor;
 
@@ -180,4 +181,108 @@ pub(crate) fn paged_blocks_needed(
         }
     }
     Ok(needed)
+}
+
+/// The symbol a held paged graph uses for its flattened KV-write offset where
+/// the offset rides a `SymEnv`.
+pub(crate) const PAGED_WRITE_SYM: fuel_ir::SymId = fuel_ir::SymId(0);
+
+/// Upload one plan-once step's per-token data. The bytes change per token; the
+/// held graph's placeholders do not.
+pub(crate) fn upload_paged_token_data(
+    dev: &fuel_tensor::Device,
+    token: u32,
+    (cos, sin): (Vec<f32>, Vec<f32>),
+    adv: &PagedAdvance,
+    use_device_offset: bool,
+) -> Result<PagedDecodeTokenData> {
+    let upload = fuel_tensor::pipelined_bridge::upload_host_buffer_to_device;
+    Ok(PagedDecodeTokenData {
+        token_ids: upload(dev, fuel_ir::HostBuffer::U32(vec![token]))?,
+        rope_cos: upload(dev, fuel_ir::HostBuffer::F32(cos))?,
+        rope_sin: upload(dev, fuel_ir::HostBuffer::F32(sin))?,
+        block_table: upload(dev, fuel_ir::HostBuffer::U32(adv.pt.block_table.clone()))?,
+        context_lens: upload(dev, fuel_ir::HostBuffer::U32(adv.pt.context_lens.clone()))?,
+        offset: if use_device_offset {
+            Some(upload(
+                dev,
+                fuel_ir::HostBuffer::I64(vec![adv.linear as i64]),
+            )?)
+        } else {
+            None
+        },
+    })
+}
+
+/// A held paged decode graph before its first token is bound.
+pub(crate) struct HeldPagedGraph {
+    pub(crate) graph: Arc<std::sync::RwLock<fuel_graph::Graph>>,
+    pub(crate) logits_node: fuel_graph::NodeId,
+    /// `[token_ids, rope_cos, rope_sin, block_table, context_lens]`.
+    pub(crate) data_nodes: [fuel_graph::NodeId; 5],
+    /// The device write-offset carrier (`None` where the offset rides a SymEnv).
+    pub(crate) offset_node: Option<fuel_graph::NodeId>,
+    /// Each layer's `(k, v)` pool placeholders.
+    pub(crate) kv_nodes: Vec<(fuel_graph::NodeId, fuel_graph::NodeId)>,
+    /// The pool buffers, already bound to `kv_nodes`.
+    pub(crate) cache: fuel_dispatch::pipelined::StorageCache,
+}
+
+impl HeldPagedGraph {
+    /// Bind the first token's data, optimize and realize ONCE, and hold the
+    /// result. `shape_key` is the model's decode shape key.
+    pub(crate) fn realize_into_session(
+        self,
+        pool: &DeviceKvPool,
+        data: &PagedDecodeTokenData,
+        linear: usize,
+        shape_key: u64,
+        max_blocks_cap: usize,
+    ) -> Result<(PagedDecodeSession, Vec<f32>)> {
+        let [token_ids, rope_cos, rope_sin, block_table, context_lens] = self.data_nodes;
+        let mut cache = self.cache;
+        cache.insert(token_ids, Arc::clone(&data.token_ids));
+        cache.insert(rope_cos, Arc::clone(&data.rope_cos));
+        cache.insert(rope_sin, Arc::clone(&data.rope_sin));
+        cache.insert(block_table, Arc::clone(&data.block_table));
+        cache.insert(context_lens, Arc::clone(&data.context_lens));
+        if let (Some(node), Some(off)) = (self.offset_node, data.offset.as_ref()) {
+            cache.insert(node, Arc::clone(off));
+        }
+        let mut sym_env = fuel_ir::SymEnv::new();
+        sym_env.bind(PAGED_WRITE_SYM, linear)?;
+        let (effective_target, optimized, base_cache, logits) =
+            fuel_tensor::pipelined_bridge::prebuild_optimized_env_capturing_cache::<f32>(
+                &self.graph,
+                self.logits_node,
+                &pool.device().clone(),
+                cache,
+                &sym_env,
+            )?;
+        let g = pool.geometry();
+        let session = PagedDecodeSession::new(
+            self.graph,
+            optimized,
+            effective_target,
+            self.logits_node,
+            token_ids,
+            rope_cos,
+            rope_sin,
+            block_table,
+            context_lens,
+            self.kv_nodes,
+            self.offset_node,
+            PAGED_WRITE_SYM,
+            base_cache,
+            max_blocks_cap,
+            g.n_layers,
+            g.block_size,
+            pool.dtype(),
+            shape_key,
+            // Which POOL's block buffers the held cache bakes in: the rebind never
+            // re-binds them, so a same-geometry pool swap must invalidate the plan.
+            pool.alloc_id(),
+        );
+        Ok((session, logits))
+    }
 }

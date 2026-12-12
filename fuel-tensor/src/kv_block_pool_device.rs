@@ -859,6 +859,37 @@ impl DeviceKvPool {
         write_sym: fuel_ir::SymId,
         scale: f32,
     ) -> crate::Result<Tensor> {
+        self.build_decode_attn_off_windowed(
+            k_pool_ph,
+            v_pool_ph,
+            q,
+            k_new,
+            v_new,
+            block_table,
+            context_lens,
+            write_off,
+            write_sym,
+            scale,
+            None,
+        )
+    }
+
+    /// [`Self::build_decode_attn_off`] with a sliding window: each query row
+    /// attends only to its last `window` positions (`None` for all of them).
+    pub fn build_decode_attn_off_windowed(
+        &self,
+        k_pool_ph: &Tensor,
+        v_pool_ph: &Tensor,
+        q: &Tensor,
+        k_new: &Tensor,
+        v_new: &Tensor,
+        block_table: &Tensor,
+        context_lens: &Tensor,
+        write_off: Option<&Tensor>,
+        write_sym: fuel_ir::SymId,
+        scale: f32,
+        window: Option<usize>,
+    ) -> crate::Result<Tensor> {
         let g = self.geometry();
         // New token as a single flat row: [1, Hkv, 1, D] → [1, Hkv, D] (h-major
         // order preserved), matching one row of the flattened pool's slot axis.
@@ -891,16 +922,29 @@ impl DeviceKvPool {
         let pool4 = Shape::from_dims(&[g.num_blocks, g.block_size, g.n_kv_heads, g.head_dim]);
         let post_k = post_flat_k.reshape(pool4.clone())?;
         let post_v = post_flat_v.reshape(pool4)?;
-        q.paged_attn(
-            &post_k,
-            &post_v,
-            block_table,
-            context_lens,
-            None,
-            scale,
-            g.block_size,
-            None,
-        )
+        match window {
+            None => q.paged_attn(
+                &post_k,
+                &post_v,
+                block_table,
+                context_lens,
+                None,
+                scale,
+                g.block_size,
+                None,
+            ),
+            Some(w) => q.paged_attn_windowed(
+                &post_k,
+                &post_v,
+                block_table,
+                context_lens,
+                None,
+                scale,
+                g.block_size,
+                None,
+                w,
+            ),
+        }
     }
 
     /// **Copy-on-write guard** for the paged decode write path. Ensure the
