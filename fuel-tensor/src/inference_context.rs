@@ -583,7 +583,7 @@ fn kv_cache_dtype_elem_bytes(dtype: DType) -> Result<usize> {
 /// [`DeviceKvPool::const_from_bytes`](crate::kv_block_pool_device::DeviceKvPool).
 /// Dispatches `dtype` to the matching typed graph constructor via
 /// alignment-safe `try_cast_slice` (never panics).
-fn kv_cache_const_from_bytes(
+pub(crate) fn kv_cache_const_from_bytes(
     dtype: DType,
     bytes: &[u8],
     shape: Shape,
