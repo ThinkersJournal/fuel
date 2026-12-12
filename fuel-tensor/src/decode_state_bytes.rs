@@ -9,7 +9,7 @@
 //! **Layout** (version 1, all integers little-endian):
 //! `"FUELSTAT"`, `u32` version, `u32` tag length, tag (UTF-8), `u64` position, `u32` layer count,
 //! then per layer one kind byte followed by its tensors (0 for [`StateLayer::Empty`], 2 for the
-//! others), each as `u8` dtype (1 = f32, 2 = bf16), `u8` rank, `u64` per dim, then the elements.
+//! key/value and recurrent kinds, and for [`StateLayer::Latent`] kind 3 then a `u8` slot count), each as `u8` dtype (1 = f32, 2 = bf16), `u8` rank, `u64` per dim, then the elements.
 //! A trailing `u64` FNV-1a of everything before it detects damage; it is not a defence against a
 //! deliberately forged file.
 //!
@@ -23,7 +23,7 @@ use fuel_dispatch::pipelined::StorageCache;
 use fuel_ir::{DType, Error, Result, Shape};
 
 use crate::Device;
-use crate::inference_context::{KvCache, KvSlot};
+use crate::inference_context::{KvCache, KvSlot, LatentKvCache, kv_cache_const_from_bytes};
 use crate::kv_block_pool_device::{BlockKind, DeviceKvPool};
 use fuel_kv_pool::SessionHandle;
 
@@ -51,6 +51,9 @@ pub enum StateLayer {
         state: StateTensor,
         window: StateTensor,
     },
+    /// A latent-attention layer (MLA): one tensor per slot, `[position, ...slot_trailing]`
+    /// (capacity axis first, as in [`LatentKvCache`]). Slots may differ in shape.
+    Latent { slots: Vec<StateTensor> },
 }
 
 /// A session's decode state.
@@ -153,7 +156,16 @@ impl<'a> Reader<'a> {
 
 impl StateLayer {
     fn write(&self, out: &mut Vec<u8>) -> Result<()> {
+        if let Self::Latent { slots } = self {
+            let n = u8::try_from(slots.len()).map_err(|_| bad("more than 255 latent slots"))?;
+            out.extend([3, n]);
+            for t in slots {
+                t.write(out)?;
+            }
+            return Ok(());
+        }
         let (kind, pair) = match self {
+            Self::Latent { .. } => (0, None),
             Self::Empty => (0, None),
             Self::KeyValue { k, v } => (1, Some((k, v))),
             Self::Recurrent { state, window } => (2, Some((state, window))),
@@ -177,6 +189,14 @@ impl StateLayer {
                 state: StateTensor::read(r)?,
                 window: StateTensor::read(r)?,
             },
+            3 => {
+                let n = r.u8()?;
+                Self::Latent {
+                    slots: (0..n)
+                        .map(|_| StateTensor::read(r))
+                        .collect::<Result<Vec<_>>>()?,
+                }
+            }
             other => return Err(bad(format!("unknown layer kind {other}"))),
         })
     }
@@ -354,7 +374,7 @@ impl KvCache {
             let ok = match layer {
                 StateLayer::Empty => state.position == 0,
                 StateLayer::KeyValue { k, v } => state.position > 0 && fits(k) && fits(v),
-                StateLayer::Recurrent { .. } => false,
+                StateLayer::Recurrent { .. } | StateLayer::Latent { .. } => false,
             };
             if !ok {
                 return Err(bad(format!(
@@ -383,6 +403,158 @@ impl KvCache {
             if let StateLayer::KeyValue { k, v } = layer {
                 self.write_bytes(i, KvSlot::K, 0, state.position, &k.bytes, device)?;
                 self.write_bytes(i, KvSlot::V, 0, state.position, &v.bytes, device)?;
+            }
+        }
+        self.cached_len = state.position;
+        Ok(())
+    }
+}
+
+impl LatentKvCache {
+    fn read_slot(&self, layer: usize, slot: usize, device: &Device) -> Result<StateTensor> {
+        let buf = self
+            .slot_storage(layer, slot)
+            .ok_or_else(|| bad(format!("layer {layer} slot {slot} is unpopulated")))?;
+        let trailing = &self.slot_trailing[slot];
+        let mut full_dims = vec![self.max_seq_len];
+        full_dims.extend_from_slice(trailing);
+        let anchor = crate::lazy::Tensor::from_f32(vec![0.0f32], Shape::from_dims(&[1]), device)?;
+        let dest = anchor.const_placeholder_like(Shape::from_dims(&full_dims), self.dtype);
+        let mut storage = StorageCache::new();
+        storage.insert(dest.node_id(), buf);
+        let full = crate::pipelined_bridge::realize_one_bytes_with_initial(
+            dest.graph_handle(),
+            dest.node_id(),
+            device,
+            storage,
+        )?;
+        let mut dims = vec![self.cached_len];
+        dims.extend_from_slice(trailing);
+        let live = byte_len(self.dtype, &dims)?;
+        let want = byte_len(self.dtype, &full_dims)?;
+        if full.len() != want {
+            return Err(bad(format!(
+                "layer {layer} slot {slot} read back {} bytes, expected {want}",
+                full.len()
+            )));
+        }
+        Ok(StateTensor {
+            dtype: self.dtype,
+            dims,
+            bytes: full[..live].to_vec(),
+        })
+    }
+
+    fn write_slot(
+        &self,
+        layer: usize,
+        slot: usize,
+        n: usize,
+        bytes: &[u8],
+        device: &Device,
+    ) -> Result<()> {
+        let buf = self
+            .slot_storage(layer, slot)
+            .ok_or_else(|| bad(format!("layer {layer} slot {slot} is unpopulated")))?;
+        let trailing = &self.slot_trailing[slot];
+        let mut full_dims = vec![self.max_seq_len];
+        full_dims.extend_from_slice(trailing);
+        let mut src_dims = vec![n];
+        src_dims.extend_from_slice(trailing);
+        let src =
+            kv_cache_const_from_bytes(self.dtype, bytes, Shape::from_dims(&src_dims), device)?;
+        let dest = src.const_placeholder_like(Shape::from_dims(&full_dims), self.dtype);
+        let mut ranges = vec![(0, n)];
+        ranges.extend(trailing.iter().map(|&t| (0, t)));
+        let post = dest.write_slice(&src, ranges)?;
+        let mut storage = StorageCache::new();
+        storage.insert(dest.node_id(), buf);
+        crate::pipelined_bridge::realize_one_bytes_with_initial(
+            post.graph_handle(),
+            post.node_id(),
+            device,
+            storage,
+        )?;
+        Ok(())
+    }
+
+    /// The first `cached_len` positions of every slot of every layer, named with `model_tag`.
+    pub fn export_state(&self, model_tag: &str, device: &Device) -> Result<DecodeState> {
+        elem_bytes(self.dtype)?;
+        let layers = (0..self.n_layers())
+            .map(|i| {
+                if self.cached_len == 0 {
+                    return Ok(StateLayer::Empty);
+                }
+                Ok(StateLayer::Latent {
+                    slots: (0..self.n_slots())
+                        .map(|s| self.read_slot(i, s, device))
+                        .collect::<Result<Vec<_>>>()?,
+                })
+            })
+            .collect::<Result<Vec<_>>>()?;
+        Ok(DecodeState {
+            model_tag: model_tag.to_string(),
+            position: self.cached_len,
+            layers,
+        })
+    }
+
+    fn check_state(&self, state: &DecodeState, model_tag: &str) -> Result<()> {
+        elem_bytes(self.dtype)?;
+        state.expect_model(model_tag, self.n_layers())?;
+        if state.position > self.max_seq_len {
+            return Err(bad(format!(
+                "{} cached positions do not fit a capacity of {}",
+                state.position, self.max_seq_len
+            )));
+        }
+        for (i, layer) in state.layers.iter().enumerate() {
+            if self.layers[i].is_none() {
+                return Err(bad(format!("layer {i} of the target cache is unpopulated")));
+            }
+            let ok = match layer {
+                StateLayer::Empty => state.position == 0,
+                StateLayer::Latent { slots } => {
+                    state.position > 0
+                        && slots.len() == self.n_slots()
+                        && slots.iter().zip(&self.slot_trailing).all(|(t, trailing)| {
+                            let mut dims = vec![state.position];
+                            dims.extend_from_slice(trailing);
+                            t.dtype == self.dtype
+                                && t.dims == dims
+                                && byte_len(self.dtype, &dims).is_ok_and(|n| n == t.bytes.len())
+                        })
+                }
+                _ => false,
+            };
+            if !ok {
+                return Err(bad(format!(
+                    "layer {i} does not match the target latent cache ({:?}, slots {:?})",
+                    self.dtype, self.slot_trailing
+                )));
+            }
+        }
+        Ok(())
+    }
+
+    /// Load `state` into this cache (built with [`LatentKvCache::with_capacity`] on `device`)
+    /// and set `cached_len`. Refuses another model tag, layer count, slot layout or dtype and a
+    /// state longer than the capacity; a refused restore leaves the cache as it was. If a device
+    /// write fails the cache is left empty.
+    pub fn restore_state(
+        &mut self,
+        state: &DecodeState,
+        model_tag: &str,
+        device: &Device,
+    ) -> Result<()> {
+        self.check_state(state, model_tag)?;
+        self.cached_len = 0;
+        for (i, layer) in state.layers.iter().enumerate() {
+            if let StateLayer::Latent { slots } = layer {
+                for (s, t) in slots.iter().enumerate() {
+                    self.write_slot(i, s, state.position, &t.bytes, device)?;
+                }
             }
         }
         self.cached_len = state.position;
@@ -469,7 +641,7 @@ impl DeviceKvPool {
             let ok = match layer {
                 StateLayer::Empty => state.position == 0,
                 StateLayer::KeyValue { k, v } => state.position > 0 && fits(k) && fits(v),
-                StateLayer::Recurrent { .. } => false,
+                StateLayer::Recurrent { .. } | StateLayer::Latent { .. } => false,
             };
             if !ok {
                 return Err(bad(format!(
@@ -648,6 +820,66 @@ mod tests {
             assert!(err.contains(why), "expected {why:?}, got: {err}");
             assert_eq!(target.cached_len, 0);
         }
+    }
+
+    fn filled_latent(len: usize, cap: usize, device: &Device) -> LatentKvCache {
+        let mut c =
+            LatentKvCache::with_capacity(2, cap, vec![vec![4], vec![2]], DType::F32, device)
+                .unwrap();
+        for layer in 0..2 {
+            for (slot, width) in [4usize, 2].into_iter().enumerate() {
+                let vals: Vec<f32> = (0..len * width)
+                    .map(|i| 10.0 * (slot + 1) as f32 + (layer * 1000 + i) as f32)
+                    .collect();
+                c.write_slot(layer, slot, len, bytemuck::cast_slice(&vals), device)
+                    .unwrap();
+            }
+        }
+        c.cached_len = len;
+        c
+    }
+
+    /// Latent slots of different widths round-trip through bytes and into a cache of another
+    /// capacity; a wrong slot layout, tag or capacity is refused and leaves the target empty.
+    #[test]
+    fn a_latent_cache_state_round_trips_and_refuses_a_mismatch() {
+        let device = Device::cpu();
+        let saved = filled_latent(3, 6, &device)
+            .export_state("m", &device)
+            .unwrap();
+        assert!(
+            matches!(&saved.layers[0], StateLayer::Latent { slots } if slots.len() == 2
+            && slots[0].dims == [3, 4] && slots[1].dims == [3, 2])
+        );
+        let saved = DecodeState::from_bytes(&saved.to_bytes().unwrap()).unwrap();
+        let mut other =
+            LatentKvCache::with_capacity(2, 9, vec![vec![4], vec![2]], DType::F32, &device)
+                .unwrap();
+        other.restore_state(&saved, "m", &device).unwrap();
+        assert_eq!(other.cached_len, 3);
+        assert_eq!(other.export_state("m", &device).unwrap(), saved);
+        let cases = [
+            (2, 6, vec![vec![4], vec![3]], "m", "does not match"),
+            (2, 6, vec![vec![4]], "m", "does not match"),
+            (2, 6, vec![vec![4], vec![2]], "x", "saved for model"),
+            (2, 2, vec![vec![4], vec![2]], "m", "do not fit"),
+            (1, 6, vec![vec![4], vec![2]], "m", "layers"),
+        ];
+        for (layers, cap, slots, tag, why) in cases {
+            let mut t =
+                LatentKvCache::with_capacity(layers, cap, slots, DType::F32, &device).unwrap();
+            let err = t
+                .restore_state(&saved, tag, &device)
+                .unwrap_err()
+                .to_string();
+            assert!(err.contains(why), "expected {why:?}, got {err}");
+            assert_eq!(t.cached_len, 0);
+        }
+        // A KV cache refuses a latent state, and vice versa.
+        let mut kv = KvCache::with_capacity(2, 2, 3, 6, DType::F32, &device).unwrap();
+        assert!(kv.restore_state(&saved, "m", &device).is_err());
+        let kvs = filled_cache(2, &device).export_state("m", &device).unwrap();
+        assert!(other.restore_state(&kvs, "m", &device).is_err());
     }
 
     fn pool(num_blocks: usize, device: &Device) -> DeviceKvPool {

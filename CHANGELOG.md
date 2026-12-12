@@ -3,6 +3,11 @@ This documents the main changes to the `fuel` workspace.
 
 > **0.42.0 is not a `main` version.** It is reserved for a seam-only crates.io release (`fuel-kernel-seam-types` and `fuel-kernel-seam` on `unpopped-vocab` ^0.43.2) cut from the branch `seam-vocab-043`. Versions on `main` go 0.41.x, then 0.43.0 (the vocabulary bump); do not stamp 0.42.0 on `main`.
 
+## v0.91.0 - 2026-12-12 (PM-allocated; BREAKING: LatentKvCache export and restore (row 132); written by pm-assist from the PR body)
+
+- New `StateLayer::Latent { slots }` variant and `LatentKvCache::export_state` / `restore_state`. **Breaking:** `StateLayer` is an exhaustive public enum, so a `match` on it needs a `Latent` arm. The byte format version stays 1; older readers refuse the new layer kind.
+- Tested on CPU f32. A DeepSeek-V2 model-level export, bf16, GPU-resident caches and real models are not done.
+
 ## v0.90.2 - 2026-12-12 (PM-allocated; not breaking: serial and hybrid schedulers save and admit decode state (row 132); written by pm-assist from the PR body)
 
 - `SessionScheduler` and `HybridSessionScheduler` gain `export_session_state` and `add_session_from_state`, capacity-gated like `add_session`. `HybridDecodeModel` gains `export_state` / `restore_state`, which refuse by default, so existing implementors are unchanged; `Qwen3_5Model` implements them.
