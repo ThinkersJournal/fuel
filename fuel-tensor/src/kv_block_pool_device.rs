@@ -740,6 +740,36 @@ impl DeviceKvPool {
         writes: &[(PhysBlockId, usize)],
         scale: f32,
     ) -> crate::Result<Tensor> {
+        self.build_decode_attn_windowed(
+            k_pool_ph,
+            v_pool_ph,
+            q,
+            k_new,
+            v_new,
+            block_table,
+            context_lens,
+            writes,
+            scale,
+            None,
+        )
+    }
+
+    /// [`Self::build_decode_attn_batched`] for a layer that attends through a
+    /// sliding window: `Some(w)` lets the new token see itself and the `w - 1`
+    /// tokens before it. The pool keeps every token either way.
+    pub fn build_decode_attn_windowed(
+        &self,
+        k_pool_ph: &Tensor,
+        v_pool_ph: &Tensor,
+        q: &Tensor,
+        k_new: &Tensor,
+        v_new: &Tensor,
+        block_table: &Tensor,
+        context_lens: &Tensor,
+        writes: &[(PhysBlockId, usize)],
+        scale: f32,
+        window: Option<usize>,
+    ) -> crate::Result<Tensor> {
         let g = self.geometry();
         let slot_shape = Shape::from_dims(&[1, 1, g.n_kv_heads, g.head_dim]);
         let mut post_k: Option<Tensor> = None;
@@ -770,16 +800,29 @@ impl DeviceKvPool {
         let post_v = post_v.ok_or_else(|| {
             msg_err("build_decode_attn_batched: post_v unset while post_k is set".into())
         })?;
-        q.paged_attn(
-            &post_k,
-            &post_v,
-            block_table,
-            context_lens,
-            None,
-            scale,
-            g.block_size,
-            None,
-        )
+        match window {
+            None => q.paged_attn(
+                &post_k,
+                &post_v,
+                block_table,
+                context_lens,
+                None,
+                scale,
+                g.block_size,
+                None,
+            ),
+            Some(w) => q.paged_attn_windowed(
+                &post_k,
+                &post_v,
+                block_table,
+                context_lens,
+                None,
+                scale,
+                g.block_size,
+                None,
+                w,
+            ),
+        }
     }
 
     /// **Plan-once sibling of [`Self::build_decode_attn`]** — the new token's K/V
