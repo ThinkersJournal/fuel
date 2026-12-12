@@ -813,7 +813,7 @@ fn live_baracuda_synthesizer_paged_attn_dense_region() {
     serialise_this_test();
     use baracuda_cuda_seam::BaracudaSynthesizer;
     use fuel_graph::registry::{FusedOpParams, FusedOps};
-    use fuel_graph::{Graph, Node, NodeId, Op};
+    use fuel_graph::{Graph, Node, Op};
 
     const B: usize = 1;
     const HQ: usize = 4;
