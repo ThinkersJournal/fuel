@@ -18,6 +18,7 @@
 //! others, and the cache it leaves behind is the last good one.
 
 use crate::multi_session::{SessionId, SessionPhase, TokenLogprob, admit_params, sample_next};
+use fuel::decode_state_bytes::DecodeState;
 use fuel::lazy::SamplingStrategy;
 use fuel::sampling::SamplingParams;
 use fuel_ir::{Error, Result};
@@ -39,6 +40,18 @@ pub trait HybridDecodeModel {
     /// Feed `tokens` after those already consumed and return the logits of the LAST token
     /// (`vocab_size()` values). **On `Err` the cache is unchanged.**
     fn step(&self, cache: &mut Self::Cache, tokens: &[u32]) -> Result<Vec<f32>>;
+
+    /// Row 132: save `cache` as a [`DecodeState`] named `model_tag`. The default refuses, so a model
+    /// that cannot save its cache says so at the call.
+    fn export_state(&self, _cache: &Self::Cache, _model_tag: &str) -> Result<DecodeState> {
+        Err(Error::Msg("this hybrid model cannot save its decode state".into()).bt())
+    }
+
+    /// Row 132: a cache holding `state`. Must refuse, not guess, a state saved for another model
+    /// (tag, layer count, layer kind or geometry). The default refuses.
+    fn restore_state(&self, _state: &DecodeState, _model_tag: &str) -> Result<Self::Cache> {
+        Err(Error::Msg("this hybrid model cannot restore a decode state".into()).bt())
+    }
 }
 
 /// One hybrid session: its cache plus sampler, RNG and token bookkeeping. Shares nothing.
@@ -56,6 +69,9 @@ pub struct HybridSession<C> {
     eos_ids: Option<Vec<u32>>,
     remaining: usize,
     phase: SessionPhase,
+    /// Leading tokens already in `cache` (restored from a saved state, row 132); prefill feeds
+    /// only `tokens[prefill_start..]`.
+    prefill_start: usize,
 }
 
 impl<C> HybridSession<C> {
@@ -161,6 +177,68 @@ impl<'m, M: HybridDecodeModel> HybridSessionScheduler<'m, M> {
             eos_ids: eos_ids.filter(|ids| !ids.is_empty()),
             remaining: max_new,
             phase: SessionPhase::Prefill,
+            prefill_start: 0,
+        });
+        Ok(id)
+    }
+
+    /// Row 132: save session `id`'s cache as a [`DecodeState`] named `model_tag`. The session keeps
+    /// running. `Err` for an unknown session or a model that cannot save its cache.
+    pub fn export_session_state(&self, id: SessionId, model_tag: &str) -> Result<DecodeState> {
+        let s = self.sessions.iter().find(|s| s.id == id).ok_or_else(|| {
+            Error::Msg(format!(
+                "HybridSessionScheduler::export_session_state: unknown session {id:?}"
+            ))
+            .bt()
+        })?;
+        self.model.export_state(&s.cache, model_tag)
+    }
+
+    /// Row 132: admit a session whose cache is restored from `state`. `tokens` is the whole
+    /// sequence so far and must be longer than `state.position`; prefill feeds only
+    /// `tokens[state.position..]`. Refuses, admitting nothing, a state the model will not restore, a
+    /// zero budget, or no token left to feed.
+    pub fn add_session_from_state(
+        &mut self,
+        state: &DecodeState,
+        model_tag: &str,
+        tokens: &[u32],
+        strategy: SamplingStrategy,
+        eos_ids: Option<Vec<u32>>,
+        max_new: usize,
+    ) -> Result<SessionId> {
+        if max_new == 0 {
+            return Err(Error::Msg("HybridSessionScheduler: max_new must be > 0".into()).bt());
+        }
+        let position = state.position;
+        if tokens.len() <= position {
+            return Err(Error::Msg(format!(
+                "HybridSessionScheduler::add_session_from_state: {} tokens do not extend past the \
+                 saved position {position}; at least one token must be left to feed",
+                tokens.len()
+            ))
+            .bt());
+        }
+        let cache = self.model.restore_state(state, model_tag)?;
+        let id = SessionId(self.next_id);
+        self.next_id += 1;
+        let rng_state = match strategy {
+            SamplingStrategy::Temperature { seed, .. } => seed,
+            _ => 0,
+        };
+        self.sessions.push(HybridSession {
+            cache,
+            id,
+            tokens: tokens.to_vec(),
+            new_tokens: Vec::new(),
+            rng_state,
+            strategy,
+            params: None,
+            logprobs: Vec::new(),
+            eos_ids: eos_ids.filter(|ids| !ids.is_empty()),
+            remaining: max_new,
+            phase: SessionPhase::Prefill,
+            prefill_start: position,
         });
         Ok(id)
     }
@@ -230,7 +308,7 @@ impl<'m, M: HybridDecodeModel> HybridSessionScheduler<'m, M> {
 fn advance<M: HybridDecodeModel>(model: &M, s: &mut HybridSession<M::Cache>) -> Result<u32> {
     // Prefill feeds the whole prompt; decode feeds only the token sampled last step.
     let fed: &[u32] = match s.phase {
-        SessionPhase::Prefill => &s.tokens,
+        SessionPhase::Prefill => &s.tokens[s.prefill_start.min(s.tokens.len())..],
         _ => &s.tokens[s.tokens.len() - 1..],
     };
     match model.step(&mut s.cache, fed) {
@@ -266,6 +344,14 @@ impl HybridDecodeModel for fuel_transformers::models::lazy_qwen3_5::Qwen3_5Model
             Error::Msg("Qwen3_5Model::decode returned fewer than vocab_size logits".into()).bt()
         })?;
         Ok(all[last..].to_vec())
+    }
+
+    fn export_state(&self, cache: &Self::Cache, model_tag: &str) -> Result<DecodeState> {
+        self.export_cache(cache, model_tag)
+    }
+
+    fn restore_state(&self, state: &DecodeState, model_tag: &str) -> Result<Self::Cache> {
+        self.restore_cache(state, model_tag)
     }
 }
 
@@ -316,6 +402,36 @@ mod tests {
             row[peak(cache)] = 1.0;
             Ok(row)
         }
+        fn export_state(&self, cache: &Vec<u32>, tag: &str) -> Result<DecodeState> {
+            use fuel::decode_state_bytes::{StateLayer, StateTensor};
+            let bytes: Vec<u8> = cache
+                .iter()
+                .flat_map(|t| (*t as f32).to_le_bytes())
+                .collect();
+            let t = StateTensor {
+                dtype: fuel_ir::DType::F32,
+                dims: vec![cache.len()],
+                bytes,
+            };
+            Ok(DecodeState {
+                model_tag: tag.into(),
+                position: cache.len(),
+                layers: vec![StateLayer::KeyValue { k: t.clone(), v: t }],
+            })
+        }
+        fn restore_state(&self, state: &DecodeState, tag: &str) -> Result<Vec<u32>> {
+            use fuel::decode_state_bytes::StateLayer;
+            state.expect_model(tag, 1)?;
+            let StateLayer::KeyValue { k, .. } = &state.layers[0] else {
+                return Err(Error::Msg("toy: wrong layer kind".into()).bt());
+            };
+            Ok(k.bytes
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .map(|b| f32::from_le_bytes(*b) as u32)
+                .collect())
+        }
     }
 
     fn ok_toy() -> Toy {
@@ -362,6 +478,63 @@ mod tests {
                 .collect::<Vec<_>>()
         );
         assert!(get(a).windows(2).any(|w| w[0] != w[1]));
+    }
+
+    /// Row 132: save after four tokens, admit into another scheduler from the bytes alone, and
+    /// the continuation equals the whole-history reference. The control (no history) differs.
+    #[test]
+    fn a_session_admitted_from_saved_state_continues_like_the_uninterrupted_one() {
+        let m = ok_toy();
+        let prompt = [3u32, 1];
+        let mut first = HybridSessionScheduler::new(&m);
+        let a = first
+            .add_session(&prompt, SamplingStrategy::Greedy, None, 4)
+            .unwrap();
+        let head_new = first.run_to_completion()[0].1.clone();
+        let mut head = prompt.to_vec();
+        head.extend(&head_new);
+        let bytes = first
+            .export_session_state(a, "toy")
+            .unwrap()
+            .to_bytes()
+            .unwrap();
+        drop(first);
+
+        let state = DecodeState::from_bytes(&bytes).unwrap();
+        let mut second = HybridSessionScheduler::new(&m);
+        let b = second
+            .add_session_from_state(&state, "toy", &head, SamplingStrategy::Greedy, None, 5)
+            .unwrap();
+        let out = second.run_to_completion();
+        let got = out.iter().find(|(i, _)| *i == b).unwrap().1.clone();
+        assert_eq!(got, reference(&head, 5));
+        // Control: the same tokens fed as a fresh prompt (history lost to the cache) differs
+        // from a session that saw only the last token.
+        let mut blank = HybridSessionScheduler::new(&m);
+        blank
+            .add_session(&head[head.len() - 1..], SamplingStrategy::Greedy, None, 5)
+            .unwrap();
+        assert_ne!(blank.run_to_completion()[0].1, got);
+        // Refusals admit nothing.
+        let mut third = HybridSessionScheduler::new(&m);
+        assert!(
+            third
+                .add_session_from_state(&state, "other", &head, SamplingStrategy::Greedy, None, 5)
+                .is_err()
+        );
+        assert!(
+            third
+                .add_session_from_state(
+                    &state,
+                    "toy",
+                    &head[..state.position],
+                    SamplingStrategy::Greedy,
+                    None,
+                    5
+                )
+                .is_err()
+        );
+        assert!(third.sessions().is_empty());
     }
 
     #[test]
