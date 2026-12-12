@@ -1778,7 +1778,7 @@ impl DeepSeek2Model {
         Ok(fresh.advance_by(cached_len))
     }
 
-    /// `cache` as a [`DecodeState`] named with `model_tag` (ROADMAP row 132). `device` is the
+    /// `cache` as a [`DecodeState`](fuel_tensor::decode_state_bytes::DecodeState) named with `model_tag` (ROADMAP row 132). `device` is the
     /// one the cache was allocated on.
     pub fn export_latent_cache(
         &self,
