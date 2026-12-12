@@ -5028,6 +5028,7 @@ mod tests {
             softmax_scale: scale,
             block_size,
             softcap: None,
+            window: None,
         };
         let inputs = vec![
             q.inner.id(),
@@ -5942,6 +5943,62 @@ impl Tensor {
         block_size: usize,
         softcap: Option<f32>,
     ) -> std::result::Result<Self, fuel_ir::Error> {
+        self.paged_attn_checked(
+            k_cache,
+            v_cache,
+            block_table,
+            context_lens,
+            alibi_slopes,
+            softmax_scale,
+            block_size,
+            softcap,
+            None,
+        )
+    }
+
+    /// [`Self::paged_attn`] with a sliding window: each query sees its own
+    /// position and the `window - 1` keys before it. A zero window is an
+    /// error.
+    pub fn paged_attn_windowed(
+        &self,
+        k_cache: &Self,
+        v_cache: &Self,
+        block_table: &Self,
+        context_lens: &Self,
+        alibi_slopes: Option<&Self>,
+        softmax_scale: f32,
+        block_size: usize,
+        softcap: Option<f32>,
+        window: usize,
+    ) -> std::result::Result<Self, fuel_ir::Error> {
+        if window < 1 {
+            return Err(fuel_ir::Error::Msg("paged_attn: window must be >= 1".into()).bt());
+        }
+        self.paged_attn_checked(
+            k_cache,
+            v_cache,
+            block_table,
+            context_lens,
+            alibi_slopes,
+            softmax_scale,
+            block_size,
+            softcap,
+            Some(window),
+        )
+    }
+
+    fn paged_attn_checked(
+        &self,
+        k_cache: &Self,
+        v_cache: &Self,
+        block_table: &Self,
+        context_lens: &Self,
+        alibi_slopes: Option<&Self>,
+        softmax_scale: f32,
+        block_size: usize,
+        softcap: Option<f32>,
+        window: Option<usize>,
+    ) -> std::result::Result<Self, fuel_ir::Error> {
         if block_size < 1 {
             return Err(fuel_ir::Error::Msg("paged_attn: block_size must be >= 1".into()).bt());
         }
@@ -6057,17 +6114,25 @@ impl Tensor {
                 .bt());
             }
         }
+        let (kc, vc) = (&k_cache.inner, &v_cache.inner);
+        let (bt, cl) = (&block_table.inner, &context_lens.inner);
+        let alibi = alibi_slopes.map(|t| &t.inner);
+        let q = &self.inner;
         Ok(Self {
-            inner: self.inner.paged_attn(
-                &k_cache.inner,
-                &v_cache.inner,
-                &block_table.inner,
-                &context_lens.inner,
-                alibi_slopes.map(|t| &t.inner),
-                softmax_scale,
-                block_size,
-                softcap,
-            ),
+            inner: match window {
+                None => q.paged_attn(kc, vc, bt, cl, alibi, softmax_scale, block_size, softcap),
+                Some(w) => q.paged_attn_windowed(
+                    kc,
+                    vc,
+                    bt,
+                    cl,
+                    alibi,
+                    softmax_scale,
+                    block_size,
+                    softcap,
+                    w,
+                ),
+            },
         })
     }
 

@@ -843,6 +843,7 @@ fn live_baracuda_synthesizer_paged_attn_dense_region() {
         softmax_scale: 1.0 / (D as f32).sqrt(),
         block_size: BLOCK_SIZE,
         softcap: None,
+        window: None,
     };
     let fused = g.push(Node {
         op: Op::Fused(FusedOps::PAGED_ATTN, params.clone()),

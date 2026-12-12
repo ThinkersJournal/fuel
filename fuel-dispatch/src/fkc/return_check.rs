@@ -276,6 +276,7 @@ pub fn synth_probe_params(variant: Option<&str>) -> Result<Option<FusedOpParams>
             softmax_scale: 1.0,
             block_size: 16,
             softcap: None,
+            window: None,
         }),
         // FLASH_ATTN_BACKWARD_{Q,K,V} share ONE `FlashAttnBackward` variant
         // (the FusedOpId distinguishes dQ/dK/dV); a single arm covers all three.

@@ -5386,38 +5386,51 @@ macro_rules! cpu_paged_attn_wrapper {
                 ))
                 .bt());
             }
-            let (b, hq, hkv, sq, d, block_size, max_blocks_per_seq, num_blocks, scale, softcap) =
-                match params {
-                    OpParams::PagedAttn {
-                        b,
-                        hq,
-                        hkv,
-                        sq,
-                        d,
-                        block_size,
-                        max_blocks_per_seq,
-                        num_blocks,
-                        softmax_scale,
-                        softcap,
-                    } => (
-                        *b,
-                        *hq,
-                        *hkv,
-                        *sq,
-                        *d,
-                        *block_size,
-                        *max_blocks_per_seq,
-                        *num_blocks,
-                        *softmax_scale,
-                        *softcap,
-                    ),
-                    other => {
-                        return Err(Error::Msg(format!(
-                            "paged_attn wrapper expects OpParams::PagedAttn, got {other:?}",
-                        ))
-                        .bt())
-                    }
-                };
+            let (
+                b,
+                hq,
+                hkv,
+                sq,
+                d,
+                block_size,
+                max_blocks_per_seq,
+                num_blocks,
+                scale,
+                softcap,
+                window,
+            ) = match params {
+                OpParams::PagedAttn {
+                    b,
+                    hq,
+                    hkv,
+                    sq,
+                    d,
+                    block_size,
+                    max_blocks_per_seq,
+                    num_blocks,
+                    softmax_scale,
+                    softcap,
+                    window,
+                } => (
+                    *b,
+                    *hq,
+                    *hkv,
+                    *sq,
+                    *d,
+                    *block_size,
+                    *max_blocks_per_seq,
+                    *num_blocks,
+                    *softmax_scale,
+                    *softcap,
+                    *window,
+                ),
+                other => {
+                    return Err(Error::Msg(format!(
+                        "paged_attn wrapper expects OpParams::PagedAttn, got {other:?}",
+                    ))
+                    .bt())
+                }
+            };
             let q_g = read_storage(&inputs[0])?;
             let kc_g = read_storage(&inputs[1])?;
             let vc_g = read_storage(&inputs[2])?;
@@ -5463,6 +5476,7 @@ macro_rules! cpu_paged_attn_wrapper {
                 num_blocks,
                 scale,
                 softcap,
+                window,
             )
         }
     };

@@ -162,6 +162,7 @@ mod tests {
             softmax_scale: 0.5,
             block_size: 4,
             softcap: None,
+            window: None,
         };
         let id = g.push(Node {
             op: Op::Fused(FusedOps::PAGED_ATTN, params.clone()),
@@ -273,6 +274,7 @@ mod tests {
                     softmax_scale: 0.5,
                     block_size: 4,
                     softcap: None,
+                    window: None,
                 },
             ),
             inputs: vec![q, kc, vc, bt, cl],

@@ -1680,6 +1680,7 @@ pub(crate) fn build_primitive_probe(op: OpKind, dtypes: &[DType], seed: u64) -> 
                     num_blocks,
                     softmax_scale: 0.5,
                     softcap: None,
+                    window: None,
                 },
                 out_dtype: dt,
                 out_shape: vec![q_len],
