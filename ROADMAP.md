@@ -532,6 +532,8 @@ LEAF        fuel-inference     depends    fuel-training      depends
 
 184. **Find the cause of the `0xc0000409` aborts in two live Vulkan suites (opened 2026-12-12; NOT STARTED; owner Fuel 1; size S; PM asked for this row at the gate of fuel#804; row number PROVISIONAL).** On the Windows dev box (RTX 4070 laptop, under `scripts/gpu-run.ps1`), one run had `vulkan_arg_nan_vectors_live` and `vulkan_flash_attn_nan_rows_live` (`fuel-vulkan-dispatch`) abort with `0xc0000409`. Each then passed 3 of 3 direct runs, and a full `fuel-vulkan-dispatch` rerun passed. Cause unknown. First step: run the two binaries repeatedly with a backtrace and Vulkan validation on, and record how often it recurs.
 
+185. **A host buffer cannot be uploaded to a Vulkan device (opened 2026-12-12; NOT STARTED; owner Fuel 1; size S; Laguna path, ranked before row 181; row number PROVISIONAL).** `VulkanBackendDevice::storage_from_host_buffer_owned_dyn` and `storage_from_host_buffer_dyn` (`fuel-vulkan-backend/src/dyn_impl.rs`) return an error, and `Const` construction goes through them, so `Tensor::from_f32` on a Vulkan device fails and no GGUF model can be served on Vulkan. Reported by lightbulb, which reproduced it on 0.89.6; confirmed on 0.92.0 by reading the code, not by running it. Fix with a live test under `scripts/gpu-run.ps1` that builds and realizes a tensor from host data on Vulkan.
+
 ### Adaptive runtime fusion (2026-06-20)
 
 A locked architectural decision set the destination for an **adaptive
