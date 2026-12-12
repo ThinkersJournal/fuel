@@ -289,7 +289,8 @@ struct Tensors<'a>(&'a MmapedContent);
 impl<'a> Tensors<'a> {
     /// Bytes and type of `name`, which must have the shape `dims`
     /// (outermost first).
-    fn bytes(&self, name: &str, dims: &[usize]) -> Result<(&'a [u8], GgmlDType)> {
+    /// Read from the file, not borrowed from the mapping: see [`MmapedContent::read_at`].
+    fn bytes(&self, name: &str, dims: &[usize]) -> Result<(Vec<u8>, GgmlDType)> {
         let content = self.0.content();
         let info = content
             .tensor_infos
@@ -304,17 +305,19 @@ impl<'a> Tensors<'a> {
         let len =
             info.shape.elem_count() / info.ggml_dtype.block_size() * info.ggml_dtype.type_size();
         let start = content.tensor_data_offset as usize + info.offset as usize;
-        Ok((self.0.bytes_at(start, len)?, info.ggml_dtype))
+        let mut bytes = Vec::new();
+        self.0.read_at(start, len, &mut bytes)?;
+        Ok((bytes, info.ggml_dtype))
     }
 
     fn f32(&self, name: &str, dims: &[usize]) -> Result<Vec<f32>> {
         let (bytes, dtype) = self.bytes(name, dims)?;
-        fuel_quantized::dequant_ggml_bytes(bytes, dtype, name)
+        fuel_quantized::dequant_ggml_bytes(&bytes, dtype, name)
     }
 
     fn linear(&self, name: &str, out: usize, input: usize) -> Result<WeightStorage> {
         let (bytes, dtype) = self.bytes(name, &[out, input])?;
-        linear_from_bytes(bytes, dtype, out, input, name)
+        linear_from_bytes(&bytes, dtype, out, input, name)
     }
 
     /// A `[n, out, input]` tensor kept whole, when its format has a stacked
@@ -327,7 +330,7 @@ impl<'a> Tensors<'a> {
         input: usize,
     ) -> Result<Option<LagunaStackedWeight>> {
         let (bytes, dtype) = self.bytes(name, &[n, out, input])?;
-        Ok(stack_from_bytes(bytes, dtype, input))
+        Ok(stack_from_bytes(&bytes, dtype, input))
     }
 
     /// The `n` matrices of a stacked `[n, out, input]` tensor.

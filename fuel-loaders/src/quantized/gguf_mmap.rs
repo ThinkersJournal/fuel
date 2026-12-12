@@ -34,11 +34,40 @@ use std::fs::File;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+/// Fill `buf` from `file` at `offset`, without going through a mapping.
+fn read_exact_at(file: &File, buf: &mut [u8], offset: u64) -> std::io::Result<()> {
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::FileExt::read_exact_at(file, buf, offset)
+    }
+    #[cfg(windows)]
+    {
+        let mut done = 0;
+        while done < buf.len() {
+            let at = offset + done as u64;
+            match std::os::windows::fs::FileExt::seek_read(file, &mut buf[done..], at)? {
+                0 => return Err(std::io::ErrorKind::UnexpectedEof.into()),
+                n => done += n,
+            }
+        }
+        Ok(())
+    }
+    #[cfg(not(any(unix, windows)))]
+    {
+        use std::io::{Read, Seek, SeekFrom};
+        let mut file = file;
+        file.seek(SeekFrom::Start(offset))?;
+        file.read_exact(buf)
+    }
+}
+
 /// A GGUF file parsed from an mmapped backing buffer. Tensor reads are
 /// zero-syscall slice copies from the mmap.
 pub struct MmapedContent {
     /// One mapping per shard, in `split.no` order; a single file is one entry.
     shards: Vec<Arc<Mmap>>,
+    /// The mapped files, in the same order, for [`Self::read_at`].
+    files: Vec<Arc<File>>,
     /// `bases[i]` is where shard `i` starts in the end-to-end position space.
     bases: Vec<u64>,
     content: Content,
@@ -86,6 +115,7 @@ impl MmapedContent {
         }
         Ok(Self {
             shards: vec![mmap],
+            files: vec![Arc::new(file)],
             bases: vec![0],
             content,
             path: path_buf,
@@ -109,6 +139,7 @@ impl MmapedContent {
             fuel_ir::error::Error::Msg("gguf: an empty list of shard paths".to_string()).bt()
         })?;
         let mut maps = Vec::with_capacity(paths.len());
+        let mut opened = Vec::with_capacity(paths.len());
         let mut names = Vec::with_capacity(paths.len());
         for p in paths {
             progress.emit(&ProgressEvent::OpeningFile {
@@ -130,6 +161,7 @@ impl MmapedContent {
             // mutated.
             let mmap = unsafe { Mmap::map(&file)? };
             maps.push(Arc::new(mmap));
+            opened.push(Arc::new(file));
             names.push(name);
         }
         let inputs: Vec<(&str, &[u8])> = names
@@ -140,12 +172,14 @@ impl MmapedContent {
         let (content, order) = Content::from_shards(&inputs, first)?;
         // Put the mappings in `split.no` order: the end-to-end positions use that order.
         let mut shards = Vec::with_capacity(order.len());
+        let mut files = Vec::with_capacity(order.len());
         for n in &order {
             let i = names.iter().position(|x| x == n).ok_or_else(|| {
                 fuel_ir::error::Error::Msg(format!("gguf: shard {n:?} missing after ordering"))
                     .with_path(first)
             })?;
             shards.push(Arc::clone(&maps[i]));
+            files.push(Arc::clone(&opened[i]));
         }
         let mut bases = Vec::with_capacity(shards.len());
         let mut at = 0u64;
@@ -165,6 +199,7 @@ impl MmapedContent {
         }
         Ok(Self {
             shards,
+            files,
             bases,
             content,
             path: first.clone(),
@@ -181,6 +216,25 @@ impl MmapedContent {
     /// position falls in. A range outside every shard, or one that crosses a shard boundary, is a
     /// typed error, never a panic or a read into the next shard.
     pub fn bytes_at(&self, start: usize, len: usize) -> Result<&[u8]> {
+        let (shard, local) = self.locate(start, len)?;
+        Ok(&self.shards[shard][local..local + len])
+    }
+
+    /// The same bytes as [`Self::bytes_at`], read from the file into `buf` (whose old contents are
+    /// replaced). Reading a whole model through the mapping keeps every page it touched resident
+    /// beside the loader's own copy; a file read leaves them in the OS file cache instead.
+    pub fn read_at(&self, start: usize, len: usize, buf: &mut Vec<u8>) -> Result<()> {
+        let (shard, local) = self.locate(start, len)?;
+        buf.clear();
+        buf.resize(len, 0);
+        read_exact_at(&self.files[shard], buf, local as u64).map_err(|e| {
+            fuel_ir::error::Error::Msg(format!("gguf: reading tensor bytes {start}..+{len}: {e}"))
+                .with_path(&self.path)
+        })
+    }
+
+    /// The shard holding `start..start + len`, and `start`'s offset inside it.
+    fn locate(&self, start: usize, len: usize) -> Result<(usize, usize)> {
         let start = start as u64;
         let shard = self
             .bases
@@ -190,7 +244,8 @@ impl MmapedContent {
         let local = (start - base) as usize;
         local
             .checked_add(len)
-            .and_then(|end| map.get(local..end))
+            .filter(|&end| end <= map.len())
+            .map(|_| (shard, local))
             .ok_or_else(|| {
                 fuel_ir::error::Error::Msg(format!(
                     "gguf: tensor bytes {start}..+{len} are outside shard {shard} ({} bytes, starts at {base}) of {} shard(s)",

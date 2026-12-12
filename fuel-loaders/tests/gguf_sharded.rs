@@ -184,3 +184,19 @@ fn a_file_named_like_a_shard_but_alone_in_its_directory_is_an_error() {
     std::fs::remove_file(&paths[1]).unwrap();
     assert!(MmapedContent::from_path(&paths[0]).is_err());
 }
+
+#[test]
+fn a_file_read_gives_the_same_bytes_as_the_mapping_in_every_shard() {
+    let dir = tempfile::tempdir().unwrap();
+    let paths = write_shards(dir.path(), "m", 3);
+    let mc = MmapedContent::from_path(&paths[0]).unwrap();
+    let c = mc.content();
+    let mut buf = vec![0xAA; 3]; // stale contents must be replaced
+    for name in ["t0", "t1", "t2"] {
+        let start = c.tensor_data_offset as usize + c.tensor_infos[name].offset as usize;
+        mc.read_at(start, 16, &mut buf).unwrap();
+        assert_eq!(buf, mc.bytes_at(start, 16).unwrap(), "{name}");
+    }
+    let first_len = std::fs::metadata(&paths[0]).unwrap().len() as usize;
+    assert!(mc.read_at(first_len - 8, 16, &mut buf).is_err());
+}
