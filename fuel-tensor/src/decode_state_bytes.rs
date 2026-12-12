@@ -882,6 +882,49 @@ mod tests {
         assert!(other.restore_state(&kvs, "m", &device).is_err());
     }
 
+    /// Exact BF16 bytes, distinct per layer and slot.
+    fn bf16_bytes(n: usize, base: usize) -> Vec<u8> {
+        let values: Vec<half::bf16> = (0..n)
+            .map(|i| half::bf16::from_f32((base + i) as f32))
+            .collect();
+        bytemuck::cast_slice(&values).to_vec()
+    }
+
+    /// BF16 caches export the bytes that were written, and restore them into another capacity.
+    #[test]
+    fn bf16_cache_states_survive_a_different_capacity() {
+        let device = Device::cpu();
+
+        let mut kv = KvCache::with_capacity(1, 2, 3, 6, DType::BF16, &device).unwrap();
+        let (k, v) = (bf16_bytes(2 * 4 * 3, 1), bf16_bytes(2 * 4 * 3, 101));
+        kv.write_bytes(0, KvSlot::K, 0, 4, &k, &device).unwrap();
+        kv.write_bytes(0, KvSlot::V, 0, 4, &v, &device).unwrap();
+        kv.cached_len = 4;
+        let saved = kv.export_state("m", &device).unwrap();
+        assert!(
+            matches!(&saved.layers[0], StateLayer::KeyValue { k: sk, v: sv }
+            if sk.dtype == DType::BF16 && sk.bytes == k && sv.bytes == v)
+        );
+        let mut other = KvCache::with_capacity(1, 2, 3, 9, DType::BF16, &device).unwrap();
+        other.restore_state(&saved, "m", &device).unwrap();
+        assert_eq!(other.export_state("m", &device).unwrap(), saved);
+
+        let slots = vec![vec![4], vec![2]];
+        let mut latent =
+            LatentKvCache::with_capacity(1, 6, slots.clone(), DType::BF16, &device).unwrap();
+        let written = [bf16_bytes(3 * 4, 1), bf16_bytes(3 * 2, 101)];
+        for (slot, bytes) in written.iter().enumerate() {
+            latent.write_slot(0, slot, 3, bytes, &device).unwrap();
+        }
+        latent.cached_len = 3;
+        let saved = latent.export_state("m", &device).unwrap();
+        assert!(matches!(&saved.layers[0], StateLayer::Latent { slots }
+            if slots.iter().zip(&written).all(|(t, w)| t.dtype == DType::BF16 && &t.bytes == w)));
+        let mut other = LatentKvCache::with_capacity(1, 9, slots, DType::BF16, &device).unwrap();
+        other.restore_state(&saved, "m", &device).unwrap();
+        assert_eq!(other.export_state("m", &device).unwrap(), saved);
+    }
+
     fn pool(num_blocks: usize, device: &Device) -> DeviceKvPool {
         let geom = fuel_kv_pool::KvGeometry {
             n_layers: 2,
