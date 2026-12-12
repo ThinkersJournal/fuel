@@ -3,6 +3,11 @@ This documents the main changes to the `fuel` workspace.
 
 > **0.42.0 is not a `main` version.** It is reserved for a seam-only crates.io release (`fuel-kernel-seam-types` and `fuel-kernel-seam` on `unpopped-vocab` ^0.43.2) cut from the branch `seam-vocab-043`. Versions on `main` go 0.41.x, then 0.43.0 (the vocabulary bump); do not stamp 0.42.0 on `main`.
 
+## v0.90.1 - 2026-12-12 (PM-allocated; not breaking: save and restore decode state for Lightbulb checkpoints (row 132); written by pm-assist from the PR body)
+
+- Row 132: `fuel_tensor::decode_state_bytes::DecodeState`, a versioned, checksummed byte form of decode state (model tag, position, per-layer f32/bf16 tensors, FNV-1a checksum; truncated, altered or other-version input is refused), and export and restore on every cache the paged and contiguous paths use: `KvCache::export_state`/`restore_state`, `Qwen3_5Model::export_cache`/`restore_cache`, `DeviceKvPool::export_session_state`/`restore_session_state`, `PagedSessionScheduler::export_session_state`/`add_session_from_state`. Additive only.
+- Tested on CPU f32 with tiny models; bf16 and GPU read paths are written but never run; `LatentKvCache` (MLA) and admit-from-state on `SessionScheduler` and `HybridSessionScheduler` are not done.
+
 ## v0.90.0 - 2026-12-12 (PM-allocated; BREAKING: IndexedMatMul and selected-expert Laguna MoE, QMatMul gemm tiles; written by pm-assist from the PR body)
 
 - New graph op `IndexedMatMul` (a matmul that picks its weight per row) with CPU kernels over Q4_K and Q6_K weight stacks; `LagunaModel` now runs only the experts each token selects. **Breaking:** new `OpKind` / `FusedOpParams` variants (an exhaustive match needs an arm) and a different type for `LagunaFfn::Moe::experts`.

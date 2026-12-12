@@ -1294,6 +1294,7 @@ fuel-model-llama/THIRD-PARTY-NOTICES.md	copy		byte-identical packaged copy of th
 fuel-model-llama/src/lib.rs	not-traced	candle-transformers/src/models/llama.rs	implements the model candle has at candle-transformers/src/models/llama.rs; a port is presumed until judged
 fuel-model-llama/src/peft.rs	own		written here for ROADMAP row 152; reads the PEFT adapter file format, no PEFT code used
 fuel-model-llama/tests/decode_shape_geometry.rs	own		no lineage; 0 of 35 lines verbatim in candle (0%)
+fuel-model-llama/tests/kv_state_restore.rs	own		no lineage; 1 of 67 lines verbatim in candle (1%)
 fuel-model-llama/tests/paged_decode_parity.rs	own		no lineage; 0 of 354 lines verbatim in candle (0%)
 fuel-model-llama/tests/paged_topology_change.rs	own		no lineage; 0 of 66 lines verbatim in candle (0%)
 fuel-model-llama/tests/peft_adapter.rs	own		written here for ROADMAP row 152
@@ -1403,6 +1404,7 @@ fuel-tensor/src/const_residency.rs	own		no lineage; 5 of 239 lines verbatim in c
 fuel-tensor/src/cpu_accel.rs	own		no lineage; 2 of 79 lines verbatim in candle (3%)
 fuel-tensor/src/cuda_backend/mod.rs	own		no lineage; 3 of 43 lines verbatim in candle (7%)
 fuel-tensor/src/decode_shape.rs	own		no lineage; 2 of 252 lines verbatim in candle (1%)
+fuel-tensor/src/decode_state_bytes.rs	own		no lineage; 6 of 230 lines verbatim in candle (3%)
 fuel-tensor/src/device.rs	candle-modified	candle-core/src/device.rs	rename/copy 38%; 39% of 194 lines verbatim
 fuel-tensor/src/dtype.rs	candle-modified	candle-core/src/dtype.rs	no git lineage; 33 of 52 lines verbatim in candle (mostly candle-core/src/dtype.rs)
 fuel-tensor/src/factories.rs	own		no lineage; 0 of 194 lines verbatim in candle (0%)
@@ -1703,6 +1705,7 @@ fuel-transformers/tests/qwen3_5_forward.rs	own		no lineage; 0 of 129 lines verba
 fuel-transformers/tests/qwen3_5_gdn_mixer.rs	own		no lineage; 0 of 95 lines verbatim in candle (0%)
 fuel-transformers/tests/qwen3_5_gdn_recurrence.rs	own		no lineage; 3 of 91 lines verbatim in candle (3%)
 fuel-transformers/tests/qwen3_5_loader_oracle.rs	own		no lineage; 0 of 117 lines verbatim in candle (0%)
+fuel-transformers/tests/qwen3_5_state_restore.rs	own		no lineage; 4 of 78 lines verbatim in candle (5%)
 fuel-transformers/tests/qwen3_awq_mlmf_slice_a.rs	own		no lineage; 2 of 83 lines verbatim in candle (2%)
 fuel-transformers/tests/qwen3_awq_oracle.rs	own		no lineage; 1 of 125 lines verbatim in candle (1%)
 fuel-transformers/tests/qwen3_cpu_yardstick.rs	own		no lineage; 2 of 321 lines verbatim in candle (1%)

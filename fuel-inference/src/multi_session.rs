@@ -55,6 +55,7 @@ use fuel_ir::{DType, Error};
 
 use crate::decode_state_spec::LayerStateSpec;
 use fuel::Device;
+use fuel::decode_state_bytes::DecodeState;
 use fuel::inference_context::{
     DecodeSession, InferenceContext, KvCache, PagedDecodePlan, PagedDecodeSession,
 };
@@ -2189,6 +2190,95 @@ impl<'m, M: PagedDecodeModel> PagedSessionScheduler<'m, M> {
         Ok(id)
     }
 
+    /// Row 132: save session `id`'s KV as a [`DecodeState`] named `model_tag`, for a
+    /// checkpoint. The session keeps running. `Err` for an unknown or suspended session.
+    pub fn export_session_state(
+        &self,
+        id: SessionId,
+        model_tag: &str,
+    ) -> fuel::Result<DecodeState> {
+        let s = self.sessions.iter().find(|s| s.id == id).ok_or_else(|| {
+            Error::Msg(format!(
+                "PagedSessionScheduler::export_session_state: unknown session {id:?}"
+            ))
+            .bt()
+        })?;
+        if s.suspended.is_some() {
+            return Err(Error::Msg(format!(
+                "PagedSessionScheduler::export_session_state: session {id:?} is suspended; restore it first"
+            ))
+            .bt());
+        }
+        self.pool.export_session_state(s.handle, model_tag)
+    }
+
+    /// Row 132: admit a session whose first `state.position` tokens are already
+    /// resident, written back from a saved [`DecodeState`] (the same shape as a
+    /// shared prefix). `tokens` is the whole sequence so far, and must be longer than
+    /// `state.position`: prefill feeds only `tokens[state.position..]`, whose last
+    /// logits sample the next token. Refuses, leaving the pool as it was, a state
+    /// that names another model, does not fit the pool, or leaves no token to feed.
+    pub fn add_session_from_state(
+        &mut self,
+        state: &DecodeState,
+        model_tag: &str,
+        tokens: &[u32],
+        strategy: SamplingStrategy,
+        eos_ids: Option<Vec<u32>>,
+        max_new: usize,
+    ) -> fuel::Result<SessionId> {
+        if max_new == 0 {
+            return Err(Error::Msg(
+                "PagedSessionScheduler::add_session_from_state: max_new must be > 0".into(),
+            )
+            .bt());
+        }
+        let position = state.position;
+        if tokens.len() <= position {
+            return Err(Error::Msg(format!(
+                "PagedSessionScheduler::add_session_from_state: {} tokens do not extend past \
+                 the saved position {position}; at least one token must be left to feed",
+                tokens.len()
+            ))
+            .bt());
+        }
+        let handle = self.pool.restore_session_state(state, model_tag)?;
+        let id = SessionId(self.next_id);
+        let rng_state = match strategy {
+            SamplingStrategy::Temperature { seed, .. } => seed,
+            _ => 0,
+        };
+        let block_size = self.pool.geometry().block_size;
+        let max_blocks_cap = (tokens.len() + max_new).div_ceil(block_size).max(1);
+        self.sessions.push(PagedSession {
+            handle,
+            tokens: tokens.to_vec(),
+            new_tokens: Vec::new(),
+            rng_state,
+            strategy,
+            params: None,
+            logprobs: Vec::new(),
+            eos_ids: normalize_eos_ids(eos_ids),
+            remaining: max_new,
+            phase: SessionPhase::Prefill,
+            last_logits: None,
+            id,
+            suspended: None,
+            decode_session: None,
+            max_blocks_cap,
+            prefill_start: position,
+            captured_logits: None,
+            priority: 0,
+            tag: ReuseTag::default(),
+            view: None,
+            // Its leading K/V was not computed from these tokens here: keep it out of the content index.
+            caller_matched_prefix: true,
+        });
+        self.next_id += 1;
+        self.counters.admitted += 1;
+        Ok(id)
+    }
+
     /// Register the first `prefix_blocks` FULLY-FILLED blocks of a live session as
     /// a shared [`PrefixId`] whose lifetime the pool's registry controls — the
     /// reference wrapper over [`KvBlockPool::register_prefix`]. The donor may then
@@ -4169,6 +4259,132 @@ mod tests {
             None,
             "a reaped session is unknown again"
         );
+    }
+
+    /// Row 132, the oracle for lightbulb#275: save a paged session, admit it into a
+    /// DIFFERENT scheduler from the saved bytes, and the next logits (and tokens) equal
+    /// the uninterrupted session's. A session given only the last token (no history) is
+    /// the control: it must be far off, so the restored K/V is what carries the match.
+    #[test]
+    fn a_paged_session_admitted_from_saved_state_continues_like_the_uninterrupted_one() {
+        let model = tiny_model(4242);
+        let prompt = [1u32, 2, 3];
+        let new = |model| {
+            PagedSessionScheduler::new(model, paged_budget(), DType::F32, &Device::cpu()).unwrap()
+        };
+
+        // Uninterrupted: 6 new tokens, logits captured at every step.
+        let mut full = new(&model);
+        let a = full
+            .add_session(&prompt, SamplingStrategy::Greedy, None, 6)
+            .unwrap();
+        full.capture_logits(a).unwrap();
+        let full_tokens = full.run_to_completion()[0].1.clone();
+        let full_logits = full.take_captured_logits(a).unwrap();
+
+        // Interrupted after 3 new tokens: save, then drop the scheduler.
+        let mut first = new(&model);
+        let b = first
+            .add_session(&prompt, SamplingStrategy::Greedy, None, 3)
+            .unwrap();
+        let head = first.run_to_completion()[0].1.clone();
+        assert_eq!(head[..], full_tokens[..prompt.len() + 3]);
+        let bytes = first
+            .export_session_state(b, "tiny-4242")
+            .unwrap()
+            .to_bytes()
+            .unwrap();
+        drop(first);
+
+        // The saved bytes alone go into a new scheduler (with a busy session in it).
+        let state = DecodeState::from_bytes(&bytes).unwrap();
+        let mut second = new(&model);
+        let other = second
+            .add_session(&[7u32, 8], SamplingStrategy::Greedy, None, 2)
+            .unwrap();
+        let c = second
+            .add_session_from_state(
+                &state,
+                "tiny-4242",
+                &head,
+                SamplingStrategy::Greedy,
+                None,
+                3,
+            )
+            .unwrap();
+        second.capture_logits(c).unwrap();
+        let done = second.run_to_completion();
+        let resumed = &done.iter().find(|(id, _)| *id == c).unwrap().1;
+        assert_eq!(
+            resumed, &full_tokens,
+            "restored session must finish the same sequence"
+        );
+        let got = second.take_captured_logits(c).unwrap();
+        let want = &full_logits[3];
+        let diff = got[0]
+            .iter()
+            .zip(want)
+            .map(|(x, y)| (x - y).abs())
+            .fold(0f32, f32::max);
+        assert!(
+            diff < 1e-5,
+            "restored logits differ from uninterrupted by {diff}"
+        );
+        assert!(
+            done.iter().any(|(id, _)| *id == other),
+            "the busy session still finished"
+        );
+
+        // Control: same last token, no history.
+        let mut blank = new(&model);
+        let d = blank
+            .add_session(&head[head.len() - 1..], SamplingStrategy::Greedy, None, 1)
+            .unwrap();
+        blank.capture_logits(d).unwrap();
+        blank.run_to_completion();
+        let off = blank.take_captured_logits(d).unwrap()[0]
+            .iter()
+            .zip(want)
+            .map(|(x, y)| (x - y).abs())
+            .fold(0f32, f32::max);
+        assert!(off > 100.0 * 1e-5, "control must be far off, was {off}");
+    }
+
+    /// A saved state that names another model, or leaves no token to feed, is refused
+    /// and the pool is left as it was.
+    #[test]
+    fn a_saved_state_that_does_not_fit_is_refused_by_the_paged_scheduler() {
+        let model = tiny_model(4242);
+        let mut first =
+            PagedSessionScheduler::new(&model, paged_budget(), DType::F32, &Device::cpu()).unwrap();
+        let b = first
+            .add_session(&[1u32, 2, 3], SamplingStrategy::Greedy, None, 3)
+            .unwrap();
+        let tokens = first.run_to_completion()[0].1.clone();
+        let state = first.export_session_state(b, "tiny-4242").unwrap();
+        let mut second =
+            PagedSessionScheduler::new(&model, paged_budget(), DType::F32, &Device::cpu()).unwrap();
+        let free = second.kv_free_blocks();
+        assert!(
+            second
+                .add_session_from_state(&state, "other", &tokens, SamplingStrategy::Greedy, None, 2)
+                .is_err()
+        );
+        assert!(
+            second
+                .add_session_from_state(
+                    &state,
+                    "tiny-4242",
+                    &tokens[..state.position],
+                    SamplingStrategy::Greedy,
+                    None,
+                    2
+                )
+                .is_err()
+        );
+        assert_eq!(second.kv_free_blocks(), free);
+        assert_eq!(second.session_count(), 0);
+        assert!(first.export_session_state(SessionId(99), "x").is_err());
     }
 
     /// eos stops a paged session right after it is emitted (budget not exhausted).
