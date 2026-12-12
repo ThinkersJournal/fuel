@@ -999,6 +999,46 @@ impl Tensor {
         })
     }
 
+    /// `out[r] = self[r] @ weights[ids[r]]`: a matmul that picks its weight per
+    /// row from a stack, as a sparse mixture-of-experts layer does. `self` is
+    /// `[R, K]` F32, `ids` is `[R]` U32, `weights` is `[E, K, N]` F32 and the
+    /// output is `[R, N]`. Bad shapes or dtypes are a typed error here; an id
+    /// of `E` or more is an error at realization.
+    pub fn indexed_matmul(
+        &self,
+        ids: &Self,
+        weights: &Self,
+    ) -> std::result::Result<Self, fuel_ir::Error> {
+        Ok(Self {
+            inner: self.inner.indexed_matmul(&ids.inner, &weights.inner)?,
+        })
+    }
+
+    /// [`Self::indexed_matmul`] over a quantized stack: `weight_bytes` is the
+    /// `U32` block stream of `stack` weights of `[n, k]` each, one after
+    /// another. `Q4_K_M` and `Q6K` are supported.
+    pub fn indexed_qmatmul(
+        &self,
+        ids: &Self,
+        weight_bytes: &Self,
+        quant_type: fuel_graph::QuantType,
+        stack: usize,
+        k: usize,
+        n: usize,
+    ) -> std::result::Result<Self, fuel_ir::Error> {
+        let shape = fuel_graph::registry::indexed_matmul::QuantizedStack {
+            quant_type,
+            stack,
+            k,
+            n,
+        };
+        Ok(Self {
+            inner: self
+                .inner
+                .indexed_qmatmul(&ids.inner, &weight_bytes.inner, shape)?,
+        })
+    }
+
     /// Matmul over a caller-stated split of the contracted axis: slice `i` of
     /// `k_slices` covers `[i*K/s, (i+1)*K/s)` of K, each slice is multiplied
     /// on its own, and the partial products are added in ascending slice

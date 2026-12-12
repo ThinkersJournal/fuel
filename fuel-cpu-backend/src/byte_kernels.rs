@@ -2003,6 +2003,142 @@ pub fn index_select_f32(
     )
 }
 
+/// `out[row] = a[row] @ w[ids[row]]` (IndexedMatMul, ROADMAP row 180).
+///
+/// `a` is `[rows, k]`, `ids` is `[rows]`, `w` is `[stack, k, n]`, `out` is
+/// `[rows, n]`, all row-major. An id of `stack` or more is an error.
+#[allow(clippy::too_many_arguments)]
+pub fn indexed_matmul_f32(
+    a: &CpuStorageBytes,
+    ids: &CpuStorageBytes,
+    w: &CpuStorageBytes,
+    out: &mut CpuStorageBytes,
+    rows: usize,
+    stack: usize,
+    k: usize,
+    n: usize,
+) -> Result<()> {
+    let a: &[f32] = a.as_slice()?;
+    let ids: &[u32] = ids.as_slice()?;
+    let w: &[f32] = w.as_slice()?;
+    let out: &mut [f32] = out.as_slice_mut()?;
+    if a.len() != rows * k || ids.len() != rows || w.len() != stack * k * n || out.len() != rows * n
+    {
+        return Err(Error::Msg(format!(
+            "indexed_matmul: buffers hold a={} ids={} w={} out={} elements, which do not fit \
+             rows={rows} stack={stack} k={k} n={n}",
+            a.len(),
+            ids.len(),
+            w.len(),
+            out.len(),
+        )));
+    }
+    if let Some((row, &id)) = ids
+        .iter()
+        .enumerate()
+        .find(|&(_, &id)| id as usize >= stack)
+    {
+        return Err(Error::Msg(format!(
+            "indexed_matmul: row {row} picks weight {id} of a stack of {stack}",
+        )));
+    }
+    for (row, out_row) in out.chunks_exact_mut(n.max(1)).enumerate() {
+        let weight = &w[ids[row] as usize * k * n..][..k * n];
+        out_row.fill(0.0);
+        for (&x, weight_row) in a[row * k..][..k].iter().zip(weight.chunks_exact(n.max(1))) {
+            for (acc, &y) in out_row.iter_mut().zip(weight_row) {
+                *acc += x * y;
+            }
+        }
+    }
+    Ok(())
+}
+
+macro_rules! indexed_qmatmul_wrapper {
+    ($name:ident, $blk:ty) => {
+        /// [`indexed_matmul_f32`] over a quantized stack of this block format.
+        #[allow(clippy::too_many_arguments)]
+        pub fn $name(
+            a: &CpuStorageBytes,
+            ids: &CpuStorageBytes,
+            w: &CpuStorageBytes,
+            out: &mut CpuStorageBytes,
+            rows: usize,
+            stack: usize,
+            k: usize,
+            n: usize,
+        ) -> Result<()> {
+            indexed_qmatmul_f32::<$blk>(a, ids, w, out, rows, stack, k, n)
+        }
+    };
+}
+
+indexed_qmatmul_wrapper!(indexed_qmatmul_q4_k_m_f32, fuel_quantized::BlockQ4K);
+indexed_qmatmul_wrapper!(indexed_qmatmul_q6k_f32, fuel_quantized::BlockQ6K);
+
+/// [`indexed_matmul_f32`] over a quantized stack: `w` holds `stack` weights of
+/// `[n, k / block]` blocks of `T`, one after another, zero-padded to a whole
+/// `u32`.
+#[allow(clippy::too_many_arguments)]
+fn indexed_qmatmul_f32<T: fuel_quantized::GgmlType>(
+    a: &CpuStorageBytes,
+    ids: &CpuStorageBytes,
+    w: &CpuStorageBytes,
+    out: &mut CpuStorageBytes,
+    rows: usize,
+    stack: usize,
+    k: usize,
+    n: usize,
+) -> Result<()> {
+    const NAME: &str = "indexed_qmatmul";
+    if !k.is_multiple_of(T::BLCK_SIZE) {
+        return Err(Error::Msg(format!(
+            "{NAME}: k={k} must be a multiple of block size {}",
+            T::BLCK_SIZE,
+        )));
+    }
+    let blocks_per_weight = n.saturating_mul(k / T::BLCK_SIZE);
+    let need_w = stack
+        .saturating_mul(blocks_per_weight)
+        .saturating_mul(std::mem::size_of::<T>());
+    let a: &[f32] = a.as_slice()?;
+    let ids: &[u32] = ids.as_slice()?;
+    let out: &mut [f32] = out.as_slice_mut()?;
+    if a.len() != rows * k
+        || ids.len() != rows
+        || w.len_bytes() != need_w.next_multiple_of(4) && w.len_bytes() != need_w
+        || out.len() != rows * n
+    {
+        return Err(Error::Msg(format!(
+            "{NAME}: buffers hold a={} ids={} elements, w={} bytes, out={} elements, which do \
+             not fit rows={rows} stack={stack} k={k} n={n}",
+            a.len(),
+            ids.len(),
+            w.len_bytes(),
+            out.len(),
+        )));
+    }
+    if let Some((row, &id)) = ids
+        .iter()
+        .enumerate()
+        .find(|&(_, &id)| id as usize >= stack)
+    {
+        return Err(Error::Msg(format!(
+            "{NAME}: row {row} picks weight {id} of a stack of {stack}",
+        )));
+    }
+    if n == 0 {
+        return Ok(());
+    }
+    let blocks: &[T] = block_slice_from_bytes::<T>(NAME, &w.bytes()[..need_w])?;
+    for (row, out_row) in out.chunks_exact_mut(n).enumerate() {
+        let weight = &blocks[ids[row] as usize * blocks_per_weight..][..blocks_per_weight];
+        fuel_quantized::matmul::<T>((1, k, n), &a[row * k..][..k], weight, out_row)
+            .map_err(|e| Error::Msg(format!("{NAME}: {e}")).bt())?;
+    }
+    Ok(())
+}
+
 // =============================================================================
 // Rotary position embedding (f32, rotate_half convention)
 // =============================================================================
@@ -5473,15 +5609,95 @@ fn qmatmul_generic_f32<T: fuel_quantized::GgmlType>(
     for b in 0..batch_count {
         let act_off = b * act_per_batch;
         let out_off = b * out_per_batch;
-        fuel_quantized::matmul::<T>(
-            (m, k, n),
-            &act_view[act_off..act_off + act_per_batch],
-            weight_view,
-            &mut out_view[out_off..out_off + out_per_batch],
-        )
-        .map_err(|e| Error::Msg(format!("{name}: {e}")).bt())?;
+        let act = &act_view[act_off..act_off + act_per_batch];
+        let dst = &mut out_view[out_off..out_off + out_per_batch];
+        if m >= QGEMM_MIN_ROWS {
+            qmatmul_tiled_gemm::<T>((m, k, n), act, weight_view, dst);
+        } else {
+            fuel_quantized::matmul::<T>((m, k, n), act, weight_view, dst)
+                .map_err(|e| Error::Msg(format!("{name}: {e}")).bt())?;
+        }
     }
     Ok(())
+}
+
+/// Fewest activation rows at which the quantized matmul uses [`qmatmul_tiled_gemm`]; below it,
+/// one dot product per weight row and activation row is used.
+///
+/// Measured 2026-12-11 (release, Q4_K and Q8_0, n = k = 2048, a busy 24-thread laptop, best of
+/// 5): the tiled product took 1.1 to 1.75 times less time than the dots at 256 to 1024 rows, and
+/// from 0.3 to 1.7 times (mostly slower) at 8 to 140 rows.
+const QGEMM_MIN_ROWS: usize = 256;
+
+/// Weight rows dequantized together into one `gemm` right-hand side.
+const QGEMM_TILE: usize = 64;
+
+/// `dst[m, n] = lhs[m, k] x w^T`: dequantize `QGEMM_TILE` weight rows to f32, multiply that tile
+/// with `gemm`, and repeat. The float route of `fuel_quantized::matmul` (weights to f32 before any
+/// multiply, activations never quantized) with a blocked product in place of per-row dots.
+///
+/// Each tile runs single-threaded and the tile boundaries depend only on `n`, so the result does
+/// not depend on the thread count.
+///
+/// The caller has checked `lhs.len() == m * k`, `dst.len() == m * n`, `w.len() == n * k /
+/// T::BLCK_SIZE`, `k % T::BLCK_SIZE == 0`, and that `m` and `n` are not zero.
+fn qmatmul_tiled_gemm<T: fuel_quantized::GgmlType>(
+    (m, k, n): (usize, usize, usize),
+    lhs: &[f32],
+    w: &[T],
+    dst: &mut [f32],
+) {
+    use rayon::prelude::*;
+    assert_eq!(lhs.len(), m * k);
+    assert_eq!(dst.len(), m * n);
+    let blocks_per_row = k / T::BLCK_SIZE;
+    // Column-major (`m` values per weight row), so each task owns a disjoint chunk.
+    let mut tmp = vec![0f32; m * n];
+    tmp.par_chunks_mut(m * QGEMM_TILE)
+        .enumerate()
+        .for_each_init(
+            || vec![0f32; QGEMM_TILE * k],
+            |buf, (tile, out)| {
+                let rows = out.len() / m;
+                let first = tile * QGEMM_TILE;
+                let buf = &mut buf[..rows * k];
+                T::to_float(
+                    &w[first * blocks_per_row..(first + rows) * blocks_per_row],
+                    buf,
+                );
+                // SAFETY: `out` holds `m * rows` values (column stride `m`, row stride 1), `lhs`
+                // holds `m * k` (row-major) and `buf` holds `rows * k`, read as a `k x rows` matrix
+                // with column stride `k` and row stride 1. `out` aliases neither input.
+                unsafe {
+                    gemm::gemm(
+                        m,
+                        rows,
+                        k,
+                        out.as_mut_ptr(),
+                        m as isize,
+                        1,
+                        false,
+                        lhs.as_ptr(),
+                        1,
+                        k as isize,
+                        buf.as_ptr(),
+                        k as isize,
+                        1,
+                        0.0f32,
+                        1.0f32,
+                        false,
+                        false,
+                        false,
+                        gemm::Parallelism::None,
+                    );
+                }
+            },
+        );
+    for (col, values) in tmp.chunks_exact(m).enumerate() {
+        for (row, v) in values.iter().enumerate() {
+            dst[row * n + col] = *v;
+        }
+    }
 }
 
 /// Q4_0 quantized matmul. Activations F32, weights `[n,

@@ -42,6 +42,7 @@ pub mod flash_attn;
 pub mod flash_attn_backward;
 pub mod fused_linear;
 pub mod fused_softmax_cross_entropy;
+pub mod indexed_matmul;
 pub mod inplace_affine;
 pub mod layer_norm_last_dim;
 pub mod layer_norm_last_dim_backward;
@@ -354,6 +355,13 @@ pub enum FusedOpParams {
     /// RowScaledMatMul: `(a @ b) * row_scale`, no per-instance parameters
     /// (the shapes are implicit in the three inputs).
     RowScaledMatMul,
+    /// IndexedMatMul: `out[r] = a[r] @ w[ids[r]]`. With `quantized: None` the
+    /// stack is a dense `[E, K, N]` tensor and the shapes are implicit in the
+    /// three inputs; otherwise the third input is block bytes and the shape is
+    /// stated here.
+    IndexedMatMul {
+        quantized: Option<indexed_matmul::QuantizedStack>,
+    },
     /// TopKLastDim: the `k` largest values along the last axis (`k` static).
     TopKLastDim { k: usize },
     /// MatMulTopK: `TopKLastDim(a @ b)` fused (`k` static).
@@ -693,6 +701,18 @@ impl FusedOpParams {
                 tag: 24,
                 bits: Vec::new(),
                 ints: Vec::new(),
+            },
+            FusedOpParams::IndexedMatMul { quantized } => FusedOpParamsKey {
+                tag: 28,
+                bits: Vec::new(),
+                ints: quantized.map_or_else(Vec::new, |q| {
+                    vec![
+                        quant_type_key(q.quant_type),
+                        q.stack as i64,
+                        q.k as i64,
+                        q.n as i64,
+                    ]
+                }),
             },
             FusedOpParams::TopKLastDim { k } => FusedOpParamsKey {
                 tag: 25,
@@ -1304,6 +1324,10 @@ impl FusedOps {
     /// Conv2DEpilogue: a 2-D convolution with an elementwise epilogue recipe
     /// as one node (ROADMAP row 172 item 3).
     pub const CONV2D_EPILOGUE: FusedOpId = FusedOpId(29);
+
+    /// IndexedMatMul: a matmul that picks its weight per row from a stack
+    /// (ROADMAP row 180).
+    pub const INDEXED_MATMUL: FusedOpId = FusedOpId(30);
 }
 
 /// Process-wide default registry: the union of every fused op's
@@ -1347,6 +1371,7 @@ pub fn default_registry() -> &'static FusedOpRegistry {
             .with_entry(top_k_last_dim::entry())
             .with_entry(matmul_top_k::entry())
             .with_entry(conv2d_epilogue::entry())
+            .with_entry(indexed_matmul::entry())
     })
 }
 

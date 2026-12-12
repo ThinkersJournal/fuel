@@ -941,6 +941,10 @@ pub static CPU_MATMUL_ENTRY_POINTS: &[(&str, KernelRef)] = &[
     ep!("fused_linear", "f64", fused_linear_f64_cpu_wrapper),
     ep!("fused_linear", "bf16", fused_linear_bf16_cpu_wrapper),
     ep!("fused_linear", "f16", fused_linear_f16_cpu_wrapper),
+    // Matmul picking its weight per row (row 180) - key [F32, U32, F32, F32].
+    ep!("indexed_matmul", "f32", indexed_matmul_f32_cpu_wrapper),
+    // The same op over a quantized stack - key [F32, U32, U32, F32].
+    ep!("indexed_qmatmul", "f32", indexed_qmatmul_cpu_wrapper),
     // Matmul with a per-row scale epilogue (row 172 item 1) - key [T, T, T, T].
     ep!(
         "row_scaled_matmul",
@@ -1527,6 +1531,10 @@ pub static CPU_FUSED_LINEAR_QUANT_ENTRY_POINTS: &[(&str, KernelRef)] = &[
     fep!("fused_linear_cpu_f64", fused_linear_f64_cpu_wrapper),
     fep!("fused_linear_cpu_bf16", fused_linear_bf16_cpu_wrapper),
     fep!("fused_linear_cpu_f16", fused_linear_f16_cpu_wrapper),
+    // INDEXED_MATMUL (row 180) - key [F32, U32, F32, F32].
+    fep!("indexed_matmul_cpu", indexed_matmul_f32_cpu_wrapper),
+    // The same op over a quantized stack - key [F32, U32, U32, F32].
+    fep!("indexed_qmatmul_cpu", indexed_qmatmul_cpu_wrapper),
     // ROW_SCALED_MATMUL (row 172 item 1) - key [T, T, T, T]; fan over {F32, F64, BF16, F16}.
     fep!(
         "row_scaled_matmul_cpu_f32",

@@ -42,10 +42,11 @@ Cross-cutting facts for this family (from the CPU inventory, "Quantized matmul" 
   guessed). FKC stays agnostic to *how* the Judge measures (§4.4); it records only that the
   provenance is measurement.
 - **Precision is author-declared, Judge-audited.** All GGML kernels accumulate in **f32**
-  (`fuel_quantized::matmul`); the lossy step is the *weight quantization*, fixed at quantize time,
+  (`fuel_quantized::matmul` under 256 activation rows; from 256 rows, 64 weight rows at a time
+  are dequantized and multiplied with `gemm`); the lossy step is the *weight quantization*, fixed at quantize time,
   not introduced by the matmul. NF4 likewise dequant+accumulates in f32 (half I/O round-trips
-  through f32). Each is `bit_stable_on_same_hardware: true` (deterministic nested loop, fixed
-  summation order) but carries no cross-quant ULP bound (the error is dominated by the weight's
+  through f32). Each is `bit_stable_on_same_hardware: true` (fixed summation order on a given
+  machine, whatever the thread count; the two paths do not give each other's bits) but carries no cross-quant ULP bound (the error is dominated by the weight's
   quantization, audited at the model level).
 
 ---

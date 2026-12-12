@@ -3983,6 +3983,9 @@ pub(crate) fn op_to_op_kind(op: &Op) -> Option<OpKind> {
         Op::Fused(fid, _) if *fid == fuel_graph::registry::FusedOps::ROW_SCALED_MATMUL => {
             Some(OpKind::RowScaledMatMul)
         }
+        Op::Fused(fid, _) if *fid == fuel_graph::registry::FusedOps::INDEXED_MATMUL => {
+            Some(OpKind::IndexedMatMul)
+        }
         Op::Fused(fid, _) if *fid == fuel_graph::registry::FusedOps::TOP_K_LAST_DIM => {
             Some(OpKind::TopKLastDim)
         }
@@ -4317,6 +4320,68 @@ fn op_to_op_params(
                 n,
                 k: k_lhs,
                 m_compute,
+            }
+        }
+        // IndexedMatMul over a quantized stack: reuses OpParams::QMatMul with
+        // the stack size as `batch_count` and the row count as `m`.
+        Op::Fused(_, fuel_graph::registry::FusedOpParams::IndexedMatMul { quantized: Some(q) }) => {
+            if node.inputs.len() != 3 {
+                return Err(Error::Msg(format!(
+                    "Op::IndexedMatMul expects 3 inputs (a, ids, w), got {}",
+                    node.inputs.len(),
+                ))
+                .bt());
+            }
+            let a = input_layout(node.inputs[0]);
+            let ids = input_layout(node.inputs[1]);
+            let (a, ids) = (a.shape().dims(), ids.shape().dims());
+            let rows = match (a, ids) {
+                (&[rows, k], &[rows_ids]) if rows == rows_ids && k == q.k => rows,
+                _ => {
+                    return Err(Error::Msg(format!(
+                        "Op::IndexedMatMul needs a [R, {}] and ids [R]; got {a:?}, {ids:?}",
+                        q.k,
+                    ))
+                    .bt());
+                }
+            };
+            OpParams::QMatMul {
+                quant_type: q.quant_type,
+                batch_count: q.stack,
+                m: rows,
+                n: q.n,
+                k: q.k,
+            }
+        }
+        // IndexedMatMul: `(a [R, K], ids [R], w [E, K, N])`. Reuses
+        // OpParams::Matmul with the stack size as the one rhs batch dim.
+        Op::Fused(fid, _) if *fid == fuel_graph::registry::FusedOps::INDEXED_MATMUL => {
+            if node.inputs.len() != 3 {
+                return Err(Error::Msg(format!(
+                    "Op::IndexedMatMul expects 3 inputs (a, ids, w), got {}",
+                    node.inputs.len(),
+                ))
+                .bt());
+            }
+            let a = input_layout(node.inputs[0]);
+            let ids = input_layout(node.inputs[1]);
+            let w = input_layout(node.inputs[2]);
+            let (a, ids, w) = (a.shape().dims(), ids.shape().dims(), w.shape().dims());
+            let Some((m, k, stack, n)) =
+                fuel_graph::registry::indexed_matmul::operand_extents(a, ids, w)
+            else {
+                return Err(Error::Msg(format!(
+                    "Op::IndexedMatMul needs a [R, K], ids [R], w [E, K, N]; got {a:?}, {ids:?}, {w:?}",
+                ))
+                .bt());
+            };
+            OpParams::Matmul {
+                lhs_batch_dims: vec![],
+                rhs_batch_dims: vec![stack],
+                m,
+                n,
+                k,
+                m_compute: MatmulM::All,
             }
         }
         // Phase 7.6 step 4: legacy `Op::FusedLinear` and registry-extended

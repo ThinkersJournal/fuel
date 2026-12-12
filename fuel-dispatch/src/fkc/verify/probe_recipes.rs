@@ -236,6 +236,52 @@ pub(crate) struct Probe {
     dead_code,
     reason = "GAP-236 (unpublished verify API): fkc::verify's modules are private, so nothing outside this crate can reach it. Does NOT retire itself -- the expiry lives in GAP-236 and in Unpopped's handback precondition guard, which fires on their side when the API is named."
 )]
+/// IndexedMatMul over a quantized stack (row 180): 3 rows over a stack of 2
+/// Q4_K weights of `[2, 256]`. Scales are fixed at finite values and the packed
+/// codes come from the seed.
+pub(crate) fn indexed_qmatmul_probe(seed: u64) -> Option<Probe> {
+    let (rows, stack, k, n) = (3usize, 2usize, 256usize, 2usize);
+    let block_bytes = fuel_graph::QuantType::Q4_K_M.bytes_per_block();
+    let codes = fill_deterministic(stack * n * block_bytes, seed ^ 0x1234);
+    let mut w: Vec<u8> = codes.iter().map(|v| (v.to_bits() >> 13) as u8).collect();
+    for block in w.chunks_exact_mut(block_bytes) {
+        // A Q4_K block starts with two f16: the scale and the minimum.
+        block[0..2].copy_from_slice(&half::f16::from_f32(0.01).to_le_bytes());
+        block[2..4].copy_from_slice(&half::f16::from_f32(0.005).to_le_bytes());
+    }
+    let a = ht(
+        DType::F32,
+        vec![rows * k],
+        &fill_deterministic(rows * k, seed),
+    )?;
+    let ids = HostTensor {
+        dtype: DType::U32,
+        shape: vec![rows],
+        bytes: [1_u32, 0, 1].iter().flat_map(|i| i.to_le_bytes()).collect(),
+    };
+    Some(Probe {
+        inputs: vec![
+            a,
+            ids,
+            HostTensor {
+                dtype: DType::U32,
+                shape: vec![w.len() / 4],
+                bytes: w,
+            },
+        ],
+        params: OpParams::QMatMul {
+            quant_type: fuel_graph::QuantType::Q4_K_M,
+            batch_count: stack,
+            m: rows,
+            n,
+            k,
+        },
+        out_dtype: DType::F32,
+        out_shape: vec![rows * n],
+        out_seed: None,
+    })
+}
+
 pub(crate) fn build_primitive_probe(op: OpKind, dtypes: &[DType], seed: u64) -> Option<Probe> {
     let dt = *dtypes.first()?;
 
@@ -1222,6 +1268,36 @@ pub(crate) fn build_primitive_probe(op: OpKind, dtypes: &[DType], seed: u64) -> 
                 params: OpParams::TopKLastDim { rows, n, k },
                 out_dtype: dt,
                 out_shape: vec![total / esz],
+                out_seed: None,
+            })
+        }
+
+        // IndexedMatMul (row 180): 3 rows over a stack of 2 weights. The ids are
+        // literals: they are indices into the stack, so a generated fill would
+        // be out of range.
+        OpKind::IndexedMatMul if dtypes == [DType::F32, DType::U32, DType::U32, DType::F32] => {
+            indexed_qmatmul_probe(seed)
+        }
+        OpKind::IndexedMatMul => {
+            if dtypes.len() != 4 || dtypes[1] != DType::U32 {
+                return None;
+            }
+            let (rows, stack, k, n) = (3usize, 2usize, 2usize, 2usize);
+            let a = ht(dt, vec![rows * k], &fill_deterministic(rows * k, seed))?;
+            let ids = HostTensor { dtype: DType::U32, shape: vec![rows], bytes: [1_u32, 0, 1].iter().flat_map(|i| i.to_le_bytes()).collect() };
+            let w = ht(dt, vec![stack * k * n], &fill_deterministic(stack * k * n, seed ^ 0x1234))?;
+            Some(Probe {
+                inputs: vec![a, ids, w],
+                params: OpParams::Matmul {
+                    lhs_batch_dims: vec![],
+                    rhs_batch_dims: vec![stack],
+                    m: rows,
+                    n,
+                    k,
+                    m_compute: MatmulM::All,
+                },
+                out_dtype: dt,
+                out_shape: vec![rows * n],
                 out_seed: None,
             })
         }

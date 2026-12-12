@@ -14,9 +14,11 @@
 //! - the router scores experts with a sigmoid, keeps the top k, and adds a
 //!   shared expert.
 //!
-//! This is the prefill-only reference path: every expert is evaluated and
-//! the ones a token did not select get weight zero. Running only the selected
-//! experts is ROADMAP row 180. There is no KV-cache decode yet.
+//! This is the prefill-only path. Experts held as quantized stacks
+//! ([`LagunaExperts::Stacked`], what the GGUF loader builds for Q4_K and Q6_K)
+//! run only for the tokens that selected them (ROADMAP row 180); experts held
+//! separately are all evaluated and the unselected ones get weight zero. There
+//! is no KV-cache decode yet.
 
 use std::sync::Arc;
 
@@ -353,6 +355,49 @@ fn parse_rope(block: Option<&serde_json::Value>, top_partial: Option<f64>) -> Re
     })
 }
 
+/// One matrix of every expert, quantized and held as one block stream: the
+/// experts' `[out, input]` matrices one after another, as a GGUF stores a
+/// `ffn_*_exps` tensor.
+#[derive(Debug, Clone)]
+pub struct LagunaStackedWeight {
+    /// `Q4_K_M` or `Q6K`.
+    pub quant_type: fuel_graph::QuantType,
+    /// The block bytes as little-endian `u32` words, zero-padded at the end.
+    pub words: Arc<[u32]>,
+}
+
+impl LagunaStackedWeight {
+    pub fn from_bytes(quant_type: fuel_graph::QuantType, bytes: &[u8]) -> Self {
+        let words = bytes
+            .chunks(4)
+            .map(|c| {
+                let mut word = [0_u8; 4];
+                word[..c.len()].copy_from_slice(c);
+                u32::from_le_bytes(word)
+            })
+            .collect();
+        Self { quant_type, words }
+    }
+}
+
+/// The three matrices of every routed expert, each as a stack.
+#[derive(Debug, Clone)]
+pub struct LagunaExpertStacks {
+    pub gate_w: LagunaStackedWeight,
+    pub up_w: LagunaStackedWeight,
+    pub down_w: LagunaStackedWeight,
+}
+
+/// The routed experts of one layer.
+#[derive(Debug, Clone)]
+pub enum LagunaExperts {
+    /// One weight per expert. Every expert is evaluated and the ones a token
+    /// did not select get weight zero.
+    Separate(Vec<LagunaMlpWeights>),
+    /// Quantized stacks. Only the selected experts run.
+    Stacked(LagunaExpertStacks),
+}
+
 /// A SwiGLU block: `down(silu(gate(x)) * up(x))`. Weights are
 /// `[in_features, out_features]`.
 #[derive(Debug, Clone)]
@@ -371,7 +416,7 @@ pub enum LagunaFfn {
         router_w: Arc<[f32]>,
         /// `[num_experts]`, added to the scores for selection only.
         score_bias: Option<Arc<[f32]>>,
-        experts: Vec<LagunaMlpWeights>,
+        experts: LagunaExperts,
         shared: LagunaMlpWeights,
     },
 }
@@ -564,16 +609,10 @@ impl LagunaModel {
         x: &Tensor,
         router_w: &Arc<[f32]>,
         score_bias: Option<&Arc<[f32]>>,
-        experts: &[LagunaMlpWeights],
+        experts: &LagunaExperts,
     ) -> Result<Tensor> {
         let cfg = &self.config;
         let (hidden, n, k) = (cfg.hidden_size, cfg.num_experts, cfg.num_experts_per_tok);
-        if experts.len() != n {
-            return Err(Error::Msg(format!(
-                "LagunaModel: config has {n} experts, layer has {}",
-                experts.len(),
-            )));
-        }
         let seq = x.shape().dims()[1];
         let router = x.const_f32_like(router_w.clone(), Shape::from_dims(&[hidden, n]))?;
         let cap = cfg.moe_router_logit_softcapping;
@@ -589,10 +628,33 @@ impl LagunaModel {
                 .reshape(Shape::from_dims(&[1, seq, 1]))?;
             weights = weights.broadcast_div(&total)?;
         }
+        match experts {
+            LagunaExperts::Separate(experts) => self.all_experts(x, &selected, &weights, experts),
+            LagunaExperts::Stacked(stacks) => self.selected_experts(x, &selected, &weights, stacks),
+        }
+    }
+
+    /// Evaluate every expert and weight the unselected ones by zero.
+    fn all_experts(
+        &self,
+        x: &Tensor,
+        selected: &Tensor,
+        weights: &Tensor,
+        experts: &[LagunaMlpWeights],
+    ) -> Result<Tensor> {
+        let cfg = &self.config;
+        let n = cfg.num_experts;
+        if experts.len() != n {
+            return Err(Error::Msg(format!(
+                "LagunaModel: config has {n} experts, layer has {}",
+                experts.len(),
+            )));
+        }
+        let seq = x.shape().dims()[1];
         // [1, seq, experts], zero for the experts a token did not select.
         let dense = x
             .const_f32_like(vec![0.0_f32; seq * n], Shape::from_dims(&[1, seq, n]))?
-            .scatter_add(2_usize, &selected, &weights)?;
+            .scatter_add(2_usize, selected, weights)?;
 
         let mut sum: Option<Tensor> = None;
         for (e, expert) in experts.iter().enumerate() {
@@ -604,6 +666,39 @@ impl LagunaModel {
             });
         }
         sum.ok_or_else(|| Error::Msg("LagunaModel: a MoE layer needs at least one expert".into()))
+    }
+
+    /// Run each token through its selected experts only: one row per
+    /// (token, selected expert), each picking that expert's matrices.
+    fn selected_experts(
+        &self,
+        x: &Tensor,
+        selected: &Tensor,
+        weights: &Tensor,
+        stacks: &LagunaExpertStacks,
+    ) -> Result<Tensor> {
+        let cfg = &self.config;
+        let (hidden, inter) = (cfg.hidden_size, cfg.moe_intermediate_size);
+        let (n, k) = (cfg.num_experts, cfg.num_experts_per_tok);
+        let seq = x.shape().dims()[1];
+        let rows = seq * k;
+        let ids = selected.reshape(Shape::from_dims(&[rows]))?;
+        let apply =
+            |input: &Tensor, w: &LagunaStackedWeight, i: usize, o: usize| -> Result<Tensor> {
+                let words =
+                    input.const_u32_like(w.words.clone(), Shape::from_dims(&[w.words.len()]))?;
+                input.indexed_qmatmul(&ids, &words, w.quant_type, n, i, o)
+            };
+        let x = x
+            .reshape(Shape::from_dims(&[seq, hidden]))?
+            .repeat_interleave(0_usize, k)?;
+        let gate = apply(&x, &stacks.gate_w, hidden, inter)?;
+        let up = apply(&x, &stacks.up_w, hidden, inter)?;
+        apply(&gate.silu().mul(&up)?, &stacks.down_w, inter, hidden)?
+            .broadcast_mul(&weights.reshape(Shape::from_dims(&[rows, 1]))?)?
+            .reshape(Shape::from_dims(&[seq, k, hidden]))?
+            .sum_dim(1_usize)?
+            .reshape(Shape::from_dims(&[1, seq, hidden]))
     }
 }
 
@@ -682,9 +777,11 @@ impl LagunaWeights {
                 LagunaFfn::Moe {
                     router_w,
                     score_bias: bias_name.map(|name| vector(name, n)).transpose()?,
-                    experts: (0..n)
-                        .map(|e| mlp(format!("{p}.mlp.experts.{e}"), cfg.moe_intermediate_size))
-                        .collect::<Result<_>>()?,
+                    experts: LagunaExperts::Separate(
+                        (0..n)
+                            .map(|e| mlp(format!("{p}.mlp.experts.{e}"), cfg.moe_intermediate_size))
+                            .collect::<Result<_>>()?,
+                    ),
                     shared: mlp(
                         format!("{p}.mlp.shared_expert"),
                         cfg.shared_expert_intermediate_size,
@@ -721,6 +818,8 @@ impl LagunaWeights {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+    use fuel_graph::QuantType;
+    use fuel_loaders::quantized::GgmlDType;
 
     include!("lazy_laguna_goldens.rs");
 
@@ -781,24 +880,28 @@ pub(crate) mod tests {
                         router_w: transposed(&fill(&format!("{router}.weight"), n * h), n, h)
                             .into(),
                         score_bias: Some(bias.iter().map(|v| bias_scale * v).collect()),
-                        experts: (0..n)
-                            .map(|e| {
-                                let gate_up = fill(
-                                    &format!("{p}.mlp.experts.gate_up_proj.{e}"),
-                                    2 * inter * h,
-                                );
-                                let (gate, up) = gate_up.split_at(inter * h);
-                                LagunaMlpWeights {
-                                    gate_w: WeightStorage::F32(transposed(gate, inter, h).into()),
-                                    up_w: WeightStorage::F32(transposed(up, inter, h).into()),
-                                    down_w: linear(
-                                        &format!("{p}.mlp.experts.down_proj.{e}"),
-                                        h,
-                                        inter,
-                                    ),
-                                }
-                            })
-                            .collect(),
+                        experts: LagunaExperts::Separate(
+                            (0..n)
+                                .map(|e| {
+                                    let gate_up = fill(
+                                        &format!("{p}.mlp.experts.gate_up_proj.{e}"),
+                                        2 * inter * h,
+                                    );
+                                    let (gate, up) = gate_up.split_at(inter * h);
+                                    LagunaMlpWeights {
+                                        gate_w: WeightStorage::F32(
+                                            transposed(gate, inter, h).into(),
+                                        ),
+                                        up_w: WeightStorage::F32(transposed(up, inter, h).into()),
+                                        down_w: linear(
+                                            &format!("{p}.mlp.experts.down_proj.{e}"),
+                                            h,
+                                            inter,
+                                        ),
+                                    }
+                                })
+                                .collect(),
+                        ),
                         shared: mlp(
                             &format!("{p}.mlp.shared_expert"),
                             h,
@@ -938,6 +1041,98 @@ pub(crate) mod tests {
             println!("{name}: worst difference {d:e}");
             assert!(d > 10.0 * TOL, "{name} moved the logits by only {d:e}");
         }
+    }
+
+    /// The tiny model with experts wide enough for K-quant blocks, each expert
+    /// matrix quantized: Q4_K for gate and up, Q6_K for down. Returns it twice,
+    /// with the experts held separately and as stacks of the same bytes.
+    fn quantized_pair() -> (LagunaModel, LagunaModel) {
+        use fuel_quantized::{BlockQ4K, BlockQ6K, GgmlType};
+        let json = tiny_json(PER_HEAD)
+            .replace(r#""hidden_size": 16"#, r#""hidden_size": 256"#)
+            .replace(
+                r#""moe_intermediate_size": 8"#,
+                r#""moe_intermediate_size": 256"#,
+            );
+        let mut separate = model(LagunaConfig::from_hf_json_str(&json).unwrap(), 0.0);
+        let mut stacked = separate.clone();
+
+        /// `[256, 256]` Fuel-layout weights as GGUF block bytes.
+        fn blocks<T: GgmlType>(w: &WeightStorage) -> Vec<u8> {
+            let WeightStorage::F32(v) = w else {
+                panic!("the tiny model is f32");
+            };
+            let out_major = transposed(v, 256, 256);
+            let mut blocks = vec![T::zeros(); out_major.len() / T::BLCK_SIZE];
+            T::from_float(&out_major, &mut blocks);
+            bytemuck::cast_slice(&blocks).to_vec()
+        }
+        let quantize = |w: &mut WeightStorage, dtype: GgmlDType, stack: &mut Vec<u8>| {
+            let bytes = match dtype {
+                GgmlDType::Q4K => blocks::<BlockQ4K>(w),
+                _ => blocks::<BlockQ6K>(w),
+            };
+            *w = WeightStorage::from_ggml_bytes(dtype, &bytes, 256, 256).unwrap();
+            stack.extend(bytes);
+        };
+        for (layer, twin) in separate
+            .weights
+            .layers
+            .iter_mut()
+            .zip(&mut stacked.weights.layers)
+        {
+            let LagunaFfn::Moe { experts, .. } = &mut layer.ffn else {
+                continue;
+            };
+            let LagunaExperts::Separate(experts) = experts else {
+                panic!("the tiny model holds its experts separately");
+            };
+            let (mut gate, mut up, mut down) = (Vec::new(), Vec::new(), Vec::new());
+            for e in experts {
+                quantize(&mut e.gate_w, GgmlDType::Q4K, &mut gate);
+                quantize(&mut e.up_w, GgmlDType::Q4K, &mut up);
+                quantize(&mut e.down_w, GgmlDType::Q6K, &mut down);
+            }
+            let LagunaFfn::Moe { experts, .. } = &mut twin.ffn else {
+                unreachable!("the clone has the same layers");
+            };
+            *experts = LagunaExperts::Stacked(LagunaExpertStacks {
+                gate_w: LagunaStackedWeight::from_bytes(QuantType::Q4_K_M, &gate),
+                up_w: LagunaStackedWeight::from_bytes(QuantType::Q4_K_M, &up),
+                down_w: LagunaStackedWeight::from_bytes(QuantType::Q6K, &down),
+            });
+        }
+        (separate, stacked)
+    }
+
+    #[test]
+    fn stacked_experts_match_evaluating_every_expert() {
+        let (separate, stacked) = quantized_pair();
+        let d = worst(&logits(&stacked), &logits(&separate));
+        println!("stacked against separate: worst difference {d:e}");
+        assert!(d < TOL, "worst difference {d:e}");
+    }
+
+    /// The comparison above can tell experts apart: down weights taken from
+    /// the wrong experts move the logits.
+    #[test]
+    fn stacked_experts_in_the_wrong_order_are_noticed() {
+        let (separate, mut stacked) = quantized_pair();
+        for layer in &mut stacked.weights.layers {
+            if let LagunaFfn::Moe {
+                experts: LagunaExperts::Stacked(s),
+                ..
+            } = &mut layer.ffn
+            {
+                let mut words = s.down_w.words.to_vec();
+                let per_expert = words.len() / stacked.config.num_experts;
+                words.rotate_left(per_expert);
+                s.down_w.words = words.into();
+            }
+        }
+        let d = worst(&logits(&stacked), &logits(&separate));
+        println!("rotated down weights: worst difference {d:e}");
+        assert!(d > 10.0 * TOL, "worst difference only {d:e}");
     }
 
     /// The tiny model's tensors under the published checkpoint's names, in its

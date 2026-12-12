@@ -73,6 +73,7 @@ dev-tools = ["dep:anyhow"]
 # It broke because the fuel-nn EXTRACTION (2026-08-19) moved VarBuilder out of
 # fuel-core, and `--all-targets` does NOT build doctests, so no gate here saw it.
 [dev-dependencies]
+bytemuck = { workspace = true }
 fuel-transformers = { path = ".", features = ["dev-tools"] }
 fuel-hardware = { path = "../fuel-hardware" }
 fuel-test-support = { path = "../fuel-test-support" }
