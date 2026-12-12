@@ -3,6 +3,12 @@ This documents the main changes to the `fuel` workspace.
 
 > **0.42.0 is not a `main` version.** It is reserved for a seam-only crates.io release (`fuel-kernel-seam-types` and `fuel-kernel-seam` on `unpopped-vocab` ^0.43.2) cut from the branch `seam-vocab-043`. Versions on `main` go 0.41.x, then 0.43.0 (the vocabulary bump); do not stamp 0.42.0 on `main`.
 
+## v0.90.0 - 2026-12-12 (PM-allocated; BREAKING: IndexedMatMul and selected-expert Laguna MoE, QMatMul gemm tiles; written by pm-assist from the PR body)
+
+- New graph op `IndexedMatMul` (a matmul that picks its weight per row) with CPU kernels over Q4_K and Q6_K weight stacks; `LagunaModel` now runs only the experts each token selects. **Breaking:** new `OpKind` / `FusedOpParams` variants (an exhaustive match needs an arm) and a different type for `LagunaFfn::Moe::experts`.
+- `QMatMul` dequantizes weight tiles into gemm from 256 rows (row 103).
+- Real Laguna weights have not been loaded, BF16 has not been run, and the CUDA consumer of the new variants is not compiled.
+
 ## v0.89.6 - 2026-12-11 (PM-allocated; not breaking: Laguna loaders and tokenizer, shared CPU weight storage; written by pm-assist from the PR body)
 
 - `LagunaWeights::load_from_mmapped` (safetensors, sharded or not) and `LagunaModel::from_gguf` load Laguna checkpoints; Q4_0 and K-quant weights stay quantized. Tested on tiny synthetic files; real weights have not been loaded and BF16 has not been run.
