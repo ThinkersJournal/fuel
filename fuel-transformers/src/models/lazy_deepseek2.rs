@@ -1778,6 +1778,39 @@ impl DeepSeek2Model {
         Ok(fresh.advance_by(cached_len))
     }
 
+    /// `cache` as a [`DecodeState`](fuel_tensor::decode_state_bytes::DecodeState) named with `model_tag` (ROADMAP row 132). `device` is the
+    /// one the cache was allocated on.
+    pub fn export_latent_cache(
+        &self,
+        cache: &fuel_tensor::inference_context::LatentKvCache,
+        model_tag: &str,
+        device: &Device,
+    ) -> Result<fuel_tensor::decode_state_bytes::DecodeState> {
+        cache.export_state(model_tag, device)
+    }
+
+    /// A fresh persistent latent cache of capacity `max_seq_len` on `device` holding `state`;
+    /// the next `forward_with_latent_kv_context_persistent` call continues from its position.
+    /// Refuses a state saved for another model tag, layer count, slot layout or dtype.
+    pub fn restore_latent_cache(
+        &self,
+        state: &fuel_tensor::decode_state_bytes::DecodeState,
+        model_tag: &str,
+        max_seq_len: usize,
+        device: &Device,
+    ) -> Result<fuel_tensor::inference_context::LatentKvCache> {
+        let cfg = &self.config;
+        let mut cache = fuel_tensor::inference_context::LatentKvCache::with_capacity(
+            cfg.num_hidden_layers,
+            max_seq_len,
+            vec![vec![cfg.kv_lora_rank], vec![cfg.qk_rope_head_dim]],
+            DType::F32,
+            device,
+        )?;
+        cache.restore_state(state, model_tag, device)?;
+        Ok(cache)
+    }
+
     /// Build per-token embeddings without running the decoder.
     pub fn embed_tokens_anchored(&self, anchor: &Tensor, tokens: &[u32]) -> Result<Tensor> {
         let cfg = &self.config;
@@ -3805,5 +3838,85 @@ mod tests {
             .forward_with_latent_kv_context(&[6], &mut cache_ref, &mut ctx_ref)
             .unwrap();
         assert_eq!(d2, d1, "post-fallback decode must match the D1 cached path");
+    }
+
+    /// Row 132: a persistent MLA cache saved mid-generation and restored into a fresh cache of
+    /// another capacity continues with the same logits as the uninterrupted one; a blank cache
+    /// fed the same continuation tokens does not.
+    #[test]
+    fn a_restored_latent_cache_continues_like_the_uninterrupted_one() {
+        use fuel_tensor::inference_context::{DecodeSession, InferenceContext, LatentKvCache};
+        let cfg = tiny_config_lora_q();
+        let model = DeepSeek2Model {
+            config: cfg.clone(),
+            weights: tiny_weights(&cfg),
+        };
+        let device = Device::cpu();
+        let trailing = vec![vec![cfg.kv_lora_rank], vec![cfg.qk_rope_head_dim]];
+        let new_cache = |cap: usize| {
+            LatentKvCache::with_capacity(
+                cfg.num_hidden_layers,
+                cap,
+                trailing.clone(),
+                DType::F32,
+                &device,
+            )
+            .unwrap()
+        };
+        let run = |cache: &mut LatentKvCache, toks: &[&[u32]]| -> Vec<Vec<f32>> {
+            let mut ctx = InferenceContext::new(Device::cpu());
+            let mut session: Option<DecodeSession> = None;
+            toks.iter()
+                .map(|t| {
+                    model
+                        .forward_with_latent_kv_context_persistent(t, cache, &mut ctx, &mut session)
+                        .unwrap()
+                })
+                .collect()
+        };
+        let head: &[&[u32]] = &[&[1, 2, 3], &[4], &[5]];
+        let tail: &[&[u32]] = &[&[6], &[7], &[2]];
+
+        let mut whole = new_cache(12);
+        run(&mut whole, head);
+        let saved = model.export_latent_cache(&whole, "m", &device).unwrap();
+        assert_eq!(saved.position, 5);
+        let want = run(&mut whole, tail);
+
+        let mut restored = model.restore_latent_cache(&saved, "m", 9, &device).unwrap();
+        assert_eq!(restored.cached_len, 5);
+        let got = run(&mut restored, tail);
+        for (step, (g, w)) in got.iter().zip(&want).enumerate() {
+            let worst = g
+                .iter()
+                .zip(w)
+                .map(|(a, b)| (a - b).abs())
+                .fold(0.0, f32::max);
+            assert!(
+                worst < 1e-5,
+                "step {step}: restored logits differ by {worst}"
+            );
+        }
+
+        // Control: a blank cache fed the tail alone is far from the real continuation.
+        let mut blank = new_cache(12);
+        let blank_logits = run(&mut blank, &[&[6], &[7], &[2]]);
+        let far = blank_logits[2]
+            .iter()
+            .zip(&want[2])
+            .map(|(a, b)| (a - b).abs())
+            .fold(0.0, f32::max);
+        let spread = want[2].iter().fold(0.0f32, |m, v| m.max(v.abs()));
+        assert!(
+            far > 100.0 * 1e-5 && far > 0.01 * spread,
+            "control too close: {far}"
+        );
+
+        // A state for another model tag is refused.
+        assert!(
+            model
+                .restore_latent_cache(&saved, "other", 9, &device)
+                .is_err()
+        );
     }
 }

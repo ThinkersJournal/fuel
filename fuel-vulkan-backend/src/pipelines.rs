@@ -435,6 +435,9 @@ pipelines! {
     qmatvec_q8_0_pipeline, qmatvec_q8_0_layout, QMATVEC_Q8_0, layout_3s1u, gated;
     qmatvec_q6_k_pipeline, qmatvec_q6_k_layout, QMATVEC_Q6_K, layout_3s1u, gated;
     qmatvec_q5_k_pipeline, qmatvec_q5_k_layout, QMATVEC_Q5_K, layout_3s1u, required;
+    indexed_matvec_f32_pipeline, indexed_matvec_f32_layout, INDEXED_MATVEC_F32, layout_4s1u, required;
+    indexed_qmatvec_q4_k_pipeline, indexed_qmatvec_q4_k_layout, INDEXED_QMATVEC_Q4_K, layout_4s1u, required;
+    indexed_qmatvec_q6_k_pipeline, indexed_qmatvec_q6_k_layout, INDEXED_QMATVEC_Q6_K, layout_4s1u, required;
     qmatvec_q3_k_pipeline, qmatvec_q3_k_layout, QMATVEC_Q3_K, layout_3s1u, required;
     qmatvec_iq4_nl_pipeline, qmatvec_iq4_nl_layout, QMATVEC_IQ4_NL, layout_3s1u, required;
     qmatvec_iq4_xs_pipeline, qmatvec_iq4_xs_layout, QMATVEC_IQ4_XS, layout_3s1u, required;

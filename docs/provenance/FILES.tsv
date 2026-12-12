@@ -1118,6 +1118,9 @@ fuel-kernels-source/THIRD-PARTY-NOTICES.md	copy		byte-identical packaged copy of
 fuel-kernels-source/kernels/compare_f32.glsl	own		no lineage; written for GAP-424
 fuel-kernels-source/kernels/compare_float.glsl	own		no lineage; written for GAP-424
 fuel-kernels-source/kernels/compile.sh	own		no lineage; 0 of 72 lines verbatim in candle (0%)
+fuel-kernels-source/kernels/indexed_matvec_f32.glsl	own		no lineage; 0 of 21 lines verbatim in candle (0%)
+fuel-kernels-source/kernels/indexed_qmatvec_q4_k.glsl	not-traced		names candle in its text; not judged
+fuel-kernels-source/kernels/indexed_qmatvec_q6_k.glsl	not-traced		names candle in its text; not judged
 fuel-kernels-source/kernels/qmatvec_iq3_s.glsl	own		no lineage; 0 of 113 lines verbatim in candle (0%)
 fuel-kernels-source/kernels/qmatvec_iq4_nl.glsl	own		no lineage; 0 of 32 lines verbatim in candle (0%)
 fuel-kernels-source/kernels/qmatvec_iq4_xs.glsl	own		no lineage; 0 of 40 lines verbatim in candle (0%)
@@ -1552,6 +1555,7 @@ fuel-transformers/src/models/lazy_hiera.rs	not-traced	candle-transformers/src/mo
 fuel-transformers/src/models/lazy_jina_bert.rs	not-traced	candle-transformers/src/models/blip_text.rs	21 of 419 lines also appear in candle (mostly candle-transformers/src/models/blip_text.rs); not judged
 fuel-transformers/src/models/lazy_kv_cache.rs	not-traced	candle-nn/src/kv_cache.rs	same file name as candle candle-nn/src/kv_cache.rs; a port or re-expression is presumed until judged
 fuel-transformers/src/models/lazy_laguna.rs	not-traced	candle-transformers/src/models/qwen2_moe.rs	24 of 481 lines also appear in candle (mostly candle-transformers/src/models/qwen2_moe.rs); not judged
+fuel-transformers/src/models/lazy_laguna_decode.rs	not-traced		lives in a directory that mirrors candle-transformers/src/models/; no same-name file; not judged
 fuel-transformers/src/models/lazy_laguna_gguf.rs	not-traced		lives in a directory that mirrors candle-transformers/src/models/; no same-name file; not judged
 fuel-transformers/src/models/lazy_laguna_goldens.rs	not-traced		lives in a directory that mirrors candle-transformers/src/models/; no same-name file; not judged
 fuel-transformers/src/models/lazy_lfm2.rs	not-traced	candle-transformers/src/models/granite.rs	20 of 646 lines also appear in candle (mostly candle-transformers/src/models/granite.rs); not judged
@@ -1773,6 +1777,7 @@ fuel-vulkan-dispatch/tests/binding_census.rs	own		no lineage; 0 of 38 lines verb
 fuel-vulkan-dispatch/tests/compare_f32_live.rs	own		no lineage; written for GAP-424
 fuel-vulkan-dispatch/tests/compare_float_live.rs	own		no lineage; written for GAP-424
 fuel-vulkan-dispatch/tests/golden/vulkan_binding_census.txt	own		no lineage; 0 of 275 lines verbatim in candle (0%)
+fuel-vulkan-dispatch/tests/indexed_matmul_live.rs	own		no lineage; 0 of 72 lines verbatim in candle (0%)
 fuel-vulkan-dispatch/tests/install_global.rs	own		no lineage; 0 of 28 lines verbatim in candle (0%)
 fuel-vulkan-dispatch/tests/topology_vulkan.rs	own		no lineage; 0 of 30 lines verbatim in candle (0%)
 fuel-vulkan-dispatch/tests/vulkan_arg_nan_vectors_live.rs	own		no lineage; 1 of 95 lines verbatim in candle (1%)
@@ -1865,6 +1870,9 @@ fuel-vulkan-kernels/spv/index_select.spv	data		binary file; no path or similarit
 fuel-vulkan-kernels/spv/index_select_bf16.spv	data		binary file; no path or similarity match to a candle file
 fuel-vulkan-kernels/spv/index_select_f16.spv	data		binary file; no path or similarity match to a candle file
 fuel-vulkan-kernels/spv/index_select_f64.spv	data		binary file; no path or similarity match to a candle file
+fuel-vulkan-kernels/spv/indexed_matvec_f32.spv	data		binary file; no path or similarity match to a candle file
+fuel-vulkan-kernels/spv/indexed_qmatvec_q4_k.spv	data		binary file; no path or similarity match to a candle file
+fuel-vulkan-kernels/spv/indexed_qmatvec_q6_k.spv	data		binary file; no path or similarity match to a candle file
 fuel-vulkan-kernels/spv/layer_norm_last_dim.spv	data		binary file; no path or similarity match to a candle file
 fuel-vulkan-kernels/spv/layer_norm_last_dim_backward.spv	data		binary file; no path or similarity match to a candle file
 fuel-vulkan-kernels/spv/layer_norm_last_dim_backward_bf16.spv	data		binary file; no path or similarity match to a candle file

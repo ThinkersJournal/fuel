@@ -4348,6 +4348,103 @@ pub mod qmatmul {
     }
 }
 
+/// Vulkan dispatch wrappers for IndexedMatMul, `out[r] = a[r] @ w[ids[r]]` (ROADMAP row 180). An id
+/// outside the stack gives a row of NaN here, where the CPU kernel returns an error.
+pub mod indexed_matmul {
+    use super::*;
+    use fuel_graph::QuantType;
+    use fuel_vulkan_backend::IndexedWeights;
+
+    fn run(
+        weights: IndexedWeights,
+        inputs: &[Arc<RwLock<Storage>>],
+        outputs: &mut [Arc<RwLock<Storage>>],
+        (rows, stack, k, n): (usize, usize, usize, usize),
+    ) -> Result<()> {
+        if inputs.len() != 3 || outputs.len() != 1 {
+            return Err(Error::Msg(format!(
+                "vulkan_dispatch::indexed_matmul: expected 3 inputs (a, ids, w) + 1 output, got {} + {}",
+                inputs.len(),
+                outputs.len(),
+            ))
+            .bt());
+        }
+        let a_guard = read_storage(&inputs[0])?;
+        let ids_guard = read_storage(&inputs[1])?;
+        let w_guard = read_storage(&inputs[2])?;
+        let mut out_guard = write_storage(&outputs[0])?;
+        let a = vulkan_input(&a_guard)?;
+        let ids = vulkan_input(&ids_guard)?;
+        let w = vulkan_input(&w_guard)?;
+        let backend = a.backend().ok_or_else(|| {
+            Error::Msg(
+                "vulkan_dispatch::indexed_matmul: input has no VulkanBackend handle.".to_string(),
+            )
+            .bt()
+        })?;
+        let out = vulkan_output(&mut out_guard)?;
+        backend.indexed_matmul_bytes(weights, a, ids, w, out, rows, stack, k, n)
+    }
+
+    /// Dense F32 stack. `OpParams::Matmul`: `m` is the row count, `rhs_batch_dims` is `[stack]`.
+    pub fn indexed_matmul_f32_vk(
+        inputs: &[Arc<RwLock<Storage>>],
+        outputs: &mut [Arc<RwLock<Storage>>],
+        _layouts: &[Layout],
+        params: &OpParams,
+    ) -> Result<()> {
+        let extents = match params {
+            OpParams::Matmul {
+                rhs_batch_dims,
+                m,
+                n,
+                k,
+                ..
+            } if rhs_batch_dims.len() == 1 => (*m, rhs_batch_dims[0], *k, *n),
+            other => {
+                return Err(Error::Msg(format!(
+                    "vulkan_dispatch::indexed_matmul: expected OpParams::Matmul with one rhs batch dim, got {other:?}",
+                ))
+                .bt());
+            }
+        };
+        run(IndexedWeights::F32, inputs, outputs, extents)
+    }
+
+    /// Quantized stack. `OpParams::QMatMul`: `batch_count` is the stack size, `m` the row count.
+    pub fn indexed_qmatmul_vk(
+        inputs: &[Arc<RwLock<Storage>>],
+        outputs: &mut [Arc<RwLock<Storage>>],
+        _layouts: &[Layout],
+        params: &OpParams,
+    ) -> Result<()> {
+        let OpParams::QMatMul {
+            quant_type,
+            batch_count,
+            m,
+            n,
+            k,
+        } = params
+        else {
+            return Err(Error::Msg(format!(
+                "vulkan_dispatch::indexed_matmul: expected OpParams::QMatMul, got {params:?}",
+            ))
+            .bt());
+        };
+        let weights = match quant_type {
+            QuantType::Q4_K_M => IndexedWeights::Q4K,
+            QuantType::Q6K => IndexedWeights::Q6K,
+            other => {
+                return Err(Error::Msg(format!(
+                    "vulkan_dispatch::indexed_matmul: QuantType {other:?} has no indexed kernel",
+                ))
+                .bt());
+            }
+        };
+        run(weights, inputs, outputs, (*m, *batch_count, *k, *n))
+    }
+}
+
 // ===========================================================================
 // Conv2D f32 — im2col + matmul, groups=1.
 // ===========================================================================

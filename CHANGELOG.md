@@ -3,6 +3,14 @@ This documents the main changes to the `fuel` workspace.
 
 > **0.42.0 is not a `main` version.** It is reserved for a seam-only crates.io release (`fuel-kernel-seam-types` and `fuel-kernel-seam` on `unpopped-vocab` ^0.43.2) cut from the branch `seam-vocab-043`. Versions on `main` go 0.41.x, then 0.43.0 (the vocabulary bump); do not stamp 0.42.0 on `main`.
 
+## v0.92.0 - 2026-12-12 (PM-allocated; BREAKING: LagunaWeights gains a public field (rows 132, 180); written by pm-assist from the PR body)
+
+- **Breaking:** `LagunaWeights` gains the public field `instance`. Also adds `RopePlan::from_frequencies` and `RopeVariant`.
+- `DeepSeek2Model::export_latent_cache` / `restore_latent_cache`; BF16 round-trip test for the KV and latent cache states.
+- Vulkan `IndexedMatMul` kernels for F32, Q4_K and Q6_K stacks.
+- KV-cache decode for `LagunaModel` on the persistent-decode path.
+- Not checked: real Laguna or DeepSeek weights, GPU-resident caches, Laguna end to end on Vulkan.
+
 ## v0.91.0 - 2026-12-12 (PM-allocated; BREAKING: LatentKvCache export and restore (row 132); written by pm-assist from the PR body)
 
 - New `StateLayer::Latent { slots }` variant and `LatentKvCache::export_state` / `restore_state`. **Breaking:** `StateLayer` is an exhaustive public enum, so a `match` on it needs a `Latent` arm. The byte format version stays 1; older readers refuse the new layer kind.

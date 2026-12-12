@@ -166,3 +166,151 @@ precision:
 
 determinism: nondeterministic
 ```
+
+---
+
+## indexed_matmul_f32_vk  (matmul picking its weight per row, f32)
+
+`out[r] = a[r] @ w[ids[r]]` over an F32 stack `[E, K, N]` (ROADMAP row 180; shader `indexed_matvec_f32`). Reuses `OpParams::Matmul`: `m` is the row count and `rhs_batch_dims` is `[E]`. An id of `E` or more gives a row of NaN (the CPU kernel returns an error).
+
+```fkc
+kernel: indexed_matmul_f32_vk
+op_kind: IndexedMatMul
+blurb: "Matmul picking its weight per row from a stack (f32); contiguous."
+backend: Vulkan
+kernel_source: "vulkan-slang"
+entry_point: "fuel_vulkan_backend::fkc::indexed_matmul_f32_vk"
+kernel_revision_hash: auto
+
+accept:
+  inputs:
+    - name: a
+      dtypes: [F32]
+      layout: { contiguous: required, strided: rejected, broadcast_stride0: rejected, start_offset: rejected, reverse_strides: rejected }
+      rank: "2"
+      shape_constraint: "dim[-1]=k; dim[-2]=m"
+    - name: ids
+      dtypes: [U32]
+      layout: { contiguous: required, strided: rejected, broadcast_stride0: rejected, start_offset: rejected, reverse_strides: rejected }
+      rank: "1"                       # [R]: which weight each row of a uses
+      shape_constraint: "dim[-1]=m"
+    - name: w
+      dtypes: [F32]
+      layout: { contiguous: required, strided: rejected, broadcast_stride0: rejected, start_offset: rejected, reverse_strides: rejected }
+      rank: "3"
+  op_params:
+    variant: Matmul
+    fields:
+      lhs_batch_dims: { kind: "Vec<usize>", constraint: "empty" }
+      rhs_batch_dims: { kind: "Vec<usize>", constraint: "[w.dim[0]]" }
+      m: { kind: usize, constraint: "== a.dim[0] == ids.dim[0]" }
+      n: { kind: usize, constraint: "== w.dim[2]" }
+      k: { kind: usize, constraint: "== a.dim[1] == w.dim[1]" }
+
+return:
+  outputs:
+    - name: out
+      dtype_rule: passthrough(a)
+      shape_rule: from_params(m, n)
+      layout_guarantee: contiguous
+      aliasing: none
+
+caps:
+  awkward_layout_strategy: requires_contiguous
+  fast_paths: []
+  in_place: false
+  alignment_bytes: 16
+  access_granularity_bits: 8
+
+cost:
+  provenance: judge_measured
+  class: gemm_like
+  flops: "2 * m * n * k"
+  bytes_moved: ~
+  overhead_ns: ~
+  memory: { device_bytes: "m * n * 4", host_bytes: 0, disk_bytes: 0 }
+
+precision:
+  bit_stable_on_same_hardware: false
+  max_ulp: ~
+  max_relative: ~
+  max_absolute: ~
+  audited: true
+  notes: "No accuracy bound is claimed: f32 accumulation in the shader, whose order is not pinned. A row whose id is outside the stack is written as NaN."
+
+determinism: nondeterministic
+```
+
+---
+
+## indexed_qmatmul_vk  (matmul picking a Q4_K or Q6_K weight per row)
+
+`indexed_matmul_f32_vk` over a stack of Q4_K or Q6_K weights (ROADMAP row 180; shaders `indexed_qmatvec_q4_k` and `indexed_qmatvec_q6_k`). Reuses `OpParams::QMatMul`: `batch_count` is the stack size and `m` the row count. The stack must be under 4 GiB. An id of the stack size or more gives a row of NaN.
+
+```fkc
+kernel: indexed_qmatmul_vk
+op_kind: IndexedMatMul
+blurb: "Matmul picking a quantized weight per row from a stack (Q4_K, Q6_K); F32; contiguous."
+backend: Vulkan
+kernel_source: "vulkan-slang"
+entry_point: "fuel_vulkan_backend::fkc::indexed_qmatmul_vk"
+kernel_revision_hash: auto
+
+accept:
+  inputs:
+    - name: a
+      dtypes: [F32]
+      layout: { contiguous: required, strided: rejected, broadcast_stride0: rejected, start_offset: rejected, reverse_strides: rejected }
+      rank: "2"
+      shape_constraint: "dim[-1]=k; dim[-2]=m"
+    - name: ids
+      dtypes: [U32]
+      layout: { contiguous: required, strided: rejected, broadcast_stride0: rejected, start_offset: rejected, reverse_strides: rejected }
+      rank: "1"                       # [R]: which weight each row of a uses
+      shape_constraint: "dim[-1]=m"
+    - name: w
+      dtypes: [U32]
+      layout: { contiguous: required, strided: rejected, broadcast_stride0: rejected, start_offset: rejected, reverse_strides: rejected }
+      rank: "1"
+  op_params:
+    variant: QMatMul
+    fields:
+      quant_type: { kind: QuantType, note: "Q4_K_M or Q6K" }
+      batch_count: { kind: usize, note: "the stack size" }
+      m: { kind: usize, constraint: "== a.dim[0] == ids.dim[0]" }
+      n: { kind: usize, note: "output cols" }
+      k: { kind: usize, constraint: "k % 256 == 0; == a.dim[1]" }
+
+return:
+  outputs:
+    - name: out
+      dtype_rule: passthrough(a)
+      shape_rule: from_params(m, n)
+      layout_guarantee: contiguous
+      aliasing: none
+
+caps:
+  awkward_layout_strategy: requires_contiguous
+  fast_paths: []
+  in_place: false
+  alignment_bytes: 16
+  access_granularity_bits: 8
+
+cost:
+  provenance: judge_measured
+  class: gemm_like
+  flops: "2 * m * n * k"
+  bytes_moved: ~
+  overhead_ns: ~
+  memory: { device_bytes: "m * n * 4", host_bytes: 0, disk_bytes: 0 }
+
+precision:
+  bit_stable_on_same_hardware: false
+  max_ulp: ~
+  max_relative: ~
+  max_absolute: ~
+  audited: true
+  notes: "No accuracy bound is claimed: f32 accumulation in the shader, whose order is not pinned. A row whose id is outside the stack is written as NaN."
+
+determinism: nondeterministic
+```

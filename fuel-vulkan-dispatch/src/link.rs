@@ -887,10 +887,17 @@ pub static VULKAN_NORM_ENTRY_POINTS: &[(&str, KernelRef)] = &[
 /// key. Caps ride through contiguous-only (`requires_contiguous` ⇒
 /// `strided_input == false`): the GGML weight stream has a fixed per-block layout,
 /// so a strided operand is auto-Contiguized first.
-pub static VULKAN_QMATMUL_ENTRY_POINTS: &[(&str, KernelRef)] = &[vk_ep!(
-    "qmatmul_vk",
-    crate::vulkan_dispatch::qmatmul::qmatmul_vk
-)];
+pub static VULKAN_QMATMUL_ENTRY_POINTS: &[(&str, KernelRef)] = &[
+    vk_ep!("qmatmul_vk", crate::vulkan_dispatch::qmatmul::qmatmul_vk),
+    vk_ep!(
+        "indexed_matmul_f32_vk",
+        crate::vulkan_dispatch::indexed_matmul::indexed_matmul_f32_vk
+    ),
+    vk_ep!(
+        "indexed_qmatmul_vk",
+        crate::vulkan_dispatch::indexed_matmul::indexed_qmatmul_vk
+    ),
+];
 
 /// The Vulkan **FlashAttention** family's `symbol → production wrapper` map —
 /// the FULL family: 6 sections resolving to 6 distinct wrappers, keyed as 12
