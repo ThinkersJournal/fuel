@@ -767,6 +767,9 @@ pub struct SessionState {
     pub(crate) id: SessionId,
     /// Just the GENERATED tail (excludes the prompt) — for reporting.
     pub(crate) new_tokens: Vec<u32>,
+    /// Leading tokens already resident in `cache` (restored from a saved state, row 132):
+    /// prefill feeds only `tokens[prefill_start..]`. `0` for an ordinary session.
+    pub(crate) prefill_start: usize,
 }
 
 /// One generated token's logprobs, under the model's own distribution (before temperature, filters
@@ -878,6 +881,7 @@ impl SessionState {
             last_logits: None,
             id,
             new_tokens: Vec::new(),
+            prefill_start: 0,
         })
     }
 
@@ -1227,6 +1231,84 @@ impl<'m, M: DecodeModel> SessionScheduler<'m, M> {
         Ok(id)
     }
 
+    /// Row 132: save session `id`'s KV as a [`DecodeState`] named `model_tag`. The session keeps
+    /// running. `Err` for an unknown session.
+    pub fn export_session_state(
+        &self,
+        id: SessionId,
+        model_tag: &str,
+    ) -> fuel::Result<DecodeState> {
+        let s = self.sessions.iter().find(|s| s.id == id).ok_or_else(|| {
+            Error::Msg(format!(
+                "SessionScheduler::export_session_state: unknown session {id:?}"
+            ))
+            .bt()
+        })?;
+        s.cache.export_state(model_tag, &self.device)
+    }
+
+    /// Row 132: admit a session whose first `state.position` tokens are already resident,
+    /// restored from a saved [`DecodeState`]. `tokens` is the whole sequence so far and must be
+    /// longer than `state.position`; prefill feeds only `tokens[state.position..]`. Capacity-gated
+    /// like [`add_session`](Self::add_session). Refuses, consuming no id and no blocks, a state
+    /// that names another model or does not fit, or that leaves no token to feed.
+    pub fn add_session_from_state(
+        &mut self,
+        state: &DecodeState,
+        model_tag: &str,
+        tokens: &[u32],
+        strategy: SamplingStrategy,
+        eos_ids: Option<Vec<u32>>,
+        max_new: usize,
+    ) -> fuel::Result<SessionId> {
+        let position = state.position;
+        if tokens.len() <= position {
+            return Err(Error::Msg(format!(
+                "SessionScheduler::add_session_from_state: {} tokens do not extend past the saved \
+                 position {position}; at least one token must be left to feed",
+                tokens.len()
+            ))
+            .bt());
+        }
+        let needed = self.kv_blocks_required(tokens.len(), max_new);
+        let free = self.kv_pool.free_blocks();
+        if needed > free {
+            return Err(Error::Msg(format!(
+                "SessionScheduler::add_session_from_state: KV capacity — session needs {needed} \
+                 blocks, {free} free"
+            ))
+            .bt());
+        }
+        let id = SessionId(self.next_id);
+        let dims = ModelDims::from_model(self.model)?;
+        let mut session = SessionState::new(
+            id,
+            dims,
+            tokens,
+            strategy,
+            eos_ids,
+            max_new,
+            &self.device,
+            self.dtype,
+        )?;
+        session
+            .cache
+            .restore_state(state, model_tag, &self.device)?;
+        session.prefill_start = position;
+        let handle = self.kv_pool.open();
+        if let Err(e) = self.kv_pool.append(handle, tokens.len() + max_new) {
+            self.kv_pool.discard(handle);
+            return Err(Error::Msg(format!(
+                "SessionScheduler::add_session_from_state: reserve failed: {e:?}"
+            ))
+            .bt());
+        }
+        self.kv_handles.insert(id, handle);
+        self.next_id += 1;
+        self.sessions.push(session);
+        Ok(id)
+    }
+
     /// [`add_session`](Self::add_session) with the full sampling controls (top_k, top_p, min_p,
     /// penalties; ROADMAP row 133). The session's penalties read its own token history (prompt plus
     /// generated) and its RNG is seeded from `params.seed`. Errors, admitting nothing, on invalid
@@ -1316,7 +1398,10 @@ impl<'m, M: DecodeModel> SessionScheduler<'m, M> {
             if self.sessions[idx].phase != SessionPhase::Prefill {
                 continue;
             }
-            let prompt = self.sessions[idx].tokens.clone();
+            let start = self.sessions[idx]
+                .prefill_start
+                .min(self.sessions[idx].tokens.len());
+            let prompt = self.sessions[idx].tokens[start..].to_vec();
             let advance = Self::forward_and_store(model, &mut self.sessions[idx], &prompt);
             if advance.is_ok() {
                 self.sessions[idx].phase = SessionPhase::Decode;
@@ -4348,6 +4433,142 @@ mod tests {
             .map(|(x, y)| (x - y).abs())
             .fold(0f32, f32::max);
         assert!(off > 100.0 * 1e-5, "control must be far off, was {off}");
+    }
+
+    /// Row 132 on the serial scheduler: saved after three new tokens, admitted into another
+    /// scheduler, the session holds the same K/V bytes as at the save and finishes the same
+    /// sequence as the uninterrupted one. A history-less session (last token only) is the
+    /// control: it must not finish the same sequence.
+    #[test]
+    fn a_serial_session_admitted_from_saved_state_continues_like_the_uninterrupted_one() {
+        let model = tiny_model(4242);
+        let prompt = [1u32, 2, 3];
+        let new = |m| {
+            SessionScheduler::new(
+                m,
+                Device::cpu(),
+                DType::F32,
+                SchedulePolicy::RoundRobin,
+                test_budget(),
+            )
+            .unwrap()
+        };
+        let mut full = new(&model);
+        full.add_session(&prompt, SamplingStrategy::Greedy, None, 8)
+            .unwrap();
+        let full_tokens = full.run_to_completion().unwrap()[0].1.clone();
+
+        let mut first = new(&model);
+        let a = first
+            .add_session(&prompt, SamplingStrategy::Greedy, None, 3)
+            .unwrap();
+        let head = first.run_to_completion().unwrap()[0].1.clone();
+        let bytes = first
+            .export_session_state(a, "tiny-4242")
+            .unwrap()
+            .to_bytes()
+            .unwrap();
+        drop(first);
+
+        let state = DecodeState::from_bytes(&bytes).unwrap();
+        let mut second = new(&model);
+        let b = second
+            .add_session_from_state(
+                &state,
+                "tiny-4242",
+                &head,
+                SamplingStrategy::Greedy,
+                None,
+                5,
+            )
+            .unwrap();
+        assert_eq!(
+            second.export_session_state(b, "tiny-4242").unwrap(),
+            state,
+            "the restored cache holds the saved bytes"
+        );
+        let out = second.run_to_completion().unwrap();
+        assert_eq!(
+            out[0].1, full_tokens,
+            "restored session must finish the same sequence"
+        );
+
+        // Logits are the discriminating oracle (token equality is too coarse on a tiny model):
+        // the next-token logits after `head`, from a full prefill, from the restored cache,
+        // and (control) from a session that saw only the last token.
+        let logits = |sched: &mut SessionScheduler<'_, LlamaModel>, id: SessionId| {
+            let idx = sched.sessions.iter().position(|s| s.id == id).unwrap();
+            let start = sched.sessions[idx].prefill_start;
+            let feed = sched.sessions[idx].tokens[start..].to_vec();
+            SessionScheduler::<LlamaModel>::forward_and_store(
+                &model,
+                &mut sched.sessions[idx],
+                &feed,
+            )
+            .unwrap();
+            sched.sessions[idx].last_logits.take().unwrap()
+        };
+        let mut whole = new(&model);
+        let w = whole
+            .add_session(&head, SamplingStrategy::Greedy, None, 5)
+            .unwrap();
+        let want = logits(&mut whole, w);
+        let mut restored = new(&model);
+        let r = restored
+            .add_session_from_state(
+                &state,
+                "tiny-4242",
+                &head,
+                SamplingStrategy::Greedy,
+                None,
+                5,
+            )
+            .unwrap();
+        let got = logits(&mut restored, r);
+        let mut blank = new(&model);
+        let d = blank
+            .add_session(&head[head.len() - 1..], SamplingStrategy::Greedy, None, 5)
+            .unwrap();
+        let off = logits(&mut blank, d);
+        let maxdiff = |x: &[f32], y: &[f32]| {
+            x.iter()
+                .zip(y)
+                .map(|(a, b)| (a - b).abs())
+                .fold(0f32, f32::max)
+        };
+        assert!(
+            maxdiff(&got, &want) < 1e-5,
+            "restored logits differ by {}",
+            maxdiff(&got, &want)
+        );
+        assert!(
+            maxdiff(&off, &want) > 100.0 * 1e-5,
+            "control must be far off, was {}",
+            maxdiff(&off, &want)
+        );
+
+        // Refusals consume nothing.
+        let mut third = new(&model);
+        let free = third.kv_free_blocks();
+        assert!(
+            third
+                .add_session_from_state(&state, "other", &head, SamplingStrategy::Greedy, None, 5)
+                .is_err()
+        );
+        assert!(
+            third
+                .add_session_from_state(
+                    &state,
+                    "tiny-4242",
+                    &head[..state.position],
+                    SamplingStrategy::Greedy,
+                    None,
+                    5
+                )
+                .is_err()
+        );
+        assert_eq!(third.kv_free_blocks(), free);
+        assert!(third.export_session_state(SessionId(99), "x").is_err());
     }
 
     /// A saved state that names another model, or leaves no token to feed, is refused
