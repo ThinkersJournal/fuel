@@ -530,6 +530,8 @@ LEAF        fuel-inference     depends    fuel-training      depends
 
 183. **Share weight storage on the CPU (opened 2026-12-10; IN PROGRESS: steps 1 and 2 DONE; owner Fuel 1; size M; row number PROVISIONAL).** A weight array the model already holds should be shared by the sessions that read it. Step 1: `InferenceContext` contexts on one CPU `Device` read one copy of each weight `Const`, each through its own copy-on-write handle (the per-device residency of row 172, now used on the CPU too; `FUEL_WEIGHT_RESIDENCY=0` turns it off). Step 2: on the CPU, a `Const` built by `NodeHandle::from_*` or `const_*_like` (`f32`, `f16`, `bf16`, `u32`, `u8`) from an array the caller still holds reads that array; an array handed over by value is copied. A device opts in through `DynBackendDevice::storage_from_shared_host_dyn`. Not covered yet: separate `Device::cpu()` values, `realize_many` and split realizes, and `Tensor` realize.
 
+184. **Find the cause of the `0xc0000409` aborts in two live Vulkan suites (opened 2026-12-12; NOT STARTED; owner Fuel 1; size S; PM asked for this row at the gate of fuel#804; row number PROVISIONAL).** On the Windows dev box (RTX 4070 laptop, under `scripts/gpu-run.ps1`), one run had `vulkan_arg_nan_vectors_live` and `vulkan_flash_attn_nan_rows_live` (`fuel-vulkan-dispatch`) abort with `0xc0000409`. Each then passed 3 of 3 direct runs, and a full `fuel-vulkan-dispatch` rerun passed. Cause unknown. First step: run the two binaries repeatedly with a backtrace and Vulkan validation on, and record how often it recurs.
+
 ### Adaptive runtime fusion (2026-06-20)
 
 A locked architectural decision set the destination for an **adaptive
