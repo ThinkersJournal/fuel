@@ -11,6 +11,10 @@
 //! Reuses `fuel_tensor::lazy::LayerWeights` for the standard fields and
 //! stores the per-head QK-norm gains in `Qwen3LayerExtras`.
 
+use crate::models::paged_step::{
+    HeldPagedGraph, PAGED_WRITE_SYM, PagedAdvance, PagedReservation, bind_pool_layer,
+    reserve_paged_slot_padded, reserve_paged_slots, upload_paged_token_data,
+};
 use fuel_ir::error::Result;
 use fuel_ir::{DType, Shape};
 use fuel_tensor::Device;
@@ -1040,245 +1044,6 @@ impl Qwen3StepPlaceholders {
     }
 }
 
-/// The held graph before its first token is bound.
-struct Qwen3HeldGraph {
-    graph: Arc<std::sync::RwLock<fuel_graph::Graph>>,
-    logits_node: fuel_graph::NodeId,
-    ph: Qwen3StepPlaceholders,
-    kv_nodes: Vec<(fuel_graph::NodeId, fuel_graph::NodeId)>,
-    cache: fuel_dispatch::pipelined::StorageCache,
-}
-
-impl Qwen3HeldGraph {
-    /// Bind the first token's data, realize and optimize ONCE, and hold the
-    /// result as a [`fuel_tensor::inference_context::PagedDecodeSession`].
-    fn realize_into_session(
-        self,
-        pool: &fuel_tensor::kv_block_pool_device::DeviceKvPool,
-        data: &fuel_tensor::inference_context::PagedDecodeTokenData,
-        linear: usize,
-        shape_key: u64,
-        max_blocks_cap: usize,
-    ) -> Result<(fuel_tensor::inference_context::PagedDecodeSession, Vec<f32>)> {
-        let write_sym = fuel_ir::SymId(0);
-        let offset_node = self.ph.offset.as_ref().map(|t| t.graph_tensor().id());
-        let nodes = self.ph.data_nodes();
-        let mut cache = self.cache;
-        bind_token_data(&mut cache, nodes, offset_node, data);
-        let mut sym_env = fuel_ir::SymEnv::new();
-        sym_env.bind(write_sym, linear)?;
-        let (effective_target, optimized, base_cache, logits) =
-            fuel_tensor::pipelined_bridge::prebuild_optimized_env_capturing_cache::<f32>(
-                &self.graph,
-                self.logits_node,
-                &pool.device().clone(),
-                cache,
-                &sym_env,
-            )?;
-        let g = pool.geometry();
-        let [token_ids, rope_cos, rope_sin, block_table, context_lens] = nodes;
-        let session = fuel_tensor::inference_context::PagedDecodeSession::new(
-            self.graph,
-            optimized,
-            effective_target,
-            self.logits_node,
-            token_ids,
-            rope_cos,
-            rope_sin,
-            block_table,
-            context_lens,
-            self.kv_nodes,
-            offset_node,
-            write_sym,
-            base_cache,
-            max_blocks_cap,
-            g.n_layers,
-            g.block_size,
-            pool.dtype(),
-            shape_key,
-            // Which POOL's block buffers the held cache bakes in: the rebind never
-            // re-binds them, so a same-geometry pool swap must invalidate the plan.
-            pool.alloc_id(),
-        );
-        Ok((session, logits))
-    }
-}
-
-/// Bind layer `li`'s pool K/V buffers to the two placeholders, returning their
-/// node ids. A layer with no pool buffer is a typed `Err`.
-fn bind_pool_layer(
-    who: &str,
-    pool: &fuel_tensor::kv_block_pool_device::DeviceKvPool,
-    li: usize,
-    k_ph: &Tensor,
-    v_ph: &Tensor,
-    cache: &mut fuel_dispatch::pipelined::StorageCache,
-) -> Result<(fuel_graph::NodeId, fuel_graph::NodeId)> {
-    let (Some(k_arc), Some(v_arc)) = (pool.k_pool(li), pool.v_pool(li)) else {
-        return Err(fuel_ir::error::Error::Msg(format!(
-            "{who}: no K/V pool buffer for layer {li}"
-        ))
-        .bt());
-    };
-    let (k_id, v_id) = (k_ph.graph_tensor().id(), v_ph.graph_tensor().id());
-    cache.insert(k_id, Arc::clone(k_arc));
-    cache.insert(v_id, Arc::clone(v_arc));
-    Ok((k_id, v_id))
-}
-
-/// Bind one token's data to the placeholder nodes
-/// (`[token_ids, rope_cos, rope_sin, block_table, context_lens]`, plus the
-/// offset carrier when the graph was built with one).
-fn bind_token_data(
-    cache: &mut fuel_dispatch::pipelined::StorageCache,
-    nodes: [fuel_graph::NodeId; 5],
-    offset_node: Option<fuel_graph::NodeId>,
-    data: &fuel_tensor::inference_context::PagedDecodeTokenData,
-) {
-    let [token_ids, rope_cos, rope_sin, block_table, context_lens] = nodes;
-    cache.insert(token_ids, Arc::clone(&data.token_ids));
-    cache.insert(rope_cos, Arc::clone(&data.rope_cos));
-    cache.insert(rope_sin, Arc::clone(&data.rope_sin));
-    cache.insert(block_table, Arc::clone(&data.block_table));
-    cache.insert(context_lens, Arc::clone(&data.context_lens));
-    if let (Some(node), Some(off)) = (offset_node, data.offset.as_ref()) {
-        cache.insert(node, Arc::clone(off));
-    }
-}
-
-/// What [`reserve_paged_slot_padded`] reserved for one plan-once step.
-struct Qwen3PagedAdvance {
-    /// The absolute position the new token lands at.
-    tok_pos: usize,
-    /// `phys * block_size + slot`: the flattened KV-write offset.
-    linear: usize,
-    /// The capacity-padded page table.
-    pt: fuel_tensor::kv_block_pool_device::PageTableHost,
-}
-
-/// What [`reserve_paged_slots`] reserved for one step.
-struct Qwen3PagedReservation {
-    positions: Vec<usize>,
-    writes: Vec<(fuel_kv_pool::PhysBlockId, usize)>,
-    pt: fuel_tensor::kv_block_pool_device::PageTableHost,
-}
-
-/// Reserve this step's KV slots: each session's position, the (block, slot)
-/// it will write, and the materialized page table. Capacity is verified
-/// BEFORE any session is mutated.
-fn reserve_paged_slots(
-    who: &str,
-    pool: &mut fuel_tensor::kv_block_pool_device::DeviceKvPool,
-    sessions: &[fuel_kv_pool::SessionHandle],
-) -> Result<Qwen3PagedReservation> {
-    let positions = paged_positions(who, pool, sessions)?;
-    let needed = paged_blocks_needed(who, pool, sessions, &positions)?;
-    check_paged_capacity(who, pool, needed)?;
-    let writes = claim_paged_writes(who, pool, sessions, &positions)?;
-    let pt = pool.materialize_block_table(sessions).map_err(|e| {
-        fuel_ir::error::Error::Msg(format!("{who}: block-table materialize failed: {e:?}")).bt()
-    })?;
-    Ok(Qwen3PagedReservation {
-        positions,
-        writes,
-        pt,
-    })
-}
-
-/// Reserve one plan-once step's KV slot for ONE session: the position, the
-/// flattened write offset and the capacity-padded page table. Same discipline as
-/// [`reserve_paged_slots`]: every rejection (unknown session, a cap too small to
-/// hold the token's block, a pool without the blocks it needs) happens BEFORE the
-/// session is advanced, so a failed step leaves the session where it was.
-fn reserve_paged_slot_padded(
-    who: &str,
-    pool: &mut fuel_tensor::kv_block_pool_device::DeviceKvPool,
-    session: fuel_kv_pool::SessionHandle,
-    max_blocks_cap: usize,
-) -> Result<Qwen3PagedAdvance> {
-    let sessions = [session];
-    let positions = paged_positions(who, pool, &sessions)?;
-    let tok_pos = positions[0];
-    let block_size = pool.geometry().block_size;
-    let blocks_after = (tok_pos + 1).div_ceil(block_size);
-    if blocks_after > max_blocks_cap {
-        return Err(fuel_ir::error::Error::Msg(format!(
-            "{who}: the session needs {blocks_after} blocks after this token but max_blocks_cap is {max_blocks_cap}"
-        ))
-        .bt());
-    }
-    let needed = paged_blocks_needed(who, pool, &sessions, &positions)?;
-    check_paged_capacity(who, pool, needed)?;
-    let writes = claim_paged_writes(who, pool, &sessions, &positions)?;
-    let (phys, slot) = writes[0];
-    let linear = phys as usize * block_size + slot;
-    let pt = pool
-        .materialize_block_table_padded(&sessions, max_blocks_cap)
-        .map_err(|e| {
-            fuel_ir::error::Error::Msg(format!(
-                "{who}: padded block-table materialize failed: {e:?}"
-            ))
-            .bt()
-        })?;
-    Ok(Qwen3PagedAdvance {
-        tok_pos,
-        linear,
-        pt,
-    })
-}
-
-/// Each session's current length (= the position the new token lands at).
-fn paged_positions(
-    who: &str,
-    pool: &fuel_tensor::kv_block_pool_device::DeviceKvPool,
-    sessions: &[fuel_kv_pool::SessionHandle],
-) -> Result<Vec<usize>> {
-    sessions
-        .iter()
-        .map(|&s| {
-            pool.core()
-                .filled_tokens(s)
-                .ok_or_else(|| fuel_ir::error::Error::Msg(format!("{who}: unknown session")).bt())
-        })
-        .collect()
-}
-
-/// Typed error unless the pool has `needed` free blocks.
-fn check_paged_capacity(
-    who: &str,
-    pool: &fuel_tensor::kv_block_pool_device::DeviceKvPool,
-    needed: usize,
-) -> Result<()> {
-    let free = pool.core().free_blocks();
-    if needed > free {
-        return Err(fuel_ir::error::Error::Msg(format!(
-            "{who}: batch needs {needed} blocks, {free} free"
-        ))
-        .bt());
-    }
-    Ok(())
-}
-
-/// Append one token to every session and return each row's write target.
-/// Mutates the pool: call only after the capacity check.
-fn claim_paged_writes(
-    who: &str,
-    pool: &mut fuel_tensor::kv_block_pool_device::DeviceKvPool,
-    sessions: &[fuel_kv_pool::SessionHandle],
-    positions: &[usize],
-) -> Result<Vec<(fuel_kv_pool::PhysBlockId, usize)>> {
-    let block_size = pool.geometry().block_size;
-    let mut writes = Vec::with_capacity(sessions.len());
-    for (&s, &pos_b) in sessions.iter().zip(positions) {
-        pool.core_mut().append(s, 1).map_err(|e| {
-            fuel_ir::error::Error::Msg(format!("{who}: block append failed: {e:?}")).bt()
-        })?;
-        let phys = pool.ensure_writable_block(s, pos_b / block_size)?;
-        writes.push((phys, pos_b % block_size));
-    }
-    Ok(writes)
-}
-
 /// One biased linear projection.
 fn paged_proj(
     w: &WeightStorage,
@@ -1289,34 +1054,6 @@ fn paged_proj(
 ) -> Result<Tensor> {
     w.apply_linear(x, in_features, out_features)?
         .add_optional_trailing_bias(bias)
-}
-
-/// Blocks the step must allocate: one per session at a block boundary, plus
-/// one per shared (refcount > 1) frontier block that copy-on-write will split.
-fn paged_blocks_needed(
-    who: &str,
-    pool: &fuel_tensor::kv_block_pool_device::DeviceKvPool,
-    sessions: &[fuel_kv_pool::SessionHandle],
-    positions: &[usize],
-) -> Result<usize> {
-    let block_size = pool.geometry().block_size;
-    let mut needed = 0usize;
-    for (&s, &pos_b) in sessions.iter().zip(positions) {
-        if pos_b % block_size == 0 {
-            needed += 1;
-            continue;
-        }
-        let frontier = pool
-            .core()
-            .resident_block(s, pos_b / block_size)
-            .ok_or_else(|| {
-                fuel_ir::error::Error::Msg(format!("{who}: frontier block not resident")).bt()
-            })?;
-        if pool.core().block_refcount(frontier) > 1 {
-            needed += 1;
-        }
-    }
-    Ok(needed)
 }
 
 impl Qwen3Model {
@@ -1505,28 +1242,12 @@ impl Qwen3Model {
         &self,
         dev: &fuel_tensor::Device,
         token: u32,
-        adv: &Qwen3PagedAdvance,
+        adv: &PagedAdvance,
         use_device_offset: bool,
     ) -> Result<fuel_tensor::inference_context::PagedDecodeTokenData> {
         let cfg = &self.config;
-        let upload = fuel_tensor::pipelined_bridge::upload_host_buffer_to_device;
-        let (cos, sin) =
-            fuel_graph::build_rope_tables(cfg.rope_theta, adv.tok_pos, 1, cfg.head_dim);
-        Ok(fuel_tensor::inference_context::PagedDecodeTokenData {
-            token_ids: upload(dev, fuel_ir::HostBuffer::U32(vec![token]))?,
-            rope_cos: upload(dev, fuel_ir::HostBuffer::F32(cos))?,
-            rope_sin: upload(dev, fuel_ir::HostBuffer::F32(sin))?,
-            block_table: upload(dev, fuel_ir::HostBuffer::U32(adv.pt.block_table.clone()))?,
-            context_lens: upload(dev, fuel_ir::HostBuffer::U32(adv.pt.context_lens.clone()))?,
-            offset: if use_device_offset {
-                Some(upload(
-                    dev,
-                    fuel_ir::HostBuffer::I64(vec![adv.linear as i64]),
-                )?)
-            } else {
-                None
-            },
-        })
+        let tables = fuel_graph::build_rope_tables(cfg.rope_theta, adv.tok_pos, 1, cfg.head_dim);
+        upload_paged_token_data(dev, token, tables, adv, use_device_offset)
     }
 
     /// Re-bind one token's data into a clone of the held session's cache and
@@ -1535,7 +1256,7 @@ impl Qwen3Model {
         &self,
         token: u32,
         pool: &fuel_tensor::kv_block_pool_device::DeviceKvPool,
-        adv: &Qwen3PagedAdvance,
+        adv: &PagedAdvance,
         held: &fuel_tensor::inference_context::PagedDecodeSession,
     ) -> Result<Vec<f32>> {
         let dev = pool.device().clone();
@@ -1659,19 +1380,20 @@ impl Qwen3Model {
         pool: &fuel_tensor::kv_block_pool_device::DeviceKvPool,
         max_blocks_cap: usize,
         use_device_offset: bool,
-    ) -> Result<Qwen3HeldGraph> {
+    ) -> Result<HeldPagedGraph> {
         let dev = pool.device().clone();
         let scale = (1.0_f64 / (self.config.head_dim as f64).sqrt()) as f32;
         let (token_ids, h) = self.embed_paged_placeholder(&dev, pool.dtype())?;
         let ph = self.paged_step_placeholders(&h, token_ids, max_blocks_cap, use_device_offset);
         let mut cache = fuel_dispatch::pipelined::StorageCache::new();
         let (h, kv_nodes) =
-            self.build_paged_layers(h, pool, &ph, (scale, fuel_ir::SymId(0)), &mut cache)?;
+            self.build_paged_layers(h, pool, &ph, (scale, PAGED_WRITE_SYM), &mut cache)?;
         let logits_root = self.paged_logits_root(&h)?;
-        Ok(Qwen3HeldGraph {
+        Ok(HeldPagedGraph {
             logits_node: logits_root.graph_tensor().id(),
             graph: logits_root.graph_tensor().graph().clone(),
-            ph,
+            data_nodes: ph.data_nodes(),
+            offset_node: ph.offset.as_ref().map(|t| t.graph_tensor().id()),
             kv_nodes,
             cache,
         })
@@ -1684,7 +1406,7 @@ impl Qwen3Model {
         &self,
         token: u32,
         pool: &fuel_tensor::kv_block_pool_device::DeviceKvPool,
-        adv: &Qwen3PagedAdvance,
+        adv: &PagedAdvance,
         max_blocks_cap: usize,
         decode_session: &mut Option<fuel_tensor::inference_context::PagedDecodeSession>,
     ) -> Result<Vec<f32>> {
@@ -1788,7 +1510,7 @@ impl Qwen3Model {
     }
 
     /// The step-wide bindings: per-row RoPE tables, page table, write targets.
-    fn build_paged_step(&self, h: &Tensor, rsv: Qwen3PagedReservation) -> Result<Qwen3PagedStep> {
+    fn build_paged_step(&self, h: &Tensor, rsv: PagedReservation) -> Result<Qwen3PagedStep> {
         let cfg = &self.config;
         let (rope_cos, rope_sin) =
             h.rope_tables_const_batched(cfg.rope_theta, &rsv.positions, cfg.head_dim);

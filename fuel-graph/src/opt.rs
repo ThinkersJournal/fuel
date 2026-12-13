@@ -6716,6 +6716,7 @@ mod lower_selected_tests {
                     softmax_scale: 0.5,
                     block_size: 2,
                     softcap: None,
+                    window: None,
                 },
             ),
             inputs: vec![q, kc, vc, bt, cl],

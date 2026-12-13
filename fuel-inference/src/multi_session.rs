@@ -672,6 +672,71 @@ impl PagedDecodeModel for fuel::lazy_quantized_qwen3::QuantizedQwen3Model {
     }
 }
 
+/// Laguna decodes one session per step: no batched contiguous arm.
+impl DecodeModel for fuel::lazy_laguna::LagunaModel {
+    fn n_layers(&self) -> usize {
+        self.config.num_hidden_layers
+    }
+    fn layer_state_specs(&self) -> Vec<LayerStateSpec> {
+        vec![
+            LayerStateSpec::KeyValue {
+                n_kv_heads: self.config.num_key_value_heads,
+                head_dim: self.config.head_dim,
+            };
+            self.config.num_hidden_layers
+        ]
+    }
+    fn forward_with_kv_context_persistent(
+        &self,
+        tokens: &[u32],
+        cache: &mut KvCache,
+        ctx: &mut InferenceContext,
+        session: &mut Option<DecodeSession>,
+    ) -> fuel::Result<Vec<f32>> {
+        fuel::lazy_laguna::LagunaModel::forward_with_kv_context_persistent(
+            self, tokens, cache, ctx, session,
+        )
+    }
+}
+
+impl PagedDecodeModel for fuel::lazy_laguna::LagunaModel {
+    fn forward_paged_step(
+        &self,
+        token: u32,
+        pool: &mut DeviceKvPool,
+        session: SessionHandle,
+    ) -> fuel::Result<Vec<f32>> {
+        fuel::lazy_laguna::LagunaModel::forward_paged_step(self, token, pool, session)
+    }
+    fn forward_paged_step_batched(
+        &self,
+        tokens: &[u32],
+        pool: &mut DeviceKvPool,
+        sessions: &[SessionHandle],
+    ) -> fuel::Result<Vec<Vec<f32>>> {
+        fuel::lazy_laguna::LagunaModel::forward_paged_step_batched(self, tokens, pool, sessions)
+    }
+    fn forward_paged_step_persistent(
+        &self,
+        token: u32,
+        pool: &mut DeviceKvPool,
+        session: SessionHandle,
+        max_blocks_cap: usize,
+        plan: PagedDecodePlan,
+        decode_session: &mut Option<PagedDecodeSession>,
+    ) -> fuel::Result<Vec<f32>> {
+        fuel::lazy_laguna::LagunaModel::forward_paged_step_persistent(
+            self,
+            token,
+            pool,
+            session,
+            max_blocks_cap,
+            plan,
+            decode_session,
+        )
+    }
+}
+
 /// Stable identity for one session within a [`SessionScheduler`]. Minted
 /// monotonically by `add_session`; used to correlate a session's output with
 /// its input across scheduling.

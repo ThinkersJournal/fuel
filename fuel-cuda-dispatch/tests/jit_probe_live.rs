@@ -42,7 +42,7 @@ fn rope_probe(
 ) -> (HostTensor, HostTensor, HostTensor, Vec<usize>) {
     use fuel_graph::build_rope_tables;
     let x_shape = vec![1usize, seq, head_dim];
-    let x_vals = fill_deterministic(seq * head_dim, 0x5EED_D07);
+    let x_vals = fill_deterministic(seq * head_dim, 0x05EE_DD07);
     let (cos, sin) = build_rope_tables(base, 0, seq, head_dim);
     let x = HostTensor {
         dtype: DType::F32,
@@ -239,6 +239,7 @@ fn paged_attn_decomposed_arm_placement_report_cuda() {
         softmax_scale: 1.0 / (D as f32).sqrt(),
         block_size: BLOCK_SIZE,
         softcap: None,
+        window: None,
     };
     let fused = g.push(Node {
         op: Op::Fused(FusedOps::PAGED_ATTN, params.clone()),

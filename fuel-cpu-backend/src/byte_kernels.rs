@@ -9170,7 +9170,8 @@ flash_attn_backward_half_wrapper!(
 // Output: [B, Hq, Sq, D] (same shape as q).
 //
 // Causal masking is implicit: query at position `q_pos = ctx_len - Sq + sq`
-// (absolute position in the sequence) admits keys at `kj <= q_pos`.
+// (absolute position in the sequence) admits keys at `kj <= q_pos`, and with a
+// window only those with `q_pos - kj < window`.
 
 /// PagedAttn for native arithmetic.
 macro_rules! paged_attn_native_kernel {
@@ -9193,6 +9194,7 @@ macro_rules! paged_attn_native_kernel {
             num_blocks: usize,
             softmax_scale: f32,
             softcap: Option<f32>,
+            window: Option<usize>,
         ) -> Result<()> {
             if hq % hkv != 0 || hkv == 0 || block_size == 0 {
                 return Err(Error::Msg(format!(
@@ -9264,14 +9266,20 @@ macro_rules! paged_attn_native_kernel {
                     let o_off = bi * o_b_stride + hi * o_h_stride;
                     let alibi_h: Option<$T> = alibi_view.map(|a| a[hi]);
                     for qi in 0..sq {
-                        let q_pos_abs = ctx_len + qi - sq;
+                        let q_pos_abs = (ctx_len + qi).checked_sub(sq).ok_or_else(|| {
+                            Error::Msg(format!(
+                                "{}: context_lens[{bi}]={ctx_len} is shorter than Sq={sq}",
+                                stringify!($name),
+                            ))
+                            .bt()
+                        })?;
                         // Build admissible scores over [0, ctx_len).
                         let mut scores = vec![$T_zero; ctx_len];
                         let mut admissible = vec![false; ctx_len];
                         let mut max_score: $T = <$T>::NEG_INFINITY;
                         for kj in 0..ctx_len {
-                            // Implicit causal mask.
-                            if kj > q_pos_abs {
+                            // Implicit causal mask, then the sliding window.
+                            if kj > q_pos_abs || window.is_some_and(|w| q_pos_abs - kj >= w) {
                                 continue;
                             }
                             let logical_block = kj / block_size;
@@ -9383,6 +9391,7 @@ macro_rules! paged_attn_half_kernel {
             num_blocks: usize,
             softmax_scale: f32,
             softcap: Option<f32>,
+            window: Option<usize>,
         ) -> Result<()> {
             if hq % hkv != 0 || hkv == 0 || block_size == 0 {
                 return Err(Error::Msg(format!("{}: contract violation", stringify!($name),)).bt());
@@ -9447,12 +9456,18 @@ macro_rules! paged_attn_half_kernel {
                     let o_off = bi * o_b_stride + hi * o_h_stride;
                     let alibi_h: Option<f32> = alibi_view.map(|a| a[hi].to_f32());
                     for qi in 0..sq {
-                        let q_pos_abs = ctx_len + qi - sq;
+                        let q_pos_abs = (ctx_len + qi).checked_sub(sq).ok_or_else(|| {
+                            Error::Msg(format!(
+                                "{}: context_lens[{bi}]={ctx_len} is shorter than Sq={sq}",
+                                stringify!($name),
+                            ))
+                            .bt()
+                        })?;
                         let mut scores = vec![0.0_f32; ctx_len];
                         let mut admissible = vec![false; ctx_len];
                         let mut max_score = f32::NEG_INFINITY;
                         for kj in 0..ctx_len {
-                            if kj > q_pos_abs {
+                            if kj > q_pos_abs || window.is_some_and(|w| q_pos_abs - kj >= w) {
                                 continue;
                             }
                             let logical_block = kj / block_size;

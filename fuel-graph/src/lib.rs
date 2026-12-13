@@ -4930,6 +4930,63 @@ impl NodeHandle {
         block_size: usize,
         softcap: Option<f32>,
     ) -> NodeHandle {
+        self.push_paged_attn(
+            k_cache,
+            v_cache,
+            block_table,
+            context_lens,
+            alibi_slopes,
+            softmax_scale,
+            block_size,
+            softcap,
+            None,
+        )
+    }
+
+    /// [`Self::paged_attn`] with a sliding window: each query sees its own
+    /// position and the `window - 1` keys before it.
+    ///
+    /// # Panics
+    ///
+    /// As [`Self::paged_attn`], and if `window` is zero.
+    pub fn paged_attn_windowed(
+        &self,
+        k_cache: &NodeHandle,
+        v_cache: &NodeHandle,
+        block_table: &NodeHandle,
+        context_lens: &NodeHandle,
+        alibi_slopes: Option<&NodeHandle>,
+        softmax_scale: f32,
+        block_size: usize,
+        softcap: Option<f32>,
+        window: usize,
+    ) -> NodeHandle {
+        assert!(window >= 1, "paged_attn: window must be ≥ 1");
+        self.push_paged_attn(
+            k_cache,
+            v_cache,
+            block_table,
+            context_lens,
+            alibi_slopes,
+            softmax_scale,
+            block_size,
+            softcap,
+            Some(window),
+        )
+    }
+
+    fn push_paged_attn(
+        &self,
+        k_cache: &NodeHandle,
+        v_cache: &NodeHandle,
+        block_table: &NodeHandle,
+        context_lens: &NodeHandle,
+        alibi_slopes: Option<&NodeHandle>,
+        softmax_scale: f32,
+        block_size: usize,
+        softcap: Option<f32>,
+        window: Option<usize>,
+    ) -> NodeHandle {
         let g = &self.graph;
         assert!(
             Arc::ptr_eq(g, &k_cache.graph),
@@ -5062,6 +5119,7 @@ impl NodeHandle {
                     softmax_scale,
                     block_size,
                     softcap,
+                    window,
                 },
             ),
             inputs,

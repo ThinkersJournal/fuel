@@ -78,3 +78,72 @@ fn lazy_paged_attn_decode_round_trip() {
         );
     }
 }
+
+/// A windowed decode step equals softmax attention over the last `window`
+/// keys only, computed here by hand, for two rows with different lengths and
+/// shared key/value heads.
+#[test]
+fn windowed_paged_attn_attends_only_the_last_window_keys() {
+    let (b, hq, hkv, d, block_size, max_blk) = (2usize, 4usize, 2usize, 3usize, 4usize, 2usize);
+    let num_blocks = 4;
+    let lens = [7usize, 3];
+    let table: [u32; 4] = [3, 0, 2, 1];
+    let q_data = rand_f32(&[b, hq, 1, d], 4);
+    let kc_data = rand_f32(&[num_blocks, block_size, hkv, d], 5);
+    let vc_data = rand_f32(&[num_blocks, block_size, hkv, d], 6);
+    let cpu = fuel_tensor::Device::cpu();
+    let q = Tensor::from_f32(q_data.clone(), Shape::from_dims(&[b, hq, 1, d]), &cpu).unwrap();
+    let pool = Shape::from_dims(&[num_blocks, block_size, hkv, d]);
+    let kc = q.const_f32_like(kc_data.clone(), pool.clone()).unwrap();
+    let vc = q.const_f32_like(vc_data.clone(), pool).unwrap();
+    let bt = q
+        .const_u32_like(table.to_vec(), Shape::from_dims(&[b, max_blk]))
+        .unwrap();
+    let cl = q
+        .const_u32_like(vec![lens[0] as u32, lens[1] as u32], Shape::from_dims(&[b]))
+        .unwrap();
+    let scale = 1.5_f32;
+
+    for window in [1usize, 2, 5, 100] {
+        let got = q
+            .paged_attn_windowed(&kc, &vc, &bt, &cl, None, scale, block_size, None, window)
+            .unwrap()
+            .realize_f32();
+        for bi in 0..b {
+            for h in 0..hq {
+                let kv_h = h / (hq / hkv);
+                let row = &q_data[(bi * hq + h) * d..][..d];
+                let at = |pos: usize| {
+                    let block = table[bi * max_blk + pos / block_size] as usize;
+                    ((block * block_size + pos % block_size) * hkv + kv_h) * d
+                };
+                let visible = lens[bi].saturating_sub(window)..lens[bi];
+                let weights: Vec<f32> = visible
+                    .clone()
+                    .map(|p| {
+                        let k = &kc_data[at(p)..][..d];
+                        (scale * row.iter().zip(k).map(|(x, y)| x * y).sum::<f32>()).exp()
+                    })
+                    .collect();
+                let total: f32 = weights.iter().sum();
+                for c in 0..d {
+                    let want: f32 = visible
+                        .clone()
+                        .zip(&weights)
+                        .map(|(p, w)| w / total * vc_data[at(p) + c])
+                        .sum();
+                    let have = got[(bi * hq + h) * d + c];
+                    assert!(
+                        (have - want).abs() < 1e-5,
+                        "window={window} row={bi} head={h} [{c}]: {have} vs {want}"
+                    );
+                }
+            }
+        }
+    }
+    assert!(
+        q.paged_attn_windowed(&kc, &vc, &bt, &cl, None, scale, block_size, None, 0)
+            .is_err(),
+        "a zero window is refused"
+    );
+}

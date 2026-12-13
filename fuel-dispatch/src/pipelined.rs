@@ -5555,6 +5555,7 @@ fn op_to_op_params(
                 softmax_scale,
                 block_size,
                 softcap,
+                window,
             },
         ) => {
             // Inputs[0]=q [B,Hq,Sq,D], inputs[1]=k_cache [num_blocks,
@@ -5613,6 +5614,7 @@ fn op_to_op_params(
                 num_blocks: kc_dims[0],
                 softmax_scale: *softmax_scale,
                 softcap: *softcap,
+                window: *window,
             }
         }
         // Phase 7.6 step 5 (final): legacy `Op::FlashAttn` arm dropped.
@@ -13296,6 +13298,7 @@ mod tests {
                         softmax_scale: 1.0,
                         block_size: 2,
                         softcap: None,
+                        window: None,
                     },
                 ),
                 inputs: vec![q, kc, vc, bt, cl],
@@ -13331,6 +13334,120 @@ mod tests {
             r[1],
             10.0 * expected_p1
         );
+    }
+
+    /// The portable recipe (what a backend with no paged kernel runs) agrees
+    /// with the CPU kernel when a batch row has several queries: each query
+    /// sees only the keys at or before its own position.
+    #[test]
+    fn paged_attn_recipe_matches_the_cpu_kernel_with_several_queries() {
+        let (fused, lowered) = paged_fused_and_lowered(3, None);
+        assert_close(&fused, &lowered, "no window");
+    }
+
+    /// The same agreement under a sliding window, with one query and several,
+    /// and the window changes the answer.
+    #[test]
+    fn paged_attn_recipe_matches_the_cpu_kernel_under_a_window() {
+        for sq in [1, 3] {
+            let (dense, _) = paged_fused_and_lowered(sq, None);
+            for w in [1, 2, 4] {
+                let (fused, lowered) = paged_fused_and_lowered(sq, Some(w));
+                assert_close(&fused, &lowered, &format!("sq={sq} window={w}"));
+                assert!(
+                    fused.iter().zip(&dense).any(|(a, b)| (a - b).abs() > 1e-3),
+                    "sq={sq} window={w} did not change the output",
+                );
+            }
+        }
+    }
+
+    fn assert_close(kernel: &[f32], recipe: &[f32], what: &str) {
+        assert_eq!(kernel.len(), recipe.len());
+        for (i, (a, b)) in kernel.iter().zip(recipe).enumerate() {
+            assert!((a - b).abs() < 1e-5, "{what} [{i}]: kernel {a} recipe {b}");
+        }
+    }
+
+    /// `[1, 1, sq, 2]` paged attention over five cached keys, realized once
+    /// through the fused CPU kernel and once through its decomposition.
+    fn paged_fused_and_lowered(sq: usize, window: Option<usize>) -> (Vec<f32>, Vec<f32>) {
+        use fuel_graph::registry::{FusedOpParams, FusedOps, paged_attn};
+        let params = FusedOpParams::PagedAttn {
+            softmax_scale: 1.0,
+            block_size: 2,
+            softcap: None,
+            window,
+        };
+        let run = |lower: bool| -> Vec<f32> {
+            let graph = Arc::new(RwLock::new(Graph::new()));
+            let mut inputs = StorageCache::new();
+            let root = {
+                let mut g = graph.write().unwrap();
+                let mut leaf = |dims: &[usize], storage: fuel_memory::Storage, dtype: DType| {
+                    let id = g.push(Node {
+                        op: Op::Const,
+                        inputs: vec![],
+                        shape: Shape::from_dims(dims),
+                        dtype,
+                    });
+                    inputs.insert(id, Arc::new(RwLock::new(storage)));
+                    id
+                };
+                let f32s = |n: usize, k: f32| -> Vec<f32> {
+                    (0..n).map(|i| ((i as f32) * k).sin()).collect()
+                };
+                let u32s = |v: &[u32]| {
+                    fuel_memory::Storage::new(
+                        fuel_memory::BackendStorage::Cpu(
+                            fuel_cpu_backend::CpuStorageBytes::from_slice(v),
+                        ),
+                        DType::U32,
+                    )
+                };
+                let q = leaf(
+                    &[1, 1, sq, 2],
+                    fuel_memory::from_slice_cpu(&f32s(sq * 2, 0.7)),
+                    DType::F32,
+                );
+                let kc = leaf(
+                    &[3, 2, 1, 2],
+                    fuel_memory::from_slice_cpu(&f32s(12, 1.3)),
+                    DType::F32,
+                );
+                let vc = leaf(
+                    &[3, 2, 1, 2],
+                    fuel_memory::from_slice_cpu(&f32s(12, 2.1)),
+                    DType::F32,
+                );
+                let bt = leaf(&[1, 3], u32s(&[2, 0, 1]), DType::U32);
+                let cl = leaf(&[1], u32s(&[5]), DType::U32);
+                let op = g.push(Node {
+                    op: Op::Fused(FusedOps::PAGED_ATTN, params.clone()),
+                    inputs: vec![q, kc, vc, bt, cl],
+                    shape: Shape::from_dims(&[1, 1, sq, 2]),
+                    dtype: DType::F32,
+                });
+                if lower {
+                    let root = paged_attn::decompose(&mut g, op, &params);
+                    assert_ne!(root, op, "the recipe lowers");
+                    for i in 0..g.len() {
+                        g.set_target_backend(NodeId(i), BackendId::Cpu);
+                    }
+                    root
+                } else {
+                    g.set_target_backend(op, BackendId::Cpu);
+                    op
+                }
+            };
+            let (out, _) = PipelinedExecutor::realize(graph, root, inputs).expect("realize");
+            let guard = out.read().unwrap();
+            let fuel_memory::BackendStorage::Cpu(c) = &guard.inner else {
+                panic!("expected Cpu storage");
+            };
+            c.as_slice::<f32>().unwrap().to_vec()
+        };
+        (run(false), run(true))
     }
 
     /// E2E: PagedAttn BF16 — same single-row test, tolerant.
@@ -13403,6 +13520,7 @@ mod tests {
                         softmax_scale: 1.0,
                         block_size: 2,
                         softcap: None,
+                        window: None,
                     },
                 ),
                 inputs: vec![q, kc, vc, bt, cl],

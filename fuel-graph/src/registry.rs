@@ -282,6 +282,9 @@ pub enum FusedOpParams {
         softmax_scale: f32,
         block_size: usize,
         softcap: Option<f32>,
+        /// Sliding window: a query sees its own position and the
+        /// `window - 1` keys before it. `None` sees every earlier key.
+        window: Option<usize>,
     },
     /// QMatMul — quantized matrix multiply `C = A @ dequant(W_Q)`.
     /// Two inputs `[a, w_q_bytes]`. The U32-typed w_q_bytes carries
@@ -636,13 +639,17 @@ impl FusedOpParams {
                 softmax_scale,
                 block_size,
                 softcap,
+                window,
             } => FusedOpParamsKey {
                 tag: 13,
                 bits: vec![
                     softmax_scale.to_bits() as u64,
                     softcap.map(|s| s.to_bits() as u64).unwrap_or(u64::MAX),
                 ],
-                ints: vec![*block_size as i64],
+                ints: vec![
+                    *block_size as i64,
+                    window.map(|w| w as i64).unwrap_or(i64::MIN),
+                ],
             },
             FusedOpParams::QMatMul { quant_type, k, n } => FusedOpParamsKey {
                 tag: 14,

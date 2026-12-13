@@ -264,6 +264,7 @@ pub fn recipe_for(graph: &Graph, id: NodeId, params: &FusedOpParams) -> Option<P
         softmax_scale,
         block_size,
         softcap,
+        window,
     } = params
     else {
         return None;
@@ -289,6 +290,7 @@ pub fn recipe_for(graph: &Graph, id: NodeId, params: &FusedOpParams) -> Option<P
         *block_size,
         *softmax_scale,
         *softcap,
+        *window,
         n.inputs.len() == 6,
     ))
 }
@@ -303,6 +305,7 @@ fn recipe(
     block_size: usize,
     scale: f32,
     softcap: Option<f32>,
+    window: Option<usize>,
     has_alibi: bool,
 ) -> PatternNode {
     let kv_len = max_blk * block_size;
@@ -327,20 +330,48 @@ fn recipe(
         scaled = r_op(OpTag::Add, OpAttrs::default(), vec![scaled, bias]);
     }
 
-    // --- 3. variable-length mask: -inf where key_pos ≥ context_len ---
+    // --- 3. position mask: -inf where the key is after the query or
+    //        outside its window. Query `i` sits at
+    //        `context_len - Sq + i`, so with one query this is
+    //        `key_pos ≥ context_len`. ---
     let pos = r_op(OpTag::Iota, r_shape(&[kv_len]), vec![]);
     let pos_re = r_op(OpTag::Reshape, r_shape(&[1, 1, 1, kv_len]), vec![pos]);
     let pos_bc = r_op(OpTag::BroadcastTo, r_shape(scores_shape), vec![pos_re]);
     let cl_f = r_op(OpTag::Cast, cast_f32_attr(), vec![r_bind(4)]);
     let cl_re = r_op(OpTag::Reshape, r_shape(&[b, 1, 1, 1]), vec![cl_f]);
     let cl_bc = r_op(OpTag::BroadcastTo, r_shape(scores_shape), vec![cl_re]);
-    let mask = r_op(OpTag::Ge, OpAttrs::default(), vec![pos_bc, cl_bc]);
-    // Dtype-polymorphic -inf fill: emit resolves the Scalar to operand[0]'s dtype.
-    let masked = r_op(
-        OpTag::MaskedFill,
-        r_scalar(f32::NEG_INFINITY as f64),
-        vec![scaled, mask],
+    // `context_len + i`, the query's position plus `Sq`.
+    let query_end = if sq == 1 {
+        cl_bc
+    } else {
+        let i = r_op(OpTag::Iota, r_shape(&[sq]), vec![]);
+        let i_re = r_op(OpTag::Reshape, r_shape(&[1, 1, sq, 1]), vec![i]);
+        let i_bc = r_op(OpTag::BroadcastTo, r_shape(scores_shape), vec![i_re]);
+        r_op(OpTag::Add, OpAttrs::default(), vec![cl_bc, i_bc])
+    };
+    let after_key = if sq == 1 {
+        pos_bc.clone()
+    } else {
+        r_op(
+            OpTag::AddScalar,
+            r_scalar((sq - 1) as f64),
+            vec![pos_bc.clone()],
+        )
+    };
+    let future = r_op(
+        OpTag::Ge,
+        OpAttrs::default(),
+        vec![after_key, query_end.clone()],
     );
+    // Dtype-polymorphic -inf fill: emit resolves the Scalar to operand[0]'s dtype.
+    let neg_inf = || r_scalar(f32::NEG_INFINITY as f64);
+    let mut masked = r_op(OpTag::MaskedFill, neg_inf(), vec![scaled, future]);
+    if let Some(w) = window {
+        // Too old: key_pos + window ≤ context_len - Sq + i.
+        let reach = r_op(OpTag::AddScalar, r_scalar((w + sq) as f64), vec![pos_bc]);
+        let old = r_op(OpTag::Ge, OpAttrs::default(), vec![query_end, reach]);
+        masked = r_op(OpTag::MaskedFill, neg_inf(), vec![masked, old]);
+    }
 
     // --- 4. probs = softmax(masked) carried as a nested Op::Fused node; out = probs · v ---
     let probs = r_op(OpTag::Fused, fused_softmax_attr(), vec![masked]);
@@ -440,6 +471,7 @@ mod tests {
                 softmax_scale,
                 block_size,
                 softcap,
+                window: None,
             } => (*softmax_scale, *block_size, *softcap),
             _ => return id,
         };
@@ -711,6 +743,7 @@ mod tests {
                     softmax_scale: scale,
                     block_size,
                     softcap,
+                    window: None,
                 },
             ),
             inputs,
@@ -726,13 +759,16 @@ mod tests {
     /// equals the imperative `Scalar::F32(-inf)` only at F32).
     #[test]
     fn paged_attn_recipe_decompose_matches_frozen_legacy_for_every_config() {
-        // b=1, sq=3, d=2, block_size=2, max_blk=2 → kv_len=4 (≠ sq).
+        // b=1, sq=1, d=2, block_size=2, max_blk=2 → kv_len=4 (≠ sq). The
+        // frozen body masks no future keys, so the two agree at one query
+        // only; several queries are checked numerically against the CPU
+        // kernel in fuel-dispatch.
         for softcap in [None, Some(30.0f32)] {
             for has_alibi in [false, true] {
                 for (hq, hkv) in [(2usize, 2usize), (4usize, 2usize)] {
                     let mut g = Graph::new();
                     let fused = paged_node(
-                        &mut g, 1, hq, hkv, 3, 2, /*num_blocks*/ 4, /*block_size*/ 2,
+                        &mut g, 1, hq, hkv, 1, 2, /*num_blocks*/ 4, /*block_size*/ 2,
                         /*max_blk*/ 2, /*scale*/ 0.5, softcap, has_alibi,
                     );
                     let out_shape = g.node(fused).shape.clone();
@@ -798,6 +834,7 @@ mod tests {
             softmax_scale: 0.5,
             block_size: 2,
             softcap: None,
+            window: None,
         };
 
         let before = g.len();

@@ -1558,6 +1558,7 @@ fuel-transformers/src/models/lazy_laguna.rs	not-traced	candle-transformers/src/m
 fuel-transformers/src/models/lazy_laguna_decode.rs	not-traced		lives in a directory that mirrors candle-transformers/src/models/; no same-name file; not judged
 fuel-transformers/src/models/lazy_laguna_gguf.rs	not-traced		lives in a directory that mirrors candle-transformers/src/models/; no same-name file; not judged
 fuel-transformers/src/models/lazy_laguna_goldens.rs	not-traced		lives in a directory that mirrors candle-transformers/src/models/; no same-name file; not judged
+fuel-transformers/src/models/lazy_laguna_paged.rs	not-traced		lives in a directory that mirrors candle-transformers/src/models/; no same-name file; not judged
 fuel-transformers/src/models/lazy_lfm2.rs	not-traced	candle-transformers/src/models/granite.rs	20 of 646 lines also appear in candle (mostly candle-transformers/src/models/granite.rs); not judged
 fuel-transformers/src/models/lazy_llama2c.rs	not-traced		lives in a directory that mirrors candle-transformers/src/models/; no same-name file; not judged
 fuel-transformers/src/models/lazy_llama_full.rs	not-traced	candle-transformers/src/models/llama.rs	44 of 787 lines also appear in candle (mostly candle-transformers/src/models/llama.rs); not judged
@@ -1667,6 +1668,7 @@ fuel-transformers/src/models/lazy_yolov3.rs	not-traced		lives in a directory tha
 fuel-transformers/src/models/lazy_yolov8.rs	not-traced		lives in a directory that mirrors candle-transformers/src/models/; no same-name file; not judged
 fuel-transformers/src/models/lazy_z_image.rs	not-traced	candle-transformers/src/models/z_image/transformer.rs	125 of 1206 lines also appear in candle (mostly candle-transformers/src/models/z_image/transformer.rs); not judged
 fuel-transformers/src/models/mod.rs	not-traced		lives in a directory that mirrors candle-transformers/src/models/; no same-name file; not judged
+fuel-transformers/src/models/paged_step.rs	not-traced		lives in a directory that mirrors candle-transformers/src/models/; no same-name file; not judged
 fuel-transformers/src/models/rope_yarn.rs	not-traced		lives in a directory that mirrors candle-transformers/src/models/; no same-name file; not judged
 fuel-transformers/src/object_detection.rs	candle	candle-transformers/src/object_detection.rs	rename/copy 98%; 98% of 57 lines verbatim
 fuel-transformers/src/pipelines/mod.rs	candle-modified	candle-transformers/src/pipelines/mod.rs	rename/copy 35%; 0% of 1 lines verbatim

@@ -3,6 +3,13 @@ This documents the main changes to the `fuel` workspace.
 
 > **0.42.0 is not a `main` version.** It is reserved for a seam-only crates.io release (`fuel-kernel-seam-types` and `fuel-kernel-seam` on `unpopped-vocab` ^0.43.2) cut from the branch `seam-vocab-043`. Versions on `main` go 0.41.x, then 0.43.0 (the vocabulary bump); do not stamp 0.42.0 on `main`.
 
+## v0.93.0 - 2026-12-13 (PM-allocated; BREAKING: PagedAttn gains a window (rows 178-180); written by pm-assist from the PR body)
+
+- **Breaking:** `FusedOpParams::PagedAttn` and `OpParams::PagedAttn` gain a `window` field. New `paged_attn_windowed`.
+- **Fix:** the portable paged-attention decomposition, with several queries per row, now masks keys after each query, as the CPU kernel does. Before, it masked only keys past `context_len`.
+- `LagunaModel` paged decode with a sliding window; the Laguna GGUF loader reads tensors from the file instead of the mapping.
+- Not run on CUDA or Vulkan; no real-weight Laguna run.
+
 ## v0.92.0 - 2026-12-12 (PM-allocated; BREAKING: LagunaWeights gains a public field (rows 132, 180); written by pm-assist from the PR body)
 
 - **Breaking:** `LagunaWeights` gains the public field `instance`. Also adds `RopePlan::from_frequencies` and `RopeVariant`.

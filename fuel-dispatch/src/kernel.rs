@@ -398,6 +398,8 @@ pub enum OpParams {
         num_blocks: usize,
         softmax_scale: f32,
         softcap: Option<f32>,
+        /// Sliding window in keys, the query's own included.
+        window: Option<usize>,
     },
 
     /// Slice along a single dim with explicit start/end/step. The
