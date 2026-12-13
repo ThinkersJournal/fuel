@@ -1,7 +1,10 @@
 # Laguna expert stacks without an owned copy (row 181, step 1)
 
-2026-12-13. Built as described, checked on tiny files only; the real-weight memory figure in
-"Check" is not measured yet.
+2026-12-13. Built as described. Measured the same day on XS Q4_K_M (64 GiB Windows box,
+release, one 5-token forward, 313c2cc9 against 7a64c7a4): peak private memory 20.3 GB against
+2.5 GB, peak working set 20.2 GB against 4.2 GB, load 90.8 s against 6.5 s, the same top-5
+logits. The forward was slower, 3.8 s against 7.3 s; first-touch page reads are the likely
+cause, not isolated, and later forwards were not timed.
 
 ## Problem
 
