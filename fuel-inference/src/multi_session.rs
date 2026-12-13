@@ -596,6 +596,16 @@ impl PagedDecodeModel for fuel::lazy_quantized_llama::QuantizedLlama3Model {
 /// Dense configs only (a windowed config is a typed `Err`, GAP-377); the plan-once
 /// entry holds a `PagedDecodeSession` like `LlamaModel`'s.
 impl PagedDecodeModel for fuel::lazy_qwen3::Qwen3Model {
+    fn forward_paged_prefill(
+        &self,
+        tokens: &[u32],
+        pool: &mut DeviceKvPool,
+        session: SessionHandle,
+    ) -> Option<fuel::Result<Vec<f32>>> {
+        Some(fuel::lazy_qwen3::Qwen3Model::forward_paged_prefill(
+            self, tokens, pool, session,
+        ))
+    }
     fn forward_paged_step(
         &self,
         token: u32,
@@ -635,6 +645,14 @@ impl PagedDecodeModel for fuel::lazy_qwen3::Qwen3Model {
 
 /// `QuantizedQwen3Model` delegates the paged surface to its inner `Qwen3Model`.
 impl PagedDecodeModel for fuel::lazy_quantized_qwen3::QuantizedQwen3Model {
+    fn forward_paged_prefill(
+        &self,
+        tokens: &[u32],
+        pool: &mut DeviceKvPool,
+        session: SessionHandle,
+    ) -> Option<fuel::Result<Vec<f32>>> {
+        PagedDecodeModel::forward_paged_prefill(self.inner(), tokens, pool, session)
+    }
     fn forward_paged_step(
         &self,
         token: u32,
@@ -2037,7 +2055,8 @@ impl<'m, M: PagedDecodeModel> PagedSessionScheduler<'m, M> {
     }
 
     /// Feed prompts `tokens` at a time in one model pass each, on models with a
-    /// batched prefill ([`PagedDecodeModel::forward_paged_prefill`]); others keep
+    /// batched prefill ([`PagedDecodeModel::forward_paged_prefill`]: the Llama and
+    /// Qwen3 families); others keep
     /// one token per pass. Off by default (0 or 1): its speed is not measured.
     /// Each batched pass builds and optimizes its own graph.
     pub fn set_prefill_chunk(&mut self, tokens: usize) {
@@ -4290,6 +4309,36 @@ mod tests {
                 assert!(logits_maxdiff(&got, &want) < 1e-5, "chunk {chunk}");
             }
         }
+        assert!(run(0, 1).1, "token-by-token prefill holds a plan");
+        assert!(!run(16, 1).1, "the batched route was not taken");
+    }
+
+    /// Row 174(a): the Qwen3 family takes the batched route through the
+    /// scheduler and leaves the same logits as one token per pass.
+    #[test]
+    fn chunked_prefill_reaches_qwen3_and_matches_token_by_token() {
+        let model = qwen3_tiny_model(4242);
+        let prompt: Vec<u32> = (1..=9).collect();
+        let run = |chunk: usize, max_new: usize| {
+            let mut s =
+                PagedSessionScheduler::new(&model, paged_budget(), DType::F32, &Device::cpu())
+                    .unwrap();
+            s.set_prefill_chunk(chunk);
+            let id = s
+                .add_session(&prompt, SamplingStrategy::Greedy, None, max_new)
+                .unwrap();
+            s.capture_logits(id).unwrap();
+            s.step();
+            let held_plan = s.session_realize_count(id).is_some();
+            s.run_to_completion();
+            (s.take_captured_logits(id).unwrap(), held_plan)
+        };
+        let (want, _) = run(0, 4);
+        let (got, _) = run(16, 4);
+        assert_eq!((want.len(), got.len()), (4, 4));
+        assert!(logits_maxdiff(&got, &want) < 1e-5);
+        // With one new token there is no decode step, so only token-by-token
+        // prefill has built a held plan.
         assert!(run(0, 1).1, "token-by-token prefill holds a plan");
         assert!(!run(16, 1).1, "the batched route was not taken");
     }

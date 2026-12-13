@@ -251,6 +251,11 @@ impl HeldPagedGraph {
         }
         let mut sym_env = fuel_ir::SymEnv::new();
         sym_env.bind(PAGED_WRITE_SYM, linear)?;
+        let cache = fuel_tensor::inference_context::seed_resident_weights(
+            pool.device(),
+            &self.graph,
+            cache,
+        )?;
         let (effective_target, optimized, base_cache, logits) =
             fuel_tensor::pipelined_bridge::prebuild_optimized_env_capturing_cache::<f32>(
                 &self.graph,
