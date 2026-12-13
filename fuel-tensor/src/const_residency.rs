@@ -6,7 +6,8 @@
 //! is a new node with a new `NodeId` and a `NodeId`-keyed cache can never hit. What does not change is
 //! the shared host `Arc<[T]>` the weight was built from; `fuel_graph::ConstOrigin` records its identity
 //! and this registry keys the uploaded device storage by it. One registry belongs to one
-//! [`Device`](crate::Device) (every clone of it shares the registry), so a consumer that makes a new
+//! [`Device`](crate::Device) (every clone of it shares the registry; every live `Device::cpu()` value
+//! shares one, see [`DeviceWeights::for_cpu`]), so a consumer that makes a new
 //! `InferenceContext` per sequence still finds the model already resident.
 //!
 //! Soundness: an entry keeps a strong pin on the source array, so the array's address cannot be
@@ -23,10 +24,10 @@
 //! Lifetime: an entry whose source array nothing else holds (the model was dropped) is evicted by
 //! [`WeightResidency::sweep_orphans`], which runs at the start of every seeding, so a model swap does
 //! not grow the registry. [`Device::clear_weight_residency`](crate::Device::clear_weight_residency)
-//! drops everything at once, and dropping the last clone of the `Device` drops the registry.
+//! drops everything at once, and dropping the last `Device` that shares a registry drops it.
 
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex, RwLock};
+use std::sync::{Arc, Mutex, RwLock, Weak};
 
 use fuel_graph::{ConstOrigin, ConstOriginKey};
 use fuel_ir::Result;
@@ -207,6 +208,19 @@ pub(crate) struct DeviceWeights(pub(crate) Mutex<WeightResidency<Arc<RwLock<Stor
 impl DeviceWeights {
     pub(crate) fn new() -> Self {
         Self(Mutex::new(WeightResidency::new()))
+    }
+
+    /// The registry every live `Device::cpu()` shares: the CPU is one memory, so two CPU device
+    /// values must not each keep a copy of a weight. Only a `Weak` is held here, so the registry and
+    /// its pins go when the last CPU device that uses it is dropped.
+    pub(crate) fn for_cpu() -> Arc<Self> {
+        static CPU: Mutex<Weak<DeviceWeights>> = Mutex::new(Weak::new());
+        let mut slot = CPU.lock().unwrap_or_else(|p| p.into_inner());
+        slot.upgrade().unwrap_or_else(|| {
+            let weights = Arc::new(Self::new());
+            *slot = Arc::downgrade(&weights);
+            weights
+        })
     }
 }
 

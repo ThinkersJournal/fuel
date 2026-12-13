@@ -3169,7 +3169,7 @@ mod tests {
     #[test]
     #[allow(unreachable_patterns)] // only `Cpu` exists at default features
     fn two_cpu_contexts_share_one_copy_of_a_weight() {
-        let dev = Device::cpu();
+        let dev = Device::cpu_private();
         let w: Arc<[f32]> = vec![1.0, 2.0, 3.0].into();
         let first = seeded_cpu_weight(&dev, &w);
         let second = seeded_cpu_weight(&dev, &w);
@@ -3198,10 +3198,23 @@ mod tests {
         assert_eq!(read(&seeded_cpu_weight(&dev, &w)), vec![1.0, 2.0, 3.0]);
     }
 
+    /// Two separately made CPU device values share one registry, so a weight is kept once.
+    #[test]
+    fn two_cpu_device_values_share_one_registry() {
+        let (a, b) = (Device::cpu(), Device::cpu());
+        assert!(Arc::ptr_eq(&a.weights, &b.weights));
+        let w: Arc<[f32]> = vec![1.0, 2.0, 3.0].into();
+        let first = seeded_cpu_weight(&a, &w);
+        let hits = b.weight_residency_stats().hits;
+        let second = seeded_cpu_weight(&b, &w);
+        assert!(b.weight_residency_stats().hits > hits);
+        assert_eq!(cpu_data_ptr(&first), cpu_data_ptr(&second));
+    }
+
     /// Sibling control: equal bytes in two source arrays are two weights, never one.
     #[test]
     fn two_cpu_weights_with_equal_bytes_are_not_shared() {
-        let dev = Device::cpu();
+        let dev = Device::cpu_private();
         let a: Arc<[f32]> = vec![1.0, 2.0, 3.0].into();
         let b: Arc<[f32]> = vec![1.0, 2.0, 3.0].into();
         let first = seeded_cpu_weight(&dev, &a);
@@ -3213,7 +3226,7 @@ mod tests {
     /// A CPU realize that uses the shared copy computes with exactly the source values.
     #[test]
     fn a_cpu_realize_reads_the_shared_weight() {
-        let dev = Device::cpu();
+        let dev = Device::cpu_private();
         let w: Arc<[f32]> = vec![1.0, 2.0, 3.0].into();
         let a =
             fuel_graph::NodeHandle::from_f32(Arc::clone(&w), Shape::from_dims(&[3]), dev.as_dyn())
@@ -3234,7 +3247,7 @@ mod tests {
     /// The resident copy of a weight that already reads a shared array is that array.
     #[test]
     fn a_cpu_resident_weight_is_the_shared_array() {
-        let dev = Device::cpu();
+        let dev = Device::cpu_private();
         let w: Arc<[f32]> = vec![1.0, 2.0, 3.0].into();
         let seeded = seeded_cpu_weight(&dev, &w);
         assert_eq!(cpu_data_ptr(&seeded), w.as_ptr().cast::<u8>());
@@ -3243,7 +3256,7 @@ mod tests {
     /// A many-target CPU realize takes its weights from the residency, like a one-target one.
     #[test]
     fn a_cpu_realize_many_uses_the_resident_weight() {
-        let dev = Device::cpu();
+        let dev = Device::cpu_private();
         let w: Arc<[f32]> = vec![1.0, 2.0, 3.0].into();
         let a =
             fuel_graph::NodeHandle::from_f32(Arc::clone(&w), Shape::from_dims(&[3]), dev.as_dyn())
