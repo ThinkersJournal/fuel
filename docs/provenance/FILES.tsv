@@ -79,6 +79,7 @@ docs/design-notes/2026-11-25-row172-item3-conv-epilogue.md	own		no lineage; 0 of
 docs/design-notes/2026-11-26-row175-gguf-encoder-embeddings.md	own		no lineage; 0 of 41 lines verbatim in candle (0%)
 docs/design-notes/2026-12-04-gap415-cuda-read-decline.md	own		no lineage; 0 of 16 lines verbatim in candle (0%)
 docs/design-notes/2026-12-10-row180-sparse-expert-dispatch.md	own		no lineage; 0 of 44 lines verbatim in candle (0%)
+docs/design-notes/2026-12-13-laguna-borrowed-expert-weights.md	own		no lineage; 0 of 26 lines verbatim in candle (0%)
 docs/design/facade-inversion-recipe.md	own		no lineage; 0 of 216 lines verbatim in candle (0%)
 docs/design/gaps-status-conversion-table.md	own		no lineage; 0 of 80 lines verbatim in candle (0%)
 docs/design/gaps-status-vocabulary.md	own		no lineage; 0 of 213 lines verbatim in candle (0%)
