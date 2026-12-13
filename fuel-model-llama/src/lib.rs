@@ -1590,51 +1590,12 @@ impl LlamaModel {
         if n == 0 {
             return Err(fail("no tokens".to_string()));
         }
-        let block_size = pool.geometry().block_size;
-        let start = pool
-            .core()
-            .filled_tokens(session)
-            .ok_or_else(|| fail("unknown session".to_string()))?;
-
-        // Count the blocks the whole run takes before changing anything.
-        let mut needed = (start + n).div_ceil(block_size) - start.div_ceil(block_size);
-        if !start.is_multiple_of(block_size) {
-            let frontier = pool
-                .core()
-                .resident_block(session, start / block_size)
-                .ok_or_else(|| fail("frontier block not resident".to_string()))?;
-            if pool.core().block_refcount(frontier) > 1 {
-                needed += 1; // copy-on-write splits the shared block
-            }
-        }
-        let free = pool.core().free_blocks();
-        if needed > free {
-            return Err(fail(format!("needs {needed} blocks, {free} free")));
-        }
-
-        pool.core_mut()
-            .append(session, n)
-            .map_err(|e| fail(format!("block append failed: {e:?}")))?;
-        let positions: Vec<usize> = (start..start + n).collect();
-        let mut writes = Vec::with_capacity(n);
-        for &pos in &positions {
-            let phys = pool.ensure_writable_block(session, pos / block_size)?;
-            writes.push((phys, pos % block_size));
-        }
-        let one = pool
-            .materialize_block_table(&[session])
-            .map_err(|e| fail(format!("block-table materialize failed: {e:?}")))?;
-        let table = fuel_tensor::kv_block_pool_device::PageTableHost {
-            block_table: one.block_table.repeat(n),
-            context_lens: positions.iter().map(|&p| p as u32 + 1).collect(),
-            batch: n,
-            max_blocks: one.max_blocks,
-        };
+        let run = pool.reserve_run(WHO, session, n)?;
         let mut rows = self.realize_paged_rows(
             tokens,
-            &positions,
-            &writes,
-            &table,
+            &run.positions,
+            &run.writes,
+            &run.pt,
             pool,
             rope_inv_freq,
             n - 1,

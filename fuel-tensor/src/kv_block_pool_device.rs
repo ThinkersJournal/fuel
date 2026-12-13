@@ -158,6 +158,17 @@ impl PageTableHost {
     }
 }
 
+/// What [`DeviceKvPool::reserve_run`] reserved: one batch row per token of the run.
+#[derive(Clone, Debug)]
+pub struct PagedRun {
+    /// Each token's absolute position.
+    pub positions: Vec<usize>,
+    /// Each token's `(physical block, slot)` write target.
+    pub writes: Vec<(PhysBlockId, usize)>,
+    /// The session's page table repeated per row; row `i`'s context ends at token `i`.
+    pub pt: PageTableHost,
+}
+
 /// Device-backed KV block pool: the pure [`KvBlockPool`] core plus the physical
 /// K/V pool buffers it hands out slots into. Owns the core (so device-aware
 /// evict/restore can move bytes and update metadata atomically); the core is
@@ -986,6 +997,62 @@ impl DeviceKvPool {
             self.write_block_bytes(l, BlockKind::V, new, &v)?;
         }
         Ok(new)
+    }
+
+    /// Reserve `n` consecutive token slots for one session, for a batched
+    /// prefill. The blocks the whole run takes (including a copy-on-write split
+    /// of a shared frontier block) are checked before anything changes, so a
+    /// refused run leaves the session where it was. `who` prefixes the errors.
+    pub fn reserve_run(
+        &mut self,
+        who: &str,
+        session: SessionHandle,
+        n: usize,
+    ) -> crate::Result<PagedRun> {
+        let fail = |what: String| msg_err(format!("{who}: {what}"));
+        let block_size = self.geometry().block_size;
+        let start = self
+            .core
+            .filled_tokens(session)
+            .ok_or_else(|| fail("unknown session".to_string()))?;
+        let mut needed = (start + n).div_ceil(block_size) - start.div_ceil(block_size);
+        if !start.is_multiple_of(block_size) {
+            let frontier = self
+                .core
+                .resident_block(session, start / block_size)
+                .ok_or_else(|| fail("frontier block not resident".to_string()))?;
+            if self.core.block_refcount(frontier) > 1 {
+                needed += 1;
+            }
+        }
+        let free = self.core.free_blocks();
+        if needed > free {
+            return Err(fail(format!("needs {needed} blocks, {free} free")));
+        }
+
+        self.core
+            .append(session, n)
+            .map_err(|e| fail(format!("block append failed: {e:?}")))?;
+        let positions: Vec<usize> = (start..start + n).collect();
+        let mut writes = Vec::with_capacity(n);
+        for &pos in &positions {
+            let phys = self.ensure_writable_block(session, pos / block_size)?;
+            writes.push((phys, pos % block_size));
+        }
+        let one = self
+            .materialize_block_table(&[session])
+            .map_err(|e| fail(format!("block-table materialize failed: {e:?}")))?;
+        let pt = PageTableHost {
+            block_table: one.block_table.repeat(n),
+            context_lens: positions.iter().map(|&p| p as u32 + 1).collect(),
+            batch: n,
+            max_blocks: one.max_blocks,
+        };
+        Ok(PagedRun {
+            positions,
+            writes,
+            pt,
+        })
     }
 
     // --- C-3: device-backed evict / restore (bytes move device↔host) ------

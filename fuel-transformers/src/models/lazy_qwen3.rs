@@ -1509,6 +1509,43 @@ impl Qwen3Model {
         self.finish_paged_logits(&h, &dev, cache)
     }
 
+    /// Feed a run of prompt tokens to one session in one pass and return the last
+    /// token's logits. The Qwen3 twin of `LlamaModel::forward_paged_prefill`:
+    /// each token is one batch row whose context ends at that token.
+    ///
+    /// Each call builds and optimizes its own graph; the speed has not been
+    /// measured. Fails before the session advances if the pool cannot hold the
+    /// whole run.
+    pub fn forward_paged_prefill(
+        &self,
+        tokens: &[u32],
+        pool: &mut fuel_tensor::kv_block_pool_device::DeviceKvPool,
+        session: fuel_kv_pool::SessionHandle,
+    ) -> Result<Vec<f32>> {
+        const WHO: &str = "Qwen3Model::forward_paged_prefill";
+        if tokens.is_empty() {
+            return Err(fuel_ir::error::Error::Msg(format!("{WHO}: no tokens")).bt());
+        }
+        self.check_paged_step(WHO, tokens, pool)?;
+        let dev = pool.device().clone();
+        let run = pool.reserve_run(WHO, session, tokens.len())?;
+        let h = self.embed_paged_tokens(tokens, &dev, pool.dtype())?;
+        let step = self.build_paged_step(
+            &h,
+            PagedReservation {
+                positions: run.positions,
+                writes: run.writes,
+                pt: run.pt,
+            },
+        )?;
+        let (h, cache) = self.run_paged_layers(WHO, h, pool, &step)?;
+        // Only the last row goes through the output head.
+        let h = h.slice(0, tokens.len() - 1, 1)?;
+        let mut rows = self.finish_paged_logits(&h, &dev, cache)?;
+        rows.pop()
+            .ok_or_else(|| fuel_ir::error::Error::Msg(format!("{WHO}: no logits row")).bt())
+    }
+
     /// The step-wide bindings: per-row RoPE tables, page table, write targets.
     fn build_paged_step(&self, h: &Tensor, rsv: PagedReservation) -> Result<Qwen3PagedStep> {
         let cfg = &self.config;
@@ -1886,6 +1923,42 @@ mod tests {
         }
         let d = max_diff(&got, &want);
         assert!(d > PAGED_SEPARATION, "gains are not discriminating: {d}");
+    }
+
+    /// Row 174(a): a run of prompt tokens fed in one pass leaves the same logits,
+    /// and the same KV for the next step, as one token per pass.
+    #[test]
+    fn batched_paged_prefill_matches_token_by_token() {
+        let m = paged_model(0.4);
+        let mut serial = paged_pool(&m);
+        let s = serial.core_mut().open();
+        let mut want = Vec::new();
+        for &t in &PAGED_SEQ {
+            want = m.forward_paged_step(t, &mut serial, s).unwrap();
+        }
+        let want_next = m.forward_paged_step(8, &mut serial, s).unwrap();
+
+        // Start the run mid-block (block_size is 4).
+        let mut pool = paged_pool(&m);
+        let b = pool.core_mut().open();
+        for &t in &PAGED_SEQ[..3] {
+            m.forward_paged_step(t, &mut pool, b).unwrap();
+        }
+        let got = m
+            .forward_paged_prefill(&PAGED_SEQ[3..], &mut pool, b)
+            .unwrap();
+        let d = max_diff(&got, &want);
+        assert!(d < PAGED_TOL, "batched prefill diverged: max |diff| {d}");
+        assert_eq!(pool.core().filled_tokens(b), Some(PAGED_SEQ.len()));
+        let got_next = m.forward_paged_step(8, &mut pool, b).unwrap();
+        let d = max_diff(&got_next, &want_next);
+        assert!(d < PAGED_TOL, "step after prefill diverged: max |diff| {d}");
+
+        // Refused before the session advances.
+        for bad in [&[][..], &[m.config.vocab_size as u32][..], &[1u32; 80][..]] {
+            assert!(m.forward_paged_prefill(bad, &mut pool, b).is_err());
+            assert_eq!(pool.core().filled_tokens(b), Some(PAGED_SEQ.len() + 1));
+        }
     }
 
     /// Ragged batch: two sessions at DIFFERENT positions in one batched step
