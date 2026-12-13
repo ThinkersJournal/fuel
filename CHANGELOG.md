@@ -3,6 +3,13 @@ This documents the main changes to the `fuel` workspace.
 
 > **0.42.0 is not a `main` version.** It is reserved for a seam-only crates.io release (`fuel-kernel-seam-types` and `fuel-kernel-seam` on `unpopped-vocab` ^0.43.2) cut from the branch `seam-vocab-043`. Versions on `main` go 0.41.x, then 0.43.0 (the vocabulary bump); do not stamp 0.42.0 on `main`.
 
+## v0.94.2 - 2026-12-13 (PM-allocated; written by pm-assist from the PR body)
+
+- Batched paged prefill for Qwen3, including quantized Qwen3 (`Qwen3Model::forward_paged_prefill`), used by the paged scheduler under `set_prefill_chunk` (opt-in, off by default).
+- Paged decode in the Llama, Qwen3 and Laguna families takes weights from the per-device residency (`seed_resident_weights`).
+- New public items: `forward_paged_prefill`, `DeviceKvPool::reserve_run`, `PagedRun`, `seed_resident_weights`.
+- Vulkan and prefill speed not measured.
+
 ## v0.94.1 - 2026-12-13 (PM-allocated; written by pm-assist from the PR body)
 
 - Separate live `Device::cpu()` values share one weight registry (row 183).
