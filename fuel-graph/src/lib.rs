@@ -2248,6 +2248,13 @@ impl Graph {
         self.storage_map.get(&id).cloned()
     }
 
+    /// Drop the graph's hold on `id`'s storage. Only for a graph that will not be realized through
+    /// that slot again: a realize that does not already hold the node's storage fails with a typed
+    /// error.
+    pub fn release_storage(&mut self, id: NodeId) {
+        self.storage_map.remove(&id);
+    }
+
     /// Register a realized-storage slot for `id`. Replaces any
     /// existing entry (callers responsible for ensuring this is the
     /// intended semantics — e.g. re-realization after eviction).

@@ -1298,6 +1298,7 @@ impl DecodeSession {
         shape_key: u64,
         kv: &dyn KvRebindSource,
     ) -> Self {
+        release_built_weight_slots(&graph, &base_cache);
         Self {
             shape_key,
             // Identity and residency are read from the SAME source in the same
@@ -1852,6 +1853,7 @@ impl PagedDecodeSession {
         shape_key: u64,
         alloc_id: KvAllocId,
     ) -> Self {
+        release_built_weight_slots(&graph, &base_cache);
         Self {
             alloc_id,
             graph,
@@ -2395,6 +2397,21 @@ impl InferenceContext {
             out.insert(*id, Arc::clone(arc));
         }
         out
+    }
+}
+
+/// Drop the build-time storage of every weight `Const` that `cache` already holds. A held decode
+/// session realizes its graph only from that cache, so the slot would be a second copy of the
+/// weight, and on a card one per session (GAP-428).
+fn release_built_weight_slots(graph: &Arc<RwLock<Graph>>, cache: &StorageCache) {
+    let mut g = graph.write().unwrap_or_else(|p| p.into_inner());
+    let held: Vec<NodeId> = g
+        .const_origins()
+        .map(|(id, _)| id)
+        .filter(|id| cache.contains_key(id))
+        .collect();
+    for id in held {
+        g.release_storage(id);
     }
 }
 
