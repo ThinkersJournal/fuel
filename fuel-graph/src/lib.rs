@@ -8121,6 +8121,63 @@ impl NodeHandle {
         })
     }
 
+    /// [`Self::indexed_matmul`] over a BF16 stack: `weight_words` is a flat `U32`
+    /// tensor holding `stack` BF16 weights of `[n, k]` each (ROADMAP row 181),
+    /// `self` is `[R, k]` F32 and `ids` is `[R]` U32. The output is `[R, n]` F32.
+    pub fn indexed_bf16_matmul(
+        &self,
+        ids: &NodeHandle,
+        weight_words: &NodeHandle,
+        stack: usize,
+        k: usize,
+        n: usize,
+    ) -> std::result::Result<NodeHandle, fuel_ir::Error> {
+        if !Arc::ptr_eq(&self.graph, &ids.graph) || !Arc::ptr_eq(&self.graph, &weight_words.graph) {
+            return Err(fuel_ir::Error::Msg(
+                "indexed_bf16_matmul: all three operands must live on one graph".into(),
+            )
+            .bt());
+        }
+        let dtypes = [self.dtype(), ids.dtype(), weight_words.dtype()];
+        if dtypes != [DType::F32, DType::U32, DType::U32] {
+            return Err(fuel_ir::Error::Msg(format!(
+                "indexed_bf16_matmul: dtypes must be [F32, U32, U32], got {dtypes:?}"
+            ))
+            .bt());
+        }
+        let (a, i, w) = (self.shape(), ids.shape(), weight_words.shape());
+        let rows = match (a.dims(), i.dims()) {
+            (&[rows, k_a], &[rows_ids]) if rows == rows_ids && k_a == k => rows,
+            (a, i) => {
+                return Err(fuel_ir::Error::Msg(format!(
+                    "indexed_bf16_matmul: needs a [R, {k}] and ids [R]; got {a:?}, {i:?}",
+                ))
+                .bt());
+            }
+        };
+        let len = crate::registry::indexed_matmul::bf16_u32_len(stack, k, n);
+        if len.map(|len| vec![len]).as_deref() != Some(w.dims()) {
+            return Err(fuel_ir::Error::Msg(format!(
+                "indexed_bf16_matmul: weight words {:?} do not hold {stack} BF16 [{n}, {k}]",
+                w.dims(),
+            ))
+            .bt());
+        }
+        let id = self.graph.write().unwrap().push(Node {
+            op: Op::Fused(
+                crate::registry::FusedOps::INDEXED_MATMUL,
+                crate::registry::FusedOpParams::IndexedBf16MatMul { stack, k, n },
+            ),
+            inputs: vec![self.id, ids.id, weight_words.id],
+            shape: Shape::from_dims(&[rows, n]),
+            dtype: DType::F32,
+        });
+        Ok(Self {
+            graph: self.graph.clone(),
+            id,
+        })
+    }
+
     /// TopKLastDim (ROADMAP row 172 item 2): the `k` largest values along the
     /// last axis and their `U32` indices. Returns `(values, indices)`, each
     /// `[.., k]`; descending, NaN largest, ties lower index first. `k` is static

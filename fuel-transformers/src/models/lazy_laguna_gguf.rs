@@ -24,7 +24,7 @@ use fuel_tensor::lazy::WeightStorage;
 use crate::models::lazy_laguna::{
     LagunaAttentionKind, LagunaConfig, LagunaExpertStacks, LagunaExperts, LagunaFfn, LagunaGating,
     LagunaLayerWeights, LagunaMlpWeights, LagunaModel, LagunaRope, LagunaRopeScaling,
-    LagunaStackedWeight, LagunaWeights,
+    LagunaStackFormat, LagunaStackedWeight, LagunaWeights,
 };
 use crate::models::rope_yarn::YarnRopeParams;
 
@@ -269,19 +269,19 @@ fn linear_from_bytes(
     }
 }
 
-/// The bytes of a stacked expert tensor as one weight, or `None` when the
-/// experts have to be split (not Q4_K or Q6_K, or rows that are not whole
+/// The format of a stack that has a stacked kernel, or `None` when the experts
+/// have to be split (not BF16, Q4_K or Q6_K, or K-quant rows that are not whole
 /// blocks).
-/// The quantization of a stack that has a stacked kernel.
-fn stacked_format(dtype: GgmlDType, input: usize) -> Option<fuel_graph::QuantType> {
+fn stacked_format(dtype: GgmlDType, input: usize) -> Option<LagunaStackFormat> {
     let quant_type = match dtype {
+        GgmlDType::BF16 => return Some(LagunaStackFormat::Bf16),
         GgmlDType::Q4K => fuel_graph::QuantType::Q4_K_M,
         GgmlDType::Q6K => fuel_graph::QuantType::Q6K,
         _ => return None,
     };
     input
         .is_multiple_of(quant_type.elements_per_block())
-        .then_some(quant_type)
+        .then_some(LagunaStackFormat::Quantized(quant_type))
 }
 
 /// The tensors of one mapped file.
@@ -337,16 +337,16 @@ impl<'a> Tensors<'a> {
         input: usize,
     ) -> Result<Option<LagunaStackedWeight>> {
         let (start, len, dtype) = self.span(name, &[n, out, input])?;
-        let Some(quant_type) = stacked_format(dtype, input) else {
+        let Some(format) = stacked_format(dtype, input) else {
             return Ok(None);
         };
         // Borrowed from the mapping where the range allows it, so the model owns no copy.
         if let Some(words) = self.0.mapped_words(start, len)? {
-            return Ok(Some(LagunaStackedWeight::from_words(quant_type, words)));
+            return Ok(Some(LagunaStackedWeight::from_words(format, words)));
         }
         let mut bytes = Vec::new();
         self.0.read_at(start, len, &mut bytes)?;
-        Ok(Some(LagunaStackedWeight::from_bytes(quant_type, &bytes)))
+        Ok(Some(LagunaStackedWeight::from_bytes(format, &bytes)))
     }
 
     /// The `n` matrices of a stacked `[n, out, input]` tensor.
@@ -771,10 +771,15 @@ mod tests {
             (GgmlDType::Q4K, fuel_graph::QuantType::Q4_K_M),
             (GgmlDType::Q6K, fuel_graph::QuantType::Q6K),
         ] {
+            let want = LagunaStackFormat::Quantized(want);
             assert_eq!(stacked_format(dtype, 512), Some(want));
             let w = LagunaStackedWeight::from_bytes(want, &bytes);
             assert_eq!(w.words(), [0x0403_0201, 0x0000_0605]);
         }
+        assert_eq!(
+            stacked_format(GgmlDType::BF16, 100),
+            Some(LagunaStackFormat::Bf16)
+        );
         // Formats without a stacked kernel, and rows that are not whole blocks.
         assert!(stacked_format(GgmlDType::F32, 512).is_none());
         assert!(stacked_format(GgmlDType::Q8_0, 512).is_none());

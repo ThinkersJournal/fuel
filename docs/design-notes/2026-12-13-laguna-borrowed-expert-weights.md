@@ -36,6 +36,9 @@ file mapping would let the OS keep the hot experts resident and drop the rest.
   that it runs, not that it is fast.
 - Only quantized stacks borrow. BF16 expert layers (40 to 47 of S, from the header) need stacks
   of their own first (step 2).
+- Step 2 (2026-12-13): a BF16 stack is the same flat `U32` form, read in the file's `[n, k]` layout so it
+  borrows too. It is a params variant of `IndexedMatMul`, not a `QuantType`, so no `QMatMul` kernel
+  has to decline it.
 - The CPU path only. A GPU placement uploads the bytes and holds them on the card.
 
 ## Check

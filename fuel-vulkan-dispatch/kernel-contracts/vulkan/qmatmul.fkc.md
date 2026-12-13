@@ -245,7 +245,7 @@ determinism: nondeterministic
 
 ## indexed_qmatmul_vk  (matmul picking a Q4_K or Q6_K weight per row)
 
-`indexed_matmul_f32_vk` over a stack of Q4_K or Q6_K weights (ROADMAP row 180; shaders `indexed_qmatvec_q4_k` and `indexed_qmatvec_q6_k`). Reuses `OpParams::QMatMul`: `batch_count` is the stack size and `m` the row count. The stack must be under 4 GiB. An id of the stack size or more gives a row of NaN.
+`indexed_matmul_f32_vk` over a stack of Q4_K or Q6_K weights (ROADMAP row 180; shaders `indexed_qmatvec_q4_k` and `indexed_qmatvec_q6_k`). Reuses `OpParams::QMatMul`: `batch_count` is the stack size and `m` the row count. The stack must be under 4 GiB. An id of the stack size or more gives a row of NaN. The same binding takes a BF16 stack (row 181; shader `indexed_matvec_bf16`) under `OpParams::IndexedBf16MatMul`: `w` holds the `[E, n, k]` BF16 elements.
 
 ```fkc
 kernel: indexed_qmatmul_vk

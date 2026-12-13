@@ -9,9 +9,12 @@
 //! then a flat `U32` tensor holding `E` weights of `[N, K]` blocks one after
 //! another.
 //!
+//! A BF16 stack is the same flat `U32` form, each weight `[N, K]`
+//! (`FusedOpParams::IndexedBf16MatMul`, ROADMAP row 181).
+//!
 //! Recipe (dense stack): `Reshape(MatMul(Reshape(a, [R, 1, K]), IndexSelect(w, 0, ids)), [R, N])`.
 //! A quantized stack has no recipe yet, as the K-quant formats of `QMatMul` have
-//! none: `decompose` returns the node unchanged.
+//! none, and neither has a BF16 stack (no `U32`-to-`BF16` view op): `decompose` returns the node unchanged.
 
 use crate::registry::{
     BackwardKind, FusedOpEntry, FusedOpFamily, FusedOpParams, FusedOps, PatternMatch,
@@ -49,6 +52,16 @@ impl QuantizedStack {
     }
 }
 
+/// Length of the `U32` tensor holding `stack` BF16 weights of `[n, k]` (the
+/// byte count rounded up), or `None` when the size overflows.
+pub fn bf16_u32_len(stack: usize, k: usize, n: usize) -> Option<usize> {
+    stack
+        .checked_mul(k)?
+        .checked_mul(n)?
+        .checked_mul(2)
+        .map(|bytes| bytes.div_ceil(4))
+}
+
 /// Metadata-side registry entry for IndexedMatMul.
 pub fn entry() -> FusedOpEntry {
     FusedOpEntry {
@@ -70,6 +83,7 @@ fn shape_rule(input_shapes: &[Shape], params: &FusedOpParams) -> Shape {
     let a = input_shapes[0].dims();
     let n = match params {
         FusedOpParams::IndexedMatMul { quantized: Some(q) } => q.n,
+        FusedOpParams::IndexedBf16MatMul { n, .. } => *n,
         _ => input_shapes[2].dims()[2],
     };
     Shape::from_dims(&[a[0], n])

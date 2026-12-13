@@ -6109,6 +6109,10 @@ impl VulkanBackend {
                 &self.pipelines.indexed_qmatvec_q6_k_pipeline,
                 &self.pipelines.indexed_qmatvec_q6_k_layout,
             ),
+            IndexedWeights::Bf16 => (
+                &self.pipelines.indexed_matvec_bf16_pipeline,
+                &self.pipelines.indexed_matvec_bf16_layout,
+            ),
         };
         #[repr(C)]
         #[derive(Clone, Copy, bytemuck::NoUninit)]
@@ -15656,6 +15660,8 @@ pub enum IndexedWeights {
     Q4K,
     /// Q6_K blocks, laid out like [`IndexedWeights::Q4K`].
     Q6K,
+    /// BF16 elements, `stack` weights of `[n, k]`.
+    Bf16,
 }
 
 impl IndexedWeights {
@@ -15664,12 +15670,13 @@ impl IndexedWeights {
             IndexedWeights::F32 => "indexed_matvec_f32",
             IndexedWeights::Q4K => "indexed_qmatvec_q4_k",
             IndexedWeights::Q6K => "indexed_qmatvec_q6_k",
+            IndexedWeights::Bf16 => "indexed_matvec_bf16",
         }
     }
 
     fn block_elements(self) -> usize {
         match self {
-            IndexedWeights::F32 => 1,
+            IndexedWeights::F32 | IndexedWeights::Bf16 => 1,
             IndexedWeights::Q4K | IndexedWeights::Q6K => 256,
         }
     }
@@ -15679,6 +15686,7 @@ impl IndexedWeights {
             IndexedWeights::F32 => 4,
             IndexedWeights::Q4K => 144,
             IndexedWeights::Q6K => 210,
+            IndexedWeights::Bf16 => 2,
         }
     }
 }

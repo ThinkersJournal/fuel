@@ -214,6 +214,14 @@ pub enum MatmulM {
 /// parameter-less ops (most elementwise unary and binary).
 #[derive(Debug, Clone)]
 pub enum OpParams {
+    /// IndexedMatMul over a BF16 stack: `batch_count` weights of `[n, k]`,
+    /// `m` rows.
+    IndexedBf16MatMul {
+        batch_count: usize,
+        m: usize,
+        n: usize,
+        k: usize,
+    },
     /// Op needs no auxiliary parameters. Used by elementwise
     /// unary (relu, neg, sqr, …), elementwise binary (add, mul,
     /// sub, div, …), shape-only ops (reshape, transpose), etc.

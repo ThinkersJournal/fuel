@@ -2096,6 +2096,72 @@ macro_rules! indexed_qmatmul_wrapper {
 indexed_qmatmul_wrapper!(indexed_qmatmul_q4_k_m_f32, fuel_quantized::BlockQ4K);
 indexed_qmatmul_wrapper!(indexed_qmatmul_q6k_f32, fuel_quantized::BlockQ6K);
 
+/// [`indexed_matmul_f32`] over a BF16 stack: `w` holds `stack` weights of
+/// `[n, k]` BF16 elements, one after another, zero-padded to a whole `u32`.
+#[allow(clippy::too_many_arguments)]
+pub fn indexed_bf16_matmul_f32(
+    a: &CpuStorageBytes,
+    ids: &CpuStorageBytes,
+    w: &CpuStorageBytes,
+    out: &mut CpuStorageBytes,
+    rows: usize,
+    stack: usize,
+    k: usize,
+    n: usize,
+) -> Result<()> {
+    use rayon::prelude::*;
+    const NAME: &str = "indexed_bf16_matmul";
+    let elements = stack.saturating_mul(n).saturating_mul(k);
+    let need_w = elements.saturating_mul(2);
+    let a: &[f32] = a.as_slice()?;
+    let ids: &[u32] = ids.as_slice()?;
+    let out: &mut [f32] = out.as_slice_mut()?;
+    if a.len() != rows * k
+        || ids.len() != rows
+        || w.len_bytes() != need_w.next_multiple_of(4) && w.len_bytes() != need_w
+        || out.len() != rows * n
+    {
+        return Err(Error::Msg(format!(
+            "{NAME}: buffers hold a={} ids={} elements, w={} bytes, out={} elements, which do \
+             not fit rows={rows} stack={stack} k={k} n={n}",
+            a.len(),
+            ids.len(),
+            w.len_bytes(),
+            out.len(),
+        )));
+    }
+    if let Some((row, &id)) = ids
+        .iter()
+        .enumerate()
+        .find(|&(_, &id)| id as usize >= stack)
+    {
+        return Err(Error::Msg(format!(
+            "{NAME}: row {row} picks weight {id} of a stack of {stack}",
+        )));
+    }
+    if n == 0 || k == 0 {
+        out.fill(0.0);
+        return Ok(());
+    }
+    let weights: &[half::bf16] = bytemuck::try_cast_slice(&w.bytes()[..need_w])
+        .map_err(|e| Error::Msg(format!("{NAME}: {e}")).bt())?;
+    out.par_chunks_mut(n)
+        .enumerate()
+        .for_each(|(row, out_row)| {
+            let x = &a[row * k..][..k];
+            let weight = &weights[ids[row] as usize * n * k..][..n * k];
+            for (acc, weight_row) in out_row.iter_mut().zip(weight.chunks_exact(k)) {
+                // A BF16 is the high half of the f32 it names.
+                *acc = x
+                    .iter()
+                    .zip(weight_row)
+                    .map(|(&x, w)| x * f32::from_bits(u32::from(w.to_bits()) << 16))
+                    .sum();
+            }
+        });
+    Ok(())
+}
+
 /// [`indexed_matmul_f32`] over a quantized stack: `w` holds `stack` weights of
 /// `[n, k / block]` blocks of `T`, one after another, zero-padded to a whole
 /// `u32`.

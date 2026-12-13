@@ -944,6 +944,10 @@ pub fn cost_indexed_matmul_primitive(
             let (m, n, k) = (*m as u64, *n as u64, *k as u64);
             (m, n, k, n * k / 2)
         }
+        OpParams::IndexedBf16MatMul { m, n, k, .. } => {
+            let (m, n, k) = (*m as u64, *n as u64, *k as u64);
+            (m, n, k, n * k * 2)
+        }
         _ => return CostEstimate::default(),
     };
     CostEstimate {

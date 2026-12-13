@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 //! The Vulkan IndexedMatMul shaders (ROADMAP row 180) against a host reference:
-//! `out[r] = a[r] @ w[ids[r]]`, with F32, Q4_K and Q6_K weight stacks. Run with
+//! `out[r] = a[r] @ w[ids[r]]`, with F32, BF16, Q4_K and Q6_K weight stacks. Run with
 //! `pwsh scripts/gpu-run.ps1 -Project fuel -- cargo test -p fuel-vulkan-dispatch
 //! --test indexed_matmul_live`.
 
@@ -126,6 +126,26 @@ fn vulkan_indexed_matmul_f32_matches_the_host() {
             "row {row} also matches another weight",
         );
     }
+}
+
+#[test]
+fn vulkan_indexed_matmul_bf16_matches_the_host() {
+    let backend = Arc::new(VulkanBackend::new().expect("a Vulkan device"));
+    let a = uniform(IDS.len() * K, 3);
+    // An odd `K * N` per weight, so weights do not all start on a `u32`.
+    let halves: Vec<half::bf16> = uniform(STACK * N * K, 7)
+        .iter()
+        .map(|&v| half::bf16::from_f32(v))
+        .collect();
+    let dense: Vec<f32> = halves.iter().map(|v| v.to_f32()).collect();
+    let got = run(
+        &backend,
+        IndexedWeights::Bf16,
+        &a,
+        &IDS,
+        bytemuck::cast_slice(&halves),
+    );
+    assert_close("bf16", &got, &reference(&a, &dense, &IDS, true));
 }
 
 #[test]

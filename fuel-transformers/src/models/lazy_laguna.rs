@@ -358,20 +358,27 @@ fn parse_rope(block: Option<&serde_json::Value>, top_partial: Option<f64>) -> Re
     })
 }
 
-/// One matrix of every expert, quantized and held as one block stream: the
-/// experts' `[out, input]` matrices one after another, as a GGUF stores a
-/// `ffn_*_exps` tensor.
+/// The element format of a [`LagunaStackedWeight`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LagunaStackFormat {
+    /// GGML blocks: `Q4_K_M` or `Q6K`.
+    Quantized(fuel_graph::QuantType),
+    /// Little-endian `bf16` elements.
+    Bf16,
+}
+
+/// One matrix of every expert, held as one stream: the experts' `[out, input]`
+/// matrices one after another, as a GGUF stores a `ffn_*_exps` tensor.
 #[derive(Debug, Clone)]
 pub struct LagunaStackedWeight {
-    /// `Q4_K_M` or `Q6K`.
-    pub quant_type: fuel_graph::QuantType,
-    /// The block bytes as little-endian `u32` words, zero-padded at the end: an owned
+    pub format: LagunaStackFormat,
+    /// The bytes as little-endian `u32` words, zero-padded at the end: an owned
     /// [`SharedHostArray::U32`], or [`SharedHostArray::Words`] read from a mapped file.
     pub words: SharedHostArray,
 }
 
 impl LagunaStackedWeight {
-    pub fn from_bytes(quant_type: fuel_graph::QuantType, bytes: &[u8]) -> Self {
+    pub fn from_bytes(format: LagunaStackFormat, bytes: &[u8]) -> Self {
         let words = bytes
             .chunks(4)
             .map(|c| {
@@ -381,15 +388,15 @@ impl LagunaStackedWeight {
             })
             .collect::<Arc<[u32]>>();
         Self {
-            quant_type,
+            format,
             words: SharedHostArray::U32(words),
         }
     }
 
     /// Over words held by another owner, without copying them.
-    pub fn from_words(quant_type: fuel_graph::QuantType, words: Arc<dyn HostWords>) -> Self {
+    pub fn from_words(format: LagunaStackFormat, words: Arc<dyn HostWords>) -> Self {
         Self {
-            quant_type,
+            format,
             words: SharedHostArray::Words(words),
         }
     }
@@ -744,7 +751,12 @@ impl LagunaModel {
         let apply =
             |input: &Tensor, w: &LagunaStackedWeight, i: usize, o: usize| -> Result<Tensor> {
                 let words = w.constant(input)?;
-                input.indexed_qmatmul(&ids, &words, w.quant_type, n, i, o)
+                match w.format {
+                    LagunaStackFormat::Quantized(quant) => {
+                        input.indexed_qmatmul(&ids, &words, quant, n, i, o)
+                    }
+                    LagunaStackFormat::Bf16 => input.indexed_bf16_matmul(&ids, &words, n, i, o),
+                }
             };
         let x = x
             .reshape(Shape::from_dims(&[seq, hidden]))?
@@ -1156,9 +1168,18 @@ pub(crate) mod tests {
                 unreachable!("the clone has the same layers");
             };
             *experts = LagunaExperts::Stacked(LagunaExpertStacks {
-                gate_w: LagunaStackedWeight::from_bytes(QuantType::Q4_K_M, &gate),
-                up_w: LagunaStackedWeight::from_bytes(QuantType::Q4_K_M, &up),
-                down_w: LagunaStackedWeight::from_bytes(QuantType::Q6K, &down),
+                gate_w: LagunaStackedWeight::from_bytes(
+                    LagunaStackFormat::Quantized(QuantType::Q4_K_M),
+                    &gate,
+                ),
+                up_w: LagunaStackedWeight::from_bytes(
+                    LagunaStackFormat::Quantized(QuantType::Q4_K_M),
+                    &up,
+                ),
+                down_w: LagunaStackedWeight::from_bytes(
+                    LagunaStackFormat::Quantized(QuantType::Q6K),
+                    &down,
+                ),
             });
         }
         (separate, stacked)
@@ -1169,6 +1190,66 @@ pub(crate) mod tests {
         let (separate, stacked) = quantized_pair();
         let d = worst(&logits(&stacked), &logits(&separate));
         println!("stacked against separate: worst difference {d:e}");
+        assert!(d < TOL, "worst difference {d:e}");
+    }
+
+    /// The tiny model with every expert matrix in BF16, the experts held
+    /// separately and as stacks of the same values.
+    fn bf16_pair() -> (LagunaModel, LagunaModel) {
+        let json = tiny_json(PER_HEAD);
+        let cfg = LagunaConfig::from_hf_json_str(&json).unwrap();
+        let (hidden, inter) = (cfg.hidden_size, cfg.moe_intermediate_size);
+        let mut separate = model(cfg, 0.0);
+        let mut stacked = separate.clone();
+
+        let convert = |w: &mut WeightStorage, out: usize, input: usize, stack: &mut Vec<u8>| {
+            let WeightStorage::F32(v) = w else {
+                panic!("the tiny model is f32");
+            };
+            let half: Vec<half::bf16> = v.iter().map(|&x| half::bf16::from_f32(x)).collect();
+            // Held `[input, out]`; a stack is `[out, input]`.
+            for o in 0..out {
+                for i in 0..input {
+                    stack.extend(half[i * out + o].to_bits().to_le_bytes());
+                }
+            }
+            *w = WeightStorage::BF16(half.into());
+        };
+        for (layer, twin) in separate
+            .weights
+            .layers
+            .iter_mut()
+            .zip(&mut stacked.weights.layers)
+        {
+            let LagunaFfn::Moe { experts, .. } = &mut layer.ffn else {
+                continue;
+            };
+            let LagunaExperts::Separate(experts) = experts else {
+                panic!("the tiny model holds its experts separately");
+            };
+            let (mut gate, mut up, mut down) = (Vec::new(), Vec::new(), Vec::new());
+            for e in experts {
+                convert(&mut e.gate_w, inter, hidden, &mut gate);
+                convert(&mut e.up_w, inter, hidden, &mut up);
+                convert(&mut e.down_w, hidden, inter, &mut down);
+            }
+            let LagunaFfn::Moe { experts, .. } = &mut twin.ffn else {
+                unreachable!("the clone has the same layers");
+            };
+            *experts = LagunaExperts::Stacked(LagunaExpertStacks {
+                gate_w: LagunaStackedWeight::from_bytes(LagunaStackFormat::Bf16, &gate),
+                up_w: LagunaStackedWeight::from_bytes(LagunaStackFormat::Bf16, &up),
+                down_w: LagunaStackedWeight::from_bytes(LagunaStackFormat::Bf16, &down),
+            });
+        }
+        (separate, stacked)
+    }
+
+    #[test]
+    fn stacked_bf16_experts_match_evaluating_every_expert() {
+        let (separate, stacked) = bf16_pair();
+        let d = worst(&logits(&stacked), &logits(&separate));
+        println!("BF16 stacked against separate: worst difference {d:e}");
         assert!(d < TOL, "worst difference {d:e}");
     }
 
@@ -1187,10 +1268,7 @@ pub(crate) mod tests {
         let (_, owned) = quantized_pair();
         let mut borrowed = owned.clone();
         let borrow = |w: &mut LagunaStackedWeight| {
-            *w = LagunaStackedWeight::from_words(
-                w.quant_type,
-                Arc::new(Borrowed(w.words().to_vec())),
-            );
+            *w = LagunaStackedWeight::from_words(w.format, Arc::new(Borrowed(w.words().to_vec())));
         };
         for layer in &mut borrowed.weights.layers {
             if let LagunaFfn::Moe {
