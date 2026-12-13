@@ -2225,6 +2225,7 @@ dependencies = [
 name = "fuel-loaders"
 version = "0.94.2"
 dependencies = [
+ "bytemuck",
  "byteorder",
  "fuel-backend-contract",
  "fuel-formats",
@@ -2544,6 +2545,7 @@ dependencies = [
  "anyhow",
  "bytemuck",
  "byteorder",
+ "fuel-backend-contract",
  "fuel-cpu-backend",
  "fuel-dispatch",
  "fuel-formats",

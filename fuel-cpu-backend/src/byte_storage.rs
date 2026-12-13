@@ -50,6 +50,7 @@ fn shared_bytes(array: &SharedHostArray) -> Option<&[u8]> {
     match array {
         SharedHostArray::U8(a) => Some(a),
         SharedHostArray::U32(a) => Some(bytemuck::cast_slice(a)),
+        SharedHostArray::Words(w) => Some(bytemuck::cast_slice(w.words())),
         SharedHostArray::BF16(a) => Some(bytemuck::cast_slice(a)),
         SharedHostArray::F16(a) => Some(bytemuck::cast_slice(a)),
         SharedHostArray::F32(a) => Some(bytemuck::cast_slice(a)),

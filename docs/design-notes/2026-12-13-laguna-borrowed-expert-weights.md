@@ -1,6 +1,7 @@
 # Laguna expert stacks without an owned copy (row 181, step 1)
 
-2026-12-13. Proposal; nothing here is built.
+2026-12-13. Built as described, checked on tiny files only; the real-weight memory figure in
+"Check" is not measured yet.
 
 ## Problem
 
@@ -16,13 +17,13 @@ file mapping would let the OS keep the hot experts resident and drop the rest.
 1. `fuel-backend-contract`: `SharedHostArray` gains a variant over a byte owner the caller
    supplies, `Words(Arc<dyn HostWords>)` with `trait HostWords: Send + Sync { fn words(&self) -> &[u32]; }`.
    An `Arc<[u32]>` stays the `U32` variant. The CPU device reads it in place through the
-   existing `storage_from_shared_host_dyn`; other devices copy, as now. **Breaking:** the public
-   enum gains a variant.
+   existing `storage_from_shared_host_dyn`; other devices copy, as now. The enum is
+   `#[non_exhaustive]`, so the variant is not a breaking change.
 2. `fuel-loaders`: a `MappedWords` (shard `Arc<Mmap>`, offset, word count) implementing
    `HostWords`. It refuses a range that is not 4-byte aligned or not a whole number of words;
    the caller then reads an owned copy, as today.
-3. `fuel-transformers`: `LagunaStackedWeight::words` becomes that owner. **Breaking:** public
-   field.
+3. `fuel-transformers`: `LagunaStackedWeight::words` becomes a `SharedHostArray` (`U32` or
+   `Words`), with a `words()` accessor. **Breaking:** public field.
 
 ## Costs and limits
 

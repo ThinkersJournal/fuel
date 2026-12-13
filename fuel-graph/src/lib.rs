@@ -1745,6 +1745,24 @@ pub struct ConstOrigin {
 }
 
 impl ConstOrigin {
+    /// [`Self::of`] for words held by another owner.
+    fn of_words(owner: &Arc<dyn fuel_backend_contract::HostWords>) -> Self {
+        let weak = Arc::downgrade(owner);
+        let counter = weak.clone();
+        Self {
+            key: ConstOriginKey {
+                ptr: owner.words().as_ptr() as usize,
+                len: owner.words().len(),
+                dtype: DType::U32,
+            },
+            pin: Arc::new(move || {
+                weak.upgrade()
+                    .map(|a| Box::new(a) as Box<dyn std::any::Any + Send + Sync>)
+            }),
+            strong: Arc::new(move || counter.strong_count()),
+        }
+    }
+
     fn of<T: Send + Sync + 'static>(data: &Arc<[T]>, dtype: DType) -> Self {
         let weak = Arc::downgrade(data);
         let counter = weak.clone();
@@ -4350,6 +4368,18 @@ impl NodeHandle {
         let v: Arc<[u32]> = data.into();
         let origin = ConstOrigin::of(&v, DType::U32);
         self.const_like_host_buffer(SharedHostArray::U32(v), DType::U32, shape)
+            .map(|h| h.with_origin(origin))
+    }
+
+    /// [`Self::const_u32_like`] over words held by another owner, such as a range of a mapped
+    /// file: a CPU realize reads them where they are.
+    pub fn const_words_like(
+        &self,
+        words: Arc<dyn fuel_backend_contract::HostWords>,
+        shape: impl Into<Shape>,
+    ) -> Result<Self, fuel_ir::Error> {
+        let origin = ConstOrigin::of_words(&words);
+        self.const_like_host_buffer(SharedHostArray::Words(words), DType::U32, shape)
             .map(|h| h.with_origin(origin))
     }
 

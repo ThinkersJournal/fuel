@@ -22,6 +22,7 @@
 //! [`LagunaModel::forward`] recomputes the whole prefix;
 //! [`LagunaModel::forward_decode_step`] decodes against a KV cache.
 
+use fuel_backend_contract::{HostWords, SharedHostArray};
 use std::sync::Arc;
 
 use fuel_ir::Shape;
@@ -364,8 +365,9 @@ fn parse_rope(block: Option<&serde_json::Value>, top_partial: Option<f64>) -> Re
 pub struct LagunaStackedWeight {
     /// `Q4_K_M` or `Q6K`.
     pub quant_type: fuel_graph::QuantType,
-    /// The block bytes as little-endian `u32` words, zero-padded at the end.
-    pub words: Arc<[u32]>,
+    /// The block bytes as little-endian `u32` words, zero-padded at the end: an owned
+    /// [`SharedHostArray::U32`], or [`SharedHostArray::Words`] read from a mapped file.
+    pub words: SharedHostArray,
 }
 
 impl LagunaStackedWeight {
@@ -377,8 +379,43 @@ impl LagunaStackedWeight {
                 word[..c.len()].copy_from_slice(c);
                 u32::from_le_bytes(word)
             })
-            .collect();
-        Self { quant_type, words }
+            .collect::<Arc<[u32]>>();
+        Self {
+            quant_type,
+            words: SharedHostArray::U32(words),
+        }
+    }
+
+    /// Over words held by another owner, without copying them.
+    pub fn from_words(quant_type: fuel_graph::QuantType, words: Arc<dyn HostWords>) -> Self {
+        Self {
+            quant_type,
+            words: SharedHostArray::Words(words),
+        }
+    }
+
+    /// The words.
+    pub fn words(&self) -> &[u32] {
+        match &self.words {
+            SharedHostArray::U32(a) => a,
+            SharedHostArray::Words(w) => w.words(),
+            // Every constructor makes one of the two; `from_shared` below refuses any other.
+            _ => &[],
+        }
+    }
+
+    /// The words as a graph constant beside `near`.
+    fn constant(&self, near: &Tensor) -> Result<Tensor> {
+        let shape = Shape::from_dims(&[self.words().len()]);
+        match &self.words {
+            SharedHostArray::U32(a) => near.const_u32_like(Arc::clone(a), shape),
+            SharedHostArray::Words(w) => near.const_words_like(Arc::clone(w), shape),
+            other => Err(Error::Msg(format!(
+                "LagunaModel: an expert stack holds {:?} elements, not u32 words",
+                other.dtype(),
+            ))
+            .bt()),
+        }
     }
 }
 
@@ -706,8 +743,7 @@ impl LagunaModel {
         let ids = selected.reshape(Shape::from_dims(&[rows]))?;
         let apply =
             |input: &Tensor, w: &LagunaStackedWeight, i: usize, o: usize| -> Result<Tensor> {
-                let words =
-                    input.const_u32_like(w.words.clone(), Shape::from_dims(&[w.words.len()]))?;
+                let words = w.constant(input)?;
                 input.indexed_qmatmul(&ids, &words, w.quant_type, n, i, o)
             };
         let x = x
@@ -1136,6 +1172,40 @@ pub(crate) mod tests {
         assert!(d < TOL, "worst difference {d:e}");
     }
 
+    /// Words held by another owner than an `Arc<[u32]>`, as a mapped file's are.
+    #[derive(Debug)]
+    struct Borrowed(Vec<u32>);
+
+    impl HostWords for Borrowed {
+        fn words(&self) -> &[u32] {
+            &self.0
+        }
+    }
+
+    #[test]
+    fn stacks_over_borrowed_words_decode_like_owned_ones() {
+        let (_, owned) = quantized_pair();
+        let mut borrowed = owned.clone();
+        let borrow = |w: &mut LagunaStackedWeight| {
+            *w = LagunaStackedWeight::from_words(
+                w.quant_type,
+                Arc::new(Borrowed(w.words().to_vec())),
+            );
+        };
+        for layer in &mut borrowed.weights.layers {
+            if let LagunaFfn::Moe {
+                experts: LagunaExperts::Stacked(s),
+                ..
+            } = &mut layer.ffn
+            {
+                borrow(&mut s.gate_w);
+                borrow(&mut s.up_w);
+                borrow(&mut s.down_w);
+            }
+        }
+        assert_eq!(logits(&borrowed), logits(&owned));
+    }
+
     /// The comparison above can tell experts apart: down weights taken from
     /// the wrong experts move the logits.
     #[test]
@@ -1147,10 +1217,10 @@ pub(crate) mod tests {
                 ..
             } = &mut layer.ffn
             {
-                let mut words = s.down_w.words.to_vec();
+                let mut words = s.down_w.words().to_vec();
                 let per_expert = words.len() / stacked.config.num_experts;
                 words.rotate_left(per_expert);
-                s.down_w.words = words.into();
+                s.down_w.words = SharedHostArray::U32(words.into());
             }
         }
         let d = worst(&logits(&stacked), &logits(&separate));

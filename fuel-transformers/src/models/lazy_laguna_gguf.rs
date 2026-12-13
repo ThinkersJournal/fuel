@@ -272,7 +272,8 @@ fn linear_from_bytes(
 /// The bytes of a stacked expert tensor as one weight, or `None` when the
 /// experts have to be split (not Q4_K or Q6_K, or rows that are not whole
 /// blocks).
-fn stack_from_bytes(bytes: &[u8], dtype: GgmlDType, input: usize) -> Option<LagunaStackedWeight> {
+/// The quantization of a stack that has a stacked kernel.
+fn stacked_format(dtype: GgmlDType, input: usize) -> Option<fuel_graph::QuantType> {
     let quant_type = match dtype {
         GgmlDType::Q4K => fuel_graph::QuantType::Q4_K_M,
         GgmlDType::Q6K => fuel_graph::QuantType::Q6K,
@@ -280,17 +281,16 @@ fn stack_from_bytes(bytes: &[u8], dtype: GgmlDType, input: usize) -> Option<Lagu
     };
     input
         .is_multiple_of(quant_type.elements_per_block())
-        .then(|| LagunaStackedWeight::from_bytes(quant_type, bytes))
+        .then_some(quant_type)
 }
 
 /// The tensors of one mapped file.
 struct Tensors<'a>(&'a MmapedContent);
 
 impl<'a> Tensors<'a> {
-    /// Bytes and type of `name`, which must have the shape `dims`
+    /// Where `name`'s bytes are, how many, and their type; it must have the shape `dims`
     /// (outermost first).
-    /// Read from the file, not borrowed from the mapping: see [`MmapedContent::read_at`].
-    fn bytes(&self, name: &str, dims: &[usize]) -> Result<(Vec<u8>, GgmlDType)> {
+    fn span(&self, name: &str, dims: &[usize]) -> Result<(usize, usize, GgmlDType)> {
         let content = self.0.content();
         let info = content
             .tensor_infos
@@ -305,9 +305,16 @@ impl<'a> Tensors<'a> {
         let len =
             info.shape.elem_count() / info.ggml_dtype.block_size() * info.ggml_dtype.type_size();
         let start = content.tensor_data_offset as usize + info.offset as usize;
+        Ok((start, len, info.ggml_dtype))
+    }
+
+    /// Bytes and type of `name`. Read from the file, not borrowed from the mapping: see
+    /// [`MmapedContent::read_at`].
+    fn bytes(&self, name: &str, dims: &[usize]) -> Result<(Vec<u8>, GgmlDType)> {
+        let (start, len, dtype) = self.span(name, dims)?;
         let mut bytes = Vec::new();
         self.0.read_at(start, len, &mut bytes)?;
-        Ok((bytes, info.ggml_dtype))
+        Ok((bytes, dtype))
     }
 
     fn f32(&self, name: &str, dims: &[usize]) -> Result<Vec<f32>> {
@@ -329,8 +336,17 @@ impl<'a> Tensors<'a> {
         out: usize,
         input: usize,
     ) -> Result<Option<LagunaStackedWeight>> {
-        let (bytes, dtype) = self.bytes(name, &[n, out, input])?;
-        Ok(stack_from_bytes(&bytes, dtype, input))
+        let (start, len, dtype) = self.span(name, &[n, out, input])?;
+        let Some(quant_type) = stacked_format(dtype, input) else {
+            return Ok(None);
+        };
+        // Borrowed from the mapping where the range allows it, so the model owns no copy.
+        if let Some(words) = self.0.mapped_words(start, len)? {
+            return Ok(Some(LagunaStackedWeight::from_words(quant_type, words)));
+        }
+        let mut bytes = Vec::new();
+        self.0.read_at(start, len, &mut bytes)?;
+        Ok(Some(LagunaStackedWeight::from_bytes(quant_type, &bytes)))
     }
 
     /// The `n` matrices of a stacked `[n, out, input]` tensor.
@@ -712,6 +728,42 @@ mod tests {
         expect(&metadata(), &swapped, name);
     }
 
+    /// A stack read from a file is the mapping's own bytes, not a copy of them.
+    #[test]
+    fn a_stacked_tensor_is_borrowed_from_the_mapping() {
+        // Two experts of one output over 256 inputs: two Q4_K blocks.
+        let data: Vec<u8> = (0..2 * fuel_graph::QuantType::Q4_K_M.bytes_per_block())
+            .map(|i| (i % 251) as u8)
+            .collect();
+        let mut b = Vec::new();
+        b.extend_from_slice(b"GGUF");
+        b.extend(3_u32.to_le_bytes());
+        b.extend(1_u64.to_le_bytes()); // tensors
+        b.extend(0_u64.to_le_bytes()); // metadata
+        write_string(&mut b, "w").unwrap();
+        b.extend(3_u32.to_le_bytes());
+        for d in [256_u64, 1, 2] {
+            b.extend(d.to_le_bytes());
+        }
+        b.extend(GgmlDType::Q4K.to_u32().to_le_bytes());
+        b.extend(0_u64.to_le_bytes());
+        b.resize(b.len().div_ceil(32) * 32, 0);
+        let start = b.len();
+        b.extend(&data);
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("stack.gguf");
+        std::fs::write(&path, &b).unwrap();
+        let mapped = MmapedContent::from_path(&path).unwrap();
+
+        let w = Tensors(&mapped)
+            .quantized_stack("w", 2, 1, 256)
+            .unwrap()
+            .expect("Q4_K is stacked");
+        let in_map = mapped.bytes_at(start, data.len()).unwrap();
+        assert_eq!(bytemuck::cast_slice::<u32, u8>(w.words()), in_map);
+        assert_eq!(w.words().as_ptr().cast::<u8>(), in_map.as_ptr());
+    }
+
     #[test]
     fn q4_k_and_q6_k_expert_tensors_stay_stacked() {
         let bytes = [1_u8, 2, 3, 4, 5, 6];
@@ -719,14 +771,14 @@ mod tests {
             (GgmlDType::Q4K, fuel_graph::QuantType::Q4_K_M),
             (GgmlDType::Q6K, fuel_graph::QuantType::Q6K),
         ] {
-            let w = stack_from_bytes(&bytes, dtype, 512).expect("a stacked format");
-            assert_eq!(w.quant_type, want);
-            assert_eq!(*w.words, [0x0403_0201, 0x0000_0605]);
+            assert_eq!(stacked_format(dtype, 512), Some(want));
+            let w = LagunaStackedWeight::from_bytes(want, &bytes);
+            assert_eq!(w.words(), [0x0403_0201, 0x0000_0605]);
         }
         // Formats without a stacked kernel, and rows that are not whole blocks.
-        assert!(stack_from_bytes(&bytes, GgmlDType::F32, 512).is_none());
-        assert!(stack_from_bytes(&bytes, GgmlDType::Q8_0, 512).is_none());
-        assert!(stack_from_bytes(&bytes, GgmlDType::Q4K, 100).is_none());
+        assert!(stacked_format(GgmlDType::F32, 512).is_none());
+        assert!(stacked_format(GgmlDType::Q8_0, 512).is_none());
+        assert!(stacked_format(GgmlDType::Q4K, 100).is_none());
     }
 
     #[test]

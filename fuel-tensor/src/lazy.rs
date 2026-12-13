@@ -5622,6 +5622,18 @@ impl Tensor {
         })
     }
 
+    /// [`Self::const_u32_like`] over words held by another owner: see
+    /// [`fuel_graph::NodeHandle::const_words_like`].
+    pub fn const_words_like(
+        &self,
+        words: Arc<dyn fuel_backend_contract::HostWords>,
+        shape: impl Into<Shape>,
+    ) -> std::result::Result<Self, fuel_ir::Error> {
+        Ok(Self {
+            inner: self.inner.const_words_like(words, shape)?,
+        })
+    }
+
     /// Push a [`fuel_graph::Op::Const`] node on the same graph as
     /// `self` **without** populating the graph's storage_map. The
     /// caller binds the storage Arc into the realize call via
