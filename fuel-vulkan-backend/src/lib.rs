@@ -10,6 +10,7 @@
 pub mod byte_storage;
 pub mod capture;
 pub mod dyn_impl;
+mod host_staged;
 pub mod mapped_meter;
 pub mod pipelines;
 pub mod probe;

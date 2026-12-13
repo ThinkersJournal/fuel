@@ -25,10 +25,11 @@
 use std::any::Any;
 use std::sync::{Arc, Mutex};
 
-use fuel_backend_contract::dyn_backend::{DynBackendDevice, DynBackendStorage};
+use fuel_backend_contract::dyn_backend::{DynBackendDevice, DynBackendStorage, SharedHostArray};
 use fuel_ir::{DType, DeviceLocation, Error, HostBuffer, Result, Shape};
 
 use crate::VulkanBackend;
+use crate::host_staged::{HostData, HostStagedStorage};
 
 /// `DynBackendDevice` adapter for [`VulkanBackend`].
 pub struct VulkanBackendDevice {
@@ -103,7 +104,7 @@ impl fuel_backend_contract::backend::BackendRuntime for VulkanBackendDevice {
     }
 }
 
-fn vulkan_dyn_err(method: &'static str) -> Error {
+pub(crate) fn vulkan_dyn_err(method: &'static str) -> Error {
     Error::Msg(format!(
         "VulkanBackendDevice::{method}: Vulkan does not return DynBackendStorage \
          objects. The Vulkan storage path runs on the byte-shape substrate \
@@ -149,18 +150,28 @@ impl DynBackendDevice for VulkanBackendDevice {
         Err(vulkan_dyn_err("alloc_uninit_dyn"))
     }
 
-    fn storage_from_host_buffer_dyn(
-        &self,
-        _buf: &HostBuffer,
-    ) -> Result<Box<dyn DynBackendStorage>> {
-        Err(vulkan_dyn_err("storage_from_host_buffer_dyn"))
+    fn storage_from_host_buffer_dyn(&self, buf: &HostBuffer) -> Result<Box<dyn DynBackendStorage>> {
+        self.storage_from_host_buffer_owned_dyn(buf.clone())
     }
 
     fn storage_from_host_buffer_owned_dyn(
         &self,
-        _buf: HostBuffer,
+        buf: HostBuffer,
     ) -> Result<Box<dyn DynBackendStorage>> {
-        Err(vulkan_dyn_err("storage_from_host_buffer_owned_dyn"))
+        Ok(Box::new(HostStagedStorage::new(
+            HostData::Owned(buf),
+            &self.inner,
+        )))
+    }
+
+    fn storage_from_shared_host_dyn(
+        &self,
+        array: &SharedHostArray,
+    ) -> Option<Box<dyn DynBackendStorage>> {
+        Some(Box::new(HostStagedStorage::new(
+            HostData::Shared(array.clone()),
+            &self.inner,
+        )))
     }
 
     fn rand_uniform_dyn(
