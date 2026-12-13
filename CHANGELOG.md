@@ -3,6 +3,12 @@ This documents the main changes to the `fuel` workspace.
 
 > **0.42.0 is not a `main` version.** It is reserved for a seam-only crates.io release (`fuel-kernel-seam-types` and `fuel-kernel-seam` on `unpopped-vocab` ^0.43.2) cut from the branch `seam-vocab-043`. Versions on `main` go 0.41.x, then 0.43.0 (the vocabulary bump); do not stamp 0.42.0 on `main`.
 
+## v0.94.1 - 2026-12-13 (PM-allocated; written by pm-assist from the PR body)
+
+- Separate live `Device::cpu()` values share one weight registry (row 183).
+- A Vulkan device holds a constant's host data and the realize uploads it (row 185).
+- Docs: internal review records moved out of the repository.
+
 ## v0.94.0 - 2026-12-13 (PM-allocated; BREAKING: CpuStorageBytes::align() is 8 while it reads a shared array (row 183); written by pm-assist from the PR body)
 
 - **Breaking:** `CpuStorageBytes::align()` returns 8, not 64, while the storage reads a shared array (64 again once a write has copied it).
