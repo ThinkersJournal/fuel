@@ -32,8 +32,6 @@ SECURITY.md	own		no lineage; 0 of 3 lines verbatim in candle (0%)
 THIRD-PARTY-NOTICES.md	own		judged: the ledger; it reproduces upstream licence texts, which is why git sees a copy of LICENSE-APACHE
 clippy.toml	own		no lineage; 0 of 30 lines verbatim in candle (0%)
 deny.toml	own		no lineage; 0 of 35 lines verbatim in candle (0%)
-docs/PATENT-SWEEP-CHARTS.md	own		no lineage; 0 of 78 lines verbatim in candle (0%)
-docs/PATENT-SWEEP.md	own		no lineage; 0 of 170 lines verbatim in candle (0%)
 docs/SLANG-SEAM-REQUIREMENTS.md	own		no lineage; 0 of 167 lines verbatim in candle (0%)
 docs/agent-org/architect-bootstrap.md	own		no lineage; 0 of 119 lines verbatim in candle (0%)
 docs/architecture/00-index.md	own		no lineage; 0 of 70 lines verbatim in candle (0%)

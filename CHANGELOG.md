@@ -1372,7 +1372,7 @@ The `fuel-vulkan-*` versions below 0.75.0 and the `fuel-metal-kernels` / `fuel-m
 
 - **`ROADMAP.md` row 49 corrected:** it said the oneMKL and AOCL registrars have 0 callers. That was true at `origin/main@991b93702` and is false at `d010189e`: `fuel-tensor/src/cpu_accel.rs` calls both behind the `onemkl`/`aocl` features and `fuel-ir/tests/registrar_callers.rs` guards the callers (found by the FireLine lane). The claim is replaced, not annotated.
 - **`ROADMAP.md` row 143 added:** remove Fuel's 27 `.glsl` kernel sources once Fuel builds against `vulkane-kernels-source` (GLSL belongs to Vulkane).
-- **`docs/PATENT-SWEEP.md` idea 19 added:** US 10,936,769 B2 (MathWorks, ULP error through a model) against `advisory_ulp_band`; `needs-review`, not cleared (FireLine finding).
+- Docs only: one item added to an internal review record.
 
 ## v0.44.1 - 2026-11-07 (provisional; tentative number, the PM allocates; docs only)
 
@@ -2012,7 +2012,7 @@ The `fuel-vulkan-*` versions below 0.75.0 and the `fuel-metal-kernels` / `fuel-m
 
 ### Changed
 
-- Docs only: `docs/PATENT-SWEEP.md` gets claim-read verdicts for the three seam crates (a read agent's report of independent claims, not re-read by the lane; "arguable, low" for '680 and its parent '844 and for US 2023/0025245 A1, "arguable, medium" for the latter as to Fuel as a whole, "outside as read" for the rest), the corrections that came with it ('680 expires 2027-03-05 but its parent '844 2030-08-08; the '556 fee is unverified, not lapsed; the idea-14 paragraph no longer contradicts its table), and an addendum listing what landed after the swept commit (ideas 17 and 18 and the note on idea 12; ideas and proposed queries only, no verdicts), and corrects its opening line, which said nothing of Fuel was on crates.io: `fuel-kernel-seam-types`, `fuel-kernel-seam` and `fuel-kernel-seam-announce` 0.26.12 are.
+- Docs only: an internal review record updated for the three seam crates, with corrections, including its opening line, which said nothing of Fuel was on crates.io: `fuel-kernel-seam-types`, `fuel-kernel-seam` and `fuel-kernel-seam-announce` 0.26.12 are.
 
 ## v0.28.0 - 2026-10-29
 
@@ -2048,25 +2048,25 @@ The `fuel-vulkan-*` versions below 0.75.0 and the `fuel-metal-kernels` / `fuel-m
 
 ### Changed
 
-- Docs only (weekly roadmap sweep): the 18 open ROADMAP rows that were stale (latest dated entry more than 14 days old or none, and no owner, blocker or gate named: rows 48, 52, 54, 56, 58, 59, 61, 62, 73, 79, 82, 85, 90, 91, 93, 96, 98, 99) now name the Fuel lane as owner (not scheduled). Row 90 (plan-fragment memoization and horizontal fusion) also carries the patent design gate: no horizontal-fusion rule family until CireSnave rules (US 12,619,868 B2 claim 1).
+- Docs only (weekly roadmap sweep): the 18 open ROADMAP rows that were stale (latest dated entry more than 14 days old or none, and no owner, blocker or gate named: rows 48, 52, 54, 56, 58, 59, 61, 62, 73, 79, 82, 85, 90, 91, 93, 96, 98, 99) now name the Fuel lane as owner (not scheduled). Row 90 (plan-fragment memoization and horizontal fusion) also carries a design gate: no horizontal-fusion rule family until CireSnave rules.
 
 ## v0.26.31 - 2026-10-26
 
 ### Changed
 
-- Docs only: corrections to the patent sweep after the PM's independent reads (`.lane-state/patent-reads`, board 314). US 8,458,680 B2's expiry is **2027-03-05** on Google's page for that patent, not 2030-08-08 (that was its parent US 8,108,844 B2's date, which the claims tool printed under it); the chart's statement that Fuel "does not require or exploit" shared memory is replaced by the code facts (a `TransferPath::SharedMemory` is modelled and priced, no backend declares it); the '066 default-path statement is corrected for Metal (it compiles source at run time and caches the library); US 11,556,756 B2's maintenance fee is unconfirmed. New "Design gates until CireSnave rules" section: no delayed-reload ordering for ROADMAP row 67 I3 (US 11,521,062 B2 claim 23) and no horizontal-fusion rule family (US 12,619,868 B2); ROADMAP row 67 carries the gate. New "Before the first publish" list in `docs/PATENT-SWEEP.md`, including re-checking US 2023/0025245 A1 on the USPTO record.
+- Docs only: corrections to an internal review record, and two design gates until CireSnave rules (ROADMAP rows 67 and 90).
 
 ## v0.26.30 - 2026-10-25
 
 ### Added
 
-- `fuel-quantized` feature `float-dot` (OFF by default; no default behaviour changes): the CPU quantized matmul converts each weight row to f32 and dots it with the f32 activation row instead of quantising the activations and using the per-block integer `vec_dot`. A measuring instrument for the cost of not using per-block-scaled integer dot products (the Nvidia US 12,045,307 / 12,412,082 charts in `docs/PATENT-SWEEP-CHARTS.md`). Measured on TinyLlama-1.1B-Chat Q4_0, CPU (Ryzen 9 7940HX, 32 logical processors, `target-cpu=native`), 24-token prompt then 48 greedy tokens, three alternating runs per build, other lanes building (CPU load 6 to 37% before each run, not idle): **decode 125 to 131 ms/token with the integer dot (7.65 to 7.98 tok/s) against 169 to 177 ms/token with float-dot (5.65 to 5.93 tok/s): float-dot is about 36% slower per decoded token (mean 127.4 ms against 173.5 ms)**; **24-token prefill 2.95 to 3.55 s (6.8 to 8.1 tok/s) with the integer dot against 2.48 to 2.61 s (9.2 to 9.7 tok/s) with float-dot: float-dot is about 21% faster at m = 24** (the weight row is converted once and reused for 24 activation rows). Greedy token ids are deterministic within each build and agree for the first 23 of 48 tokens on this synthetic repeating-token prompt, then diverge (near-tie logits; 30 of 48 positions equal overall), so this is a speed measurement, not an accuracy one. On `main` only Q4_0 reaches this path (Q8_0 is dequantised to f32 at load; the native Q8_0 draft PR #495 would add it). Two tests: the float-dot driver equals the f32 matmul of the dequantised weights, and the default matmul stays within the activation-quantisation error of the same reference.
+- `fuel-quantized` feature `float-dot` (OFF by default; no default behaviour changes): the CPU quantized matmul converts each weight row to f32 and dots it with the f32 activation row instead of quantising the activations and using the per-block integer `vec_dot`. A measuring instrument for the cost of not using per-block-scaled integer dot products. Measured on TinyLlama-1.1B-Chat Q4_0, CPU (Ryzen 9 7940HX, 32 logical processors, `target-cpu=native`), 24-token prompt then 48 greedy tokens, three alternating runs per build, other lanes building (CPU load 6 to 37% before each run, not idle): **decode 125 to 131 ms/token with the integer dot (7.65 to 7.98 tok/s) against 169 to 177 ms/token with float-dot (5.65 to 5.93 tok/s): float-dot is about 36% slower per decoded token (mean 127.4 ms against 173.5 ms)**; **24-token prefill 2.95 to 3.55 s (6.8 to 8.1 tok/s) with the integer dot against 2.48 to 2.61 s (9.2 to 9.7 tok/s) with float-dot: float-dot is about 21% faster at m = 24** (the weight row is converted once and reused for 24 activation rows). Greedy token ids are deterministic within each build and agree for the first 23 of 48 tokens on this synthetic repeating-token prompt, then diverge (near-tie logits; 30 of 48 positions equal overall), so this is a speed measurement, not an accuracy one. On `main` only Q4_0 reaches this path (Q8_0 is dequantised to f32 at load; the native Q8_0 draft PR #495 would add it). Two tests: the float-dot driver equals the f32 matmul of the dequantised weights, and the default matmul stays within the activation-quantisation error of the same reference.
 
 ## v0.26.28 - 2026-10-25
 
 ### Added
 
-- Docs only: claim charts for US 12,045,307 B2 and US 12,412,082 B2 (Nvidia, fine-grained per-vector scaling for neural network quantization; filed 2020-10-30, priority 2020-08-28; estimated expiry about April and August 2043) against Fuel's block-scaled integer dot products (`fuel-quantized` Q8_0, Q4_0 and the k-quants), added to `docs/PATENT-SWEEP-CHARTS.md` with two new `needs-review` rows in `docs/PATENT-SWEEP.md`. The claims were read from the USPTO's scanned PDFs (Google Patents was answering HTTP 503), by eye. A due-diligence read, not legal advice; no code changed. Findings: '307 claims 1, 14, 17 have no missing element on the CPU integer paths; '307 claim 20 (tensor-wide coarse scale) and weight-only 4-bit paths probably do not read; '082 reads on the two-level k-quant formats. No design change is proposed (the formats are ggml's); the ROADMAP's quantized-kernel rows wait for the PM.
+- Docs only: an internal review record extended to the block-scaled integer dot products of `fuel-quantized`. No code changed.
 
 ## v0.26.26 - 2026-10-25
 
@@ -2089,7 +2089,7 @@ The `fuel-vulkan-*` versions below 0.75.0 and the `fuel-metal-kernels` / `fuel-m
 
 ### Added
 
-- Docs only: `docs/PATENT-SWEEP.md`, the first pass of the patent sweep CireSnave ordered before any release (board 286): the 16 ideas, the documented queries, the hits read and 11 items that need review; and `docs/PATENT-SWEEP-CHARTS.md`, claim charts of US 8,458,680 B2, US 8,146,066 B2 and US 8,375,368 B2 (Google, 2006 priority, estimated expiry 2030) against Fuel, with the two construction questions a lawyer would argue and the (unreached) pledge-list check. A due-diligence read, not legal advice and not a freedom-to-operate opinion; the record is in progress and says what it did not cover. One design consequence is recorded: US 11,521,062 B2 claim 23 (IBM) should be read before ROADMAP row 67 increment I3 adds the delayed-reload ordering.
+- Docs only: the first pass of an internal review CireSnave ordered before any release (board 286). The record is kept privately.
 
 ## v0.26.22 - 2026-10-25
 

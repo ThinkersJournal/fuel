@@ -36,7 +36,7 @@ Recommendation: keep the three-way split, because it already mirrors KISS's sub-
 
 - Fuel: workspace `Cargo.toml` swaps three `path` members/pins for crates.io FireLine crates (`~`/exact); delete the three crates and the `[patch.crates-io]` block; rewrite `use fuel_kernel_seam*::` in 37 files (mechanical rename; no logic); packaged-notice, provenance and publish-plan entries drop 3 crates; `jit-synth` coherence check gets a CI test that only ONE copy of each FireLine crate is in `cargo tree`. Breaking: yes (public re-exports of seam types, if any, change path); Fuel's second number moves once.
 - baracuda: see section 8 (its lane's half, merged here).
-- Order (FireLine HANDOFF): the Fuel-to-producer seam moves first. Sequence: FireLine publishes (patent sweep first) -> Fuel PR and baracuda PR each build against the published crates -> both release; until both land the old crates stay published, so nothing orphans.
+- Order (FireLine HANDOFF): the Fuel-to-producer seam moves first. Sequence: FireLine publishes -> Fuel PR and baracuda PR each build against the published crates -> both release; until both land the old crates stay published, so nothing orphans.
 - Other consumers: none known outside Fuel and baracuda for announce/grammar/synth (crates.io reverse dependencies not queried; FireLine inventory should). `lightbulb`, `unpopped` and `vulkane` were not checked here.
 
 ## 5. The conformance test that fails if either side drifts
