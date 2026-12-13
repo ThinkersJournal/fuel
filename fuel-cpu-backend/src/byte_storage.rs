@@ -23,6 +23,7 @@ use std::sync::Arc;
 
 use bytemuck::Pod;
 use fuel_backend_contract::backend::BackendStorage;
+use fuel_backend_contract::dyn_backend::SharedHostArray;
 use fuel_ir::{Error, Result};
 
 /// Required alignment for CPU storage allocations. AVX-512-friendly;
@@ -39,6 +40,21 @@ pub const CPU_ALIGN_BYTES: usize = 64;
 #[derive(Debug, Clone)]
 pub struct CpuStorageBytes {
     bytes: Arc<AlignedBytes>,
+    /// A caller's array, read in place of `bytes` (which is then empty) until the first
+    /// write copies it. Its data follows the two counters of its `Arc`, so it is at least
+    /// 8-byte aligned, which covers every dtype.
+    shared: Option<SharedHostArray>,
+}
+
+fn shared_bytes(array: &SharedHostArray) -> Option<&[u8]> {
+    match array {
+        SharedHostArray::U8(a) => Some(a),
+        SharedHostArray::U32(a) => Some(bytemuck::cast_slice(a)),
+        SharedHostArray::BF16(a) => Some(bytemuck::cast_slice(a)),
+        SharedHostArray::F16(a) => Some(bytemuck::cast_slice(a)),
+        SharedHostArray::F32(a) => Some(bytemuck::cast_slice(a)),
+        _ => None,
+    }
 }
 
 impl CpuStorageBytes {
@@ -46,7 +62,17 @@ impl CpuStorageBytes {
     pub fn from_zero_bytes(len_bytes: usize) -> Self {
         Self {
             bytes: Arc::new(AlignedBytes::new_zeroed(len_bytes, CPU_ALIGN_BYTES)),
+            shared: None,
         }
+    }
+
+    /// Read `array` in place, without copying it. `None` for an element type this
+    /// storage cannot view as bytes.
+    pub fn from_shared(array: SharedHostArray) -> Option<Self> {
+        shared_bytes(&array)?;
+        let mut storage = Self::from_zero_bytes(0);
+        storage.shared = Some(array);
+        Some(storage)
     }
 
     /// Phase 7.5 A4 substrate alloc. Allocates `byte_count` zero-
@@ -65,6 +91,7 @@ impl CpuStorageBytes {
         }
         Self {
             bytes: Arc::new(buf),
+            shared: None,
         }
     }
 
@@ -77,17 +104,24 @@ impl CpuStorageBytes {
 
     /// Total byte count.
     pub fn len_bytes(&self) -> usize {
-        self.bytes.len()
+        self.bytes().len()
     }
 
-    /// Alignment in bytes (always [`CPU_ALIGN_BYTES`]).
+    /// The alignment this storage guarantees: [`CPU_ALIGN_BYTES`] for its own buffer, 8
+    /// for a shared array it reads in place.
     pub fn align(&self) -> usize {
-        self.bytes.align()
+        match self.shared {
+            Some(_) => 8,
+            None => self.bytes.align(),
+        }
     }
 
     /// Borrow the raw bytes immutably.
     pub fn bytes(&self) -> &[u8] {
-        self.bytes.as_slice()
+        self.shared
+            .as_ref()
+            .and_then(shared_bytes)
+            .unwrap_or_else(|| self.bytes.as_slice())
     }
 
     /// Borrow the bytes as a typed slice. Returns `Err` if the byte
@@ -123,6 +157,9 @@ impl CpuStorageBytes {
     /// manually. Cost when `Arc` is unique: one atomic load (no
     /// copy). Cost when shared: one allocation + one memcpy.
     pub fn bytes_mut(&mut self) -> &mut [u8] {
+        if let Some(array) = self.shared.take() {
+            *self = Self::from_bytes(shared_bytes(&array).unwrap_or_default());
+        }
         Arc::make_mut(&mut self.bytes).as_slice_mut()
     }
 
@@ -164,7 +201,8 @@ impl CpuStorageBytes {
     /// `CpuStorageBytes` shares the same `Arc`). Useful for tests and
     /// for reasoning about CoW behavior.
     pub fn is_uniquely_owned(&self) -> bool {
-        Arc::strong_count(&self.bytes) == 1
+        // A shared array is not this storage's own: a write would copy it.
+        self.shared.is_none() && Arc::strong_count(&self.bytes) == 1
     }
 }
 
@@ -178,6 +216,21 @@ impl BackendStorage for CpuStorageBytes {
 mod tests {
     use super::*;
     use half::{bf16, f16};
+
+    /// A shared array is read in place; the first write copies it and leaves it unchanged.
+    #[test]
+    fn a_shared_array_is_copied_on_the_first_write() {
+        let source: Arc<[f32]> = vec![1.0_f32, 2.0].into();
+        let mut s =
+            CpuStorageBytes::from_shared(SharedHostArray::F32(Arc::clone(&source))).unwrap();
+        assert_eq!(s.len_bytes(), 8);
+        assert_eq!(s.bytes().as_ptr(), source.as_ptr().cast::<u8>());
+        assert!(!s.is_uniquely_owned());
+        s.as_slice_mut::<f32>().unwrap()[0] = 9.0;
+        assert_eq!(s.as_slice::<f32>().unwrap(), &[9.0, 2.0]);
+        assert_eq!(&source[..], &[1.0, 2.0]);
+        assert_eq!(s.align(), CPU_ALIGN_BYTES);
+    }
 
     #[test]
     fn from_zero_bytes_round_trip() {

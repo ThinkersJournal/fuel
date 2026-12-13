@@ -61,6 +61,12 @@ pub trait DynBackendStorage: Send + Sync + std::fmt::Debug {
     /// Copy the entire storage to a [`HostBuffer`](fuel_ir::HostBuffer).
     fn to_host_buffer_dyn(&self) -> Result<HostBuffer>;
 
+    /// The shared host array this storage still reads in place, if it does. A caller that
+    /// only reads can hold the same array instead of copying it.
+    fn shared_host_array(&self) -> Option<SharedHostArray> {
+        None
+    }
+
     /// Deprecated alias for `to_host_buffer_dyn`.
     fn to_cpu_storage_dyn(&self) -> Result<HostBuffer> {
         self.to_host_buffer_dyn()

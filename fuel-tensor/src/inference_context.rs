@@ -2344,7 +2344,7 @@ impl InferenceContext {
             graph,
             targets,
             &self.device,
-            self.cloned_persistent(),
+            self.cpu_realize_cache(graph)?,
             env,
         )
     }
@@ -2365,8 +2365,19 @@ impl InferenceContext {
             targets,
             n_host,
             &self.device,
-            self.cloned_persistent(),
+            self.cpu_realize_cache(graph)?,
         )
+    }
+
+    /// [`Self::realize_cache`] on the CPU, where each context has its own handle onto a resident
+    /// weight. Elsewhere only the persistent entries: these realizes return more than host values,
+    /// and a device's resident storage is shared by handle.
+    fn cpu_realize_cache(&self, graph: &Arc<RwLock<Graph>>) -> Result<StorageCache> {
+        if self.device.location() == DeviceLocation::Cpu {
+            self.realize_cache(graph)
+        } else {
+            Ok(self.cloned_persistent())
+        }
     }
 
     /// [`Self::cloned_persistent`] plus the resident copy of every weight `Const` of `graph` whose
@@ -2405,6 +2416,22 @@ impl InferenceContext {
         residency.sweep_orphans();
         for (id, origin) in wanted {
             let resident = residency.get_or_upload(&origin, || {
+                if self.device.location() == DeviceLocation::Cpu {
+                    let g = graph
+                        .read()
+                        .map_err(|_| Error::Msg("graph lock poisoned".into()).bt())?;
+                    if let Some(slot) = g.storage_for(id) {
+                        let slot = slot
+                            .read()
+                            .map_err(|_| Error::Msg("slot lock poisoned".into()).bt())?;
+                        let elems = g.node(id).shape.elem_count();
+                        if let Some(storage) =
+                            crate::pipelined_bridge::cpu_storage_in_place(&slot, elems)
+                        {
+                            return Ok(Arc::new(RwLock::new(storage)));
+                        }
+                    }
+                }
                 let host = {
                     let g = graph
                         .read()
@@ -3201,6 +3228,31 @@ mod tests {
                 .expect("cpu realize");
             assert_eq!(out, vec![2.0, 4.0, 6.0]);
         }
+        assert_eq!(dev.weight_residency_stats().uploads, 1);
+    }
+
+    /// The resident copy of a weight that already reads a shared array is that array.
+    #[test]
+    fn a_cpu_resident_weight_is_the_shared_array() {
+        let dev = Device::cpu();
+        let w: Arc<[f32]> = vec![1.0, 2.0, 3.0].into();
+        let seeded = seeded_cpu_weight(&dev, &w);
+        assert_eq!(cpu_data_ptr(&seeded), w.as_ptr().cast::<u8>());
+    }
+
+    /// A many-target CPU realize takes its weights from the residency, like a one-target one.
+    #[test]
+    fn a_cpu_realize_many_uses_the_resident_weight() {
+        let dev = Device::cpu();
+        let w: Arc<[f32]> = vec![1.0, 2.0, 3.0].into();
+        let a =
+            fuel_graph::NodeHandle::from_f32(Arc::clone(&w), Shape::from_dims(&[3]), dev.as_dyn())
+                .unwrap();
+        let y = a.add(&a);
+        let out = InferenceContext::new(dev.clone())
+            .realize_many_as::<f32>(y.graph(), &[y.id()])
+            .expect("cpu realize_many");
+        assert_eq!(out, vec![vec![2.0, 4.0, 6.0]]);
         assert_eq!(dev.weight_residency_stats().uploads, 1);
     }
 }
