@@ -1577,6 +1577,11 @@ impl Qwen3Model {
         let logits_flat = logits
             .reshape(Shape::from_dims(&[k * cfg.vocab_size]))?
             .to_dtype(DType::F32)?;
+        let cache = fuel_tensor::inference_context::seed_resident_weights(
+            dev,
+            logits_flat.graph_tensor().graph(),
+            cache,
+        )?;
         let flat = fuel_tensor::pipelined_bridge::realize_one_as_with_initial::<f32>(
             logits_flat.graph_tensor().graph(),
             logits_flat.graph_tensor().id(),
@@ -1958,6 +1963,56 @@ mod tests {
         for bad in [&[][..], &[m.config.vocab_size as u32][..], &[1u32; 80][..]] {
             assert!(m.forward_paged_prefill(bad, &mut pool, b).is_err());
             assert_eq!(pool.core().filled_tokens(b), Some(PAGED_SEQ.len() + 1));
+        }
+    }
+
+    /// Every paged route takes its weights from the device's weight registry, so two
+    /// held plans share one device copy. The registry pins the source array: that pin
+    /// is what shows the route went through it.
+    #[test]
+    fn paged_routes_share_resident_weights() {
+        use fuel_tensor::inference_context::PagedDecodePlan;
+        for route in ["step", "persistent", "prefill"] {
+            let m = paged_model(0.4);
+            let pins = || {
+                let WeightStorage::F32(q) = &m.weights.layers[0].attn_q else {
+                    panic!("the tiny model's weights are f32");
+                };
+                [
+                    Arc::strong_count(&m.weights.token_embedding),
+                    Arc::strong_count(q),
+                ]
+            };
+            let unpinned = pins();
+            let mut pool = paged_pool(&m);
+            let s = pool.core_mut().open();
+            match route {
+                "step" => {
+                    m.forward_paged_step(1, &mut pool, s).unwrap();
+                }
+                "persistent" => {
+                    let mut ds = None;
+                    m.forward_paged_step_persistent(
+                        1,
+                        &mut pool,
+                        s,
+                        4,
+                        PagedDecodePlan::PlanOnce,
+                        &mut ds,
+                    )
+                    .unwrap();
+                }
+                _ => {
+                    m.forward_paged_prefill(&[1, 2, 3], &mut pool, s).unwrap();
+                }
+            }
+            assert!(
+                pins()
+                    .iter()
+                    .zip(unpinned)
+                    .all(|(now, before)| *now > before),
+                "{route}: weights were uploaded outside the registry"
+            );
         }
     }
 

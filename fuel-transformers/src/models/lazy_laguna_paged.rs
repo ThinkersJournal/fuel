@@ -356,6 +356,11 @@ impl LagunaModel {
         };
         let mut cache = StorageCache::new();
         let (logits, _) = self.paged_logits(h, &step, &mut cache)?;
+        let cache = fuel_tensor::inference_context::seed_resident_weights(
+            &device,
+            logits.graph_tensor().graph(),
+            cache,
+        )?;
         fuel_tensor::pipelined_bridge::realize_one_as_with_initial::<f32>(
             logits.graph_tensor().graph(),
             logits.graph_tensor().id(),
@@ -487,6 +492,53 @@ mod tests {
             .iter()
             .map(|&t| m.forward_paged_step(t, &mut pool, session).unwrap())
             .collect()
+    }
+
+    /// Every paged route takes its weights from the device's weight registry, so two
+    /// held plans share one device copy. The registry pins the source array: that pin
+    /// is what shows the route went through it.
+    #[test]
+    fn paged_routes_share_resident_weights() {
+        use fuel_tensor::inference_context::PagedDecodePlan;
+        for route in ["step", "persistent"] {
+            let m = tiny();
+            let pins = || {
+                let fuel_tensor::lazy::WeightStorage::F32(q) = &m.weights.layers[0].attn_q else {
+                    panic!("the tiny model's weights are f32");
+                };
+                [
+                    Arc::strong_count(&m.weights.token_embedding),
+                    Arc::strong_count(q),
+                ]
+            };
+            let unpinned = pins();
+            let mut pool = pool(&m);
+            let s = pool.core_mut().open();
+            match route {
+                "step" => {
+                    m.forward_paged_step(1, &mut pool, s).unwrap();
+                }
+                _ => {
+                    let mut ds = None;
+                    m.forward_paged_step_persistent(
+                        1,
+                        &mut pool,
+                        s,
+                        4,
+                        PagedDecodePlan::PlanOnce,
+                        &mut ds,
+                    )
+                    .unwrap();
+                }
+            }
+            assert!(
+                pins()
+                    .iter()
+                    .zip(unpinned)
+                    .all(|(now, before)| *now > before),
+                "{route}: weights were uploaded outside the registry"
+            );
+        }
     }
 
     #[test]

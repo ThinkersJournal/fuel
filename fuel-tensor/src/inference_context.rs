@@ -2380,82 +2380,9 @@ impl InferenceContext {
         }
     }
 
-    /// [`Self::cloned_persistent`] plus the resident copy of every weight `Const` of `graph` whose
-    /// source array this device has already uploaded (uploading it now the first time).
-    /// `build_const_cache` skips every node already in the cache, so a seeded weight costs the realize
-    /// nothing. Per-call arrays (no live source) are left to `build_const_cache`.
-    ///
-    /// On the CPU every context gets its own handle onto the resident bytes, so a write through one
-    /// handle copies first and no other context sees it.
+    /// [`Self::cloned_persistent`] plus the device's resident weights: see [`seed_resident_weights`].
     fn realize_cache(&self, graph: &Arc<RwLock<Graph>>) -> Result<StorageCache> {
-        let mut cache = self.cloned_persistent();
-        if std::env::var(WEIGHT_RESIDENCY_ENV).as_deref() == Ok("0") {
-            return Ok(cache);
-        }
-        let Some(cap) = weight_residency_cap(&self.device) else {
-            return Ok(cache);
-        };
-        let wanted: Vec<(NodeId, fuel_graph::ConstOrigin)> = {
-            let g = graph
-                .read()
-                .map_err(|_| Error::Msg("graph lock poisoned".into()).bt())?;
-            g.const_origins()
-                .filter(|(id, _)| !cache.contains_key(id))
-                .map(|(id, o)| (id, o.clone()))
-                .collect()
-        };
-        let mut residency = self
-            .device
-            .weights
-            .0
-            .lock()
-            .unwrap_or_else(|p| p.into_inner());
-        // A model that was dropped since the last realize no longer holds its weights: let those go
-        // before taking on new ones, so a model swap does not grow the device's residency.
-        residency.set_cap(Some(cap));
-        residency.sweep_orphans();
-        for (id, origin) in wanted {
-            let resident = residency.get_or_upload(&origin, || {
-                if self.device.location() == DeviceLocation::Cpu {
-                    let g = graph
-                        .read()
-                        .map_err(|_| Error::Msg("graph lock poisoned".into()).bt())?;
-                    if let Some(slot) = g.storage_for(id) {
-                        let slot = slot
-                            .read()
-                            .map_err(|_| Error::Msg("slot lock poisoned".into()).bt())?;
-                        let elems = g.node(id).shape.elem_count();
-                        if let Some(storage) =
-                            crate::pipelined_bridge::cpu_storage_in_place(&slot, elems)
-                        {
-                            return Ok(Arc::new(RwLock::new(storage)));
-                        }
-                    }
-                }
-                let host = {
-                    let g = graph
-                        .read()
-                        .map_err(|_| Error::Msg("graph lock poisoned".into()).bt())?;
-                    let slot = g.storage_for(id).ok_or_else(|| {
-                        Error::Msg(format!("weight Const {id:?} has no storage slot")).bt()
-                    })?;
-                    let slot = slot
-                        .read()
-                        .map_err(|_| Error::Msg("slot lock poisoned".into()).bt())?;
-                    slot.as_dyn().to_host_buffer_dyn()?
-                };
-                crate::pipelined_bridge::upload_host_buffer_to_device(&self.device, host)
-            })?;
-            if let Some(storage) = resident {
-                let storage = if self.device.location() == DeviceLocation::Cpu {
-                    own_cpu_handle(&storage)?
-                } else {
-                    storage
-                };
-                cache.insert(id, storage);
-            }
-        }
-        Ok(cache)
+        seed_resident_weights(&self.device, graph, self.cloned_persistent())
     }
 
     /// Build a [`StorageCache`] containing Arc-clones of every
@@ -2469,6 +2396,83 @@ impl InferenceContext {
         }
         out
     }
+}
+
+/// `cache` plus the resident copy of every weight `Const` of `graph` whose source array `device`
+/// has already uploaded (uploading it now the first time). The pipelined bridge skips every node
+/// already in the cache, so a seeded weight costs the realize nothing. Per-call arrays (no live
+/// source) are left to the bridge. A realize that builds its own cache (the paged decode paths) must
+/// come through here, or each of its graphs holds its own device copy of the model.
+///
+/// On the CPU every caller gets its own handle onto the resident bytes, so a write through one
+/// handle copies first and nobody else sees it.
+pub fn seed_resident_weights(
+    device: &Device,
+    graph: &Arc<RwLock<Graph>>,
+    mut cache: StorageCache,
+) -> Result<StorageCache> {
+    if std::env::var(WEIGHT_RESIDENCY_ENV).as_deref() == Ok("0") {
+        return Ok(cache);
+    }
+    let Some(cap) = weight_residency_cap(device) else {
+        return Ok(cache);
+    };
+    let wanted: Vec<(NodeId, fuel_graph::ConstOrigin)> = {
+        let g = graph
+            .read()
+            .map_err(|_| Error::Msg("graph lock poisoned".into()).bt())?;
+        g.const_origins()
+            .filter(|(id, _)| !cache.contains_key(id))
+            .map(|(id, o)| (id, o.clone()))
+            .collect()
+    };
+    let mut residency = device.weights.0.lock().unwrap_or_else(|p| p.into_inner());
+    // A model that was dropped since the last realize no longer holds its weights: let those go
+    // before taking on new ones, so a model swap does not grow the device's residency.
+    residency.set_cap(Some(cap));
+    residency.sweep_orphans();
+    for (id, origin) in wanted {
+        let resident = residency.get_or_upload(&origin, || {
+            if device.location() == DeviceLocation::Cpu {
+                let g = graph
+                    .read()
+                    .map_err(|_| Error::Msg("graph lock poisoned".into()).bt())?;
+                if let Some(slot) = g.storage_for(id) {
+                    let slot = slot
+                        .read()
+                        .map_err(|_| Error::Msg("slot lock poisoned".into()).bt())?;
+                    let elems = g.node(id).shape.elem_count();
+                    if let Some(storage) =
+                        crate::pipelined_bridge::cpu_storage_in_place(&slot, elems)
+                    {
+                        return Ok(Arc::new(RwLock::new(storage)));
+                    }
+                }
+            }
+            let host = {
+                let g = graph
+                    .read()
+                    .map_err(|_| Error::Msg("graph lock poisoned".into()).bt())?;
+                let slot = g.storage_for(id).ok_or_else(|| {
+                    Error::Msg(format!("weight Const {id:?} has no storage slot")).bt()
+                })?;
+                let slot = slot
+                    .read()
+                    .map_err(|_| Error::Msg("slot lock poisoned".into()).bt())?;
+                slot.as_dyn().to_host_buffer_dyn()?
+            };
+            crate::pipelined_bridge::upload_host_buffer_to_device(device, host)
+        })?;
+        if let Some(storage) = resident {
+            let storage = if device.location() == DeviceLocation::Cpu {
+                own_cpu_handle(&storage)?
+            } else {
+                storage
+            };
+            cache.insert(id, storage);
+        }
+    }
+    Ok(cache)
 }
 
 // ===========================================================================

@@ -1039,6 +1039,11 @@ impl LlamaModel {
         let logits_root = logits
             .reshape(Shape::from_dims(&[cfg.vocab_size]))?
             .to_dtype(DType::F32)?;
+        let cache = fuel_tensor::inference_context::seed_resident_weights(
+            &dev,
+            logits_root.graph_tensor().graph(),
+            cache,
+        )?;
         fuel_tensor::pipelined_bridge::realize_one_as_with_initial::<f32>(
             logits_root.graph_tensor().graph(),
             logits_root.graph_tensor().id(),
@@ -1492,6 +1497,7 @@ impl LlamaModel {
         let mut sym_env = fuel_ir::SymEnv::new();
         sym_env.bind(write_sym, linear)?;
 
+        let cache = fuel_tensor::inference_context::seed_resident_weights(&dev, &graph, cache)?;
         let (effective_target, optimized, base_cache, logits_vec) =
             fuel_tensor::pipelined_bridge::prebuild_optimized_env_capturing_cache::<f32>(
                 &graph,
@@ -1852,6 +1858,11 @@ impl LlamaModel {
         let logits_flat = logits
             .reshape(Shape::from_dims(&[rows * cfg.vocab_size]))?
             .to_dtype(DType::F32)?; // f32 for the realize (no-op under an f32 pool)
+        let cache = fuel_tensor::inference_context::seed_resident_weights(
+            &dev,
+            logits_flat.graph_tensor().graph(),
+            cache,
+        )?;
         let flat = fuel_tensor::pipelined_bridge::realize_one_as_with_initial::<f32>(
             logits_flat.graph_tensor().graph(),
             logits_flat.graph_tensor().id(),
@@ -8211,6 +8222,81 @@ mod generate_tests {
             "bf16 PAGED decode on CUDA VERIFIED: argmax matches contiguous over {} steps",
             all.len()
         );
+    }
+
+    /// Every paged route takes its weights from the device's weight registry (see
+    /// the Qwen3 twin of this test).
+    #[test]
+    fn paged_routes_share_resident_weights() {
+        use fuel_tensor::inference_context::PagedDecodePlan;
+        let cfg = LlamaConfig {
+            vocab_size: 32,
+            dim: 16,
+            n_layers: 2,
+            n_heads: 4,
+            n_kv_heads: 2,
+            head_dim: 4,
+            ffn_dim: 32,
+            norm_eps: 1e-5,
+            rope_base: 10000.0,
+        };
+        let geom = fuel_kv_pool::KvGeometry {
+            n_layers: cfg.n_layers,
+            num_blocks: 8,
+            block_size: 4,
+            n_kv_heads: cfg.n_kv_heads,
+            head_dim: cfg.head_dim,
+            elem_size: 4,
+        };
+        for route in ["step", "persistent", "prefill"] {
+            let m = LlamaModel {
+                config: cfg.clone(),
+                weights: make_tiny_weights(&cfg),
+            };
+            let pins = || {
+                let WeightStorage::F32(q) = &m.weights.layers[0].attn_q else {
+                    panic!("the tiny model's weights are f32");
+                };
+                [
+                    std::sync::Arc::strong_count(&m.weights.token_embedding),
+                    std::sync::Arc::strong_count(q),
+                ]
+            };
+            let unpinned = pins();
+            let dev = fuel_tensor::Device::cpu();
+            let mut pool =
+                fuel_tensor::kv_block_pool_device::DeviceKvPool::new(geom, DType::F32, &dev)
+                    .expect("pool");
+            let s = pool.core_mut().open();
+            match route {
+                "step" => {
+                    m.forward_paged_step(1, &mut pool, s).expect("step");
+                }
+                "persistent" => {
+                    let mut ds = None;
+                    m.forward_paged_step_persistent(
+                        1,
+                        &mut pool,
+                        s,
+                        4,
+                        PagedDecodePlan::PlanOnce,
+                        &mut ds,
+                    )
+                    .expect("persistent");
+                }
+                _ => {
+                    m.forward_paged_prefill(&[1, 2, 3], &mut pool, s)
+                        .expect("prefill");
+                }
+            }
+            assert!(
+                pins()
+                    .iter()
+                    .zip(unpinned)
+                    .all(|(now, before)| *now > before),
+                "{route}: weights were uploaded outside the registry"
+            );
+        }
     }
 
     /// Row 174(a): a prompt chunk in one pass must leave the same logits AND the
