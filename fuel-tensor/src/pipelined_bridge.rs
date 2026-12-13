@@ -1381,6 +1381,20 @@ fn prepare_split(
     Ok((cache, backend_id, effective_targets))
 }
 
+/// CPU storage that reads the array `slot` already shares, without copying it. `None` when the
+/// slot holds its own copy, or the array is not exactly `elem_count` elements.
+pub(crate) fn cpu_storage_in_place(
+    slot: &fuel_backend_contract::Storage,
+    elem_count: usize,
+) -> Option<Storage> {
+    let array = slot.as_dyn().shared_host_array()?;
+    if array.len() != elem_count {
+        return None;
+    }
+    let bytes = fuel_cpu_backend::byte_storage::CpuStorageBytes::from_shared(array)?;
+    Some(Storage::new(BackendStorage::Cpu(bytes), slot.dtype()))
+}
+
 /// For each reachable `Op::Const`, take its legacy storage slot,
 /// extract bytes via the dyn host-buffer interface, and produce a
 /// device-resident `fuel_memory::Storage` keyed in a StorageCache by
@@ -1449,12 +1463,8 @@ pub(crate) fn build_const_cache(
                     .map_err(|_| Error::Msg("slot lock poisoned".into()).bt())?;
                 // A CPU realize reads an array the constant already shares in place.
                 if target_loc == DeviceLocation::Cpu
-                    && let Some(array) = slot.as_dyn().shared_host_array()
-                    && array.len() == node.shape.elem_count()
-                    && let Some(bytes) =
-                        fuel_cpu_backend::byte_storage::CpuStorageBytes::from_shared(array)
+                    && let Some(storage) = cpu_storage_in_place(&slot, node.shape.elem_count())
                 {
-                    let storage = Storage::new(BackendStorage::Cpu(bytes), slot.dtype());
                     cache.insert(id, Arc::new(RwLock::new(storage)));
                     continue;
                 }
