@@ -61,6 +61,11 @@ impl DynBackendStorage for SharedCpuStorage {
         }
     }
 
+    fn shared_host_array(&self) -> Option<SharedHostArray> {
+        // Once an owned copy exists it may have been written to.
+        self.owned.get().is_none().then(|| self.source.clone())
+    }
+
     // `as_any` hands out the owned `CpuStorage`, so every `downcast_ref::<CpuStorage>()`
     // keeps working on an operand that arrives as this type.
     fn as_any(&self) -> &dyn Any {

@@ -1417,6 +1417,8 @@ pub(crate) fn build_const_cache(
     let mut cache = initial;
     cache.reserve(order.len() / 4);
 
+    let target_loc = device.location();
+
     // Pass 1: collect (user_const_id, host_bytes, dtype, need_bytes)
     // for every reachable Op::Const that isn't already in the cache
     // (persistent slots from InferenceContext take precedence).
@@ -1445,6 +1447,17 @@ pub(crate) fn build_const_cache(
                 let slot = slot_arc
                     .read()
                     .map_err(|_| Error::Msg("slot lock poisoned".into()).bt())?;
+                // A CPU realize reads an array the constant already shares in place.
+                if target_loc == DeviceLocation::Cpu
+                    && let Some(array) = slot.as_dyn().shared_host_array()
+                    && array.len() == node.shape.elem_count()
+                    && let Some(bytes) =
+                        fuel_cpu_backend::byte_storage::CpuStorageBytes::from_shared(array)
+                {
+                    let storage = Storage::new(BackendStorage::Cpu(bytes), slot.dtype());
+                    cache.insert(id, Arc::new(RwLock::new(storage)));
+                    continue;
+                }
                 (slot.as_dyn().to_host_buffer_dyn()?, slot.dtype())
             };
             // Truncate to the node's declared shape. The slot's buffer
@@ -1466,7 +1479,6 @@ pub(crate) fn build_const_cache(
         return Ok(cache);
     }
 
-    let target_loc = device.location();
     if target_loc == DeviceLocation::Cpu {
         // CPU realize: short-circuit. CPU→CPU through the executor
         // would be one extra memcpy per Const for no architectural
@@ -2126,6 +2138,31 @@ mod tests {
     use super::*;
     use fuel_dispatch::plan::compile_plan;
     use fuel_ir::{DType, Shape};
+
+    /// A CPU realize holds the array a constant already shares; it makes no copy.
+    #[test]
+    #[allow(irrefutable_let_patterns)] // `Cpu` is the only variant in a CPU-only build.
+    fn a_cpu_const_cache_reads_a_shared_array_in_place() {
+        let data: Arc<[f32]> = vec![1.0, 2.0, 3.0, 4.0].into();
+        let device: Arc<dyn fuel_backend_contract::DynBackendDevice> =
+            Arc::new(fuel_cpu_backend::dyn_impl::CpuBackendDevice);
+        let handle =
+            fuel_graph::NodeHandle::from_f32(Arc::clone(&data), Shape::from_dims(&[2, 2]), &device)
+                .unwrap();
+        let cache = build_const_cache(
+            handle.graph(),
+            &[handle.id()],
+            &Device::cpu(),
+            StorageCache::new(),
+        )
+        .unwrap();
+        let slot = cache[&handle.id()].read().unwrap();
+        let BackendStorage::Cpu(bytes) = &slot.inner else {
+            panic!("expected CPU storage");
+        };
+        assert_eq!(bytes.bytes().as_ptr(), data.as_ptr().cast::<u8>());
+        assert_eq!(bytes.as_slice::<f32>().unwrap(), &data[..]);
+    }
 
     #[test]
     fn feasible_fallback_devices_scopes_to_resident() {
