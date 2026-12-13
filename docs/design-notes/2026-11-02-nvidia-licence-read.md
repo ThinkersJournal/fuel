@@ -142,25 +142,6 @@ sub-agent only). Whether it embodies scaled low-bit kernels: **UNREAD**. Softwar
 Nvidia software on this list is GPU software. Whether Nvidia ships any CPU per-vector-scaled dot-product code:
 **UNREAD** (no CPU product was found in the lists above; absence of a finding is not a finding of absence).
 
-## 5. Dates before 2020-08-28 (cite only, no opinion)
-
-Dates are those printed on the fetched pages (read by a sub-agent through a summarising tool, so re-check before
-citing; the underlying documents were not read in full):
-
-- Drumond, Lin, Jaggi, Falsafi, "Training DNNs with Hybrid Block Floating Point", arXiv 1804.01526, v1 dated
-  4 Apr 2018: dot products in block floating point (a shared exponent per block).
-- Köster et al., "Flexpoint: An Adaptive Numerical Format for Efficient Training of Deep Neural Networks", arXiv
-  1711.02213, v1 dated 6 Nov 2017: tensors share an exponent (granularity is the tensor, not the vector).
-- Jacob et al., "Quantization and Training of Neural Networks for Efficient Integer-Arithmetic-Only Inference", arXiv
-  1712.05877, submitted 15 Dec 2017: integer-only inference (scale granularity **UNREAD**).
-- US 10,579,334 B2, Lo and Chung (Microsoft), "Block floating point computations using shared exponents": filed
-  2018-05-08, published as US20190347072A1 on 2019-11-14, granted 2020-03-03: mantissas grouped with a shared
-  exponent, dot products on the mantissas in integer arithmetic.
-- After the date line (listed so nobody cites them as earlier): VS-Quant, arXiv 2102.04503, submitted 8 Feb 2021;
-  Microsoft Floating Point, NeurIPS 2020 (listed 2020-12-01, page **UNREAD**).
-- **UNREAD / not searched:** GGML and llama.cpp block-quantized dot products, Intel and ARM documents, other
-  conference papers.
-
 ## 5b. Follow-up read of the cuBLAS documentation (2026-11-02, raw page text)
 
 Source: `https://docs.nvidia.com/cuda/cublas/index.html`, footer "Last updated on Oct 12, 2026", fetched with `curl`; the
@@ -186,8 +167,7 @@ the two scaled modes, not for int8).
 
 Still **UNREAD** after this follow-up (tracked as ROADMAP row 141): cuDNN documentation on scaled low-bit kernels; any
 Nvidia CPU product; the int8 scale modes in cuBLASLt; the CUTLASS repository `NOTICE` and kernel headers; NVRTC and cudart
-documentation; any Nvidia sentence inviting commercial use; Intel, ARM and other prior-art documents dated before
-2020-08-28 (llama.cpp and GGML block quantisation date from 2023, after that line, so they are not prior art for it).
+documentation; any Nvidia sentence inviting commercial use.
 
 ## 5c. Follow-up read of the cuDNN backend documentation (2026-11-02, raw page text)
 

@@ -281,6 +281,16 @@ impl Device {
     pub fn cpu() -> Self {
         Device {
             inner: Arc::new(CpuBackendDevice),
+            weights: crate::const_residency::DeviceWeights::for_cpu(),
+        }
+    }
+
+    /// A CPU device with a registry of its own, so a test can count uploads without seeing the
+    /// weights of tests running beside it.
+    #[cfg(test)]
+    pub(crate) fn cpu_private() -> Self {
+        Device {
+            inner: Arc::new(CpuBackendDevice),
             weights: Arc::new(crate::const_residency::DeviceWeights::new()),
         }
     }
@@ -298,7 +308,7 @@ impl Device {
 
     /// Counters of this device's weight residency: how many weight `Const`s were served from an
     /// earlier upload, how many were uploaded, how many were evicted and how many are resident now.
-    /// Shared by every clone of this `Device`. On a CPU device an "upload" is the one shared copy of a
+    /// Shared by every clone of this `Device`, and by every live `Device::cpu()` value. On a CPU device an "upload" is the one shared copy of a
     /// weight that every context on the device reads.
     pub fn weight_residency_stats(&self) -> crate::const_residency::WeightResidencyStats {
         self.weights
@@ -313,7 +323,8 @@ impl Device {
     /// using the device: without it a dropped model's weights are only evicted at the next seeding on
     /// this device (see [`crate::const_residency`]), and one that is still loaded is only evicted when
     /// the byte cap forces it out. The next realize that needs a weight uploads it again. Storages a
-    /// running realize (or a held decode session) still holds stay alive until it ends.
+    /// running realize (or a held decode session) still holds stay alive until it ends. On the CPU the
+    /// registry is the one every `Device::cpu()` value shares, so this clears it for all of them.
     pub fn clear_weight_residency(&self) {
         self.weights
             .0
