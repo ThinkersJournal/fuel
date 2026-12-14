@@ -55,6 +55,7 @@ This documents the main changes to the `fuel` workspace.
 ## v0.93.0 - 2026-12-13 (PM-allocated; BREAKING: PagedAttn gains a window (rows 178-180); written by pm-assist from the PR body)
 
 - **Breaking:** `FusedOpParams::PagedAttn` and `OpParams::PagedAttn` gain a `window` field. New `paged_attn_windowed`.
+- **Fix:** CPU paged attention given a `context_len` shorter than the number of queries in the row now returns an error. Before, the query position underflowed: a build with overflow checks panicked, and one without them let the affected queries attend to every key in the context.
 - **Fix:** the portable paged-attention decomposition, with several queries per row, now masks keys after each query, as the CPU kernel does. Before, it masked only keys past `context_len`.
 - `LagunaModel` paged decode with a sliding window; the Laguna GGUF loader reads tensors from the file instead of the mapping.
 - Not run on CUDA or Vulkan; no real-weight Laguna run.
