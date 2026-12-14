@@ -598,9 +598,10 @@ gguf_mmvq!(mmvq_q5_k, q5_K, Q5K, "mmvq_q5_K");
 gguf_mmvq!(mmvq_q6_k, q6_K, Q6K, "mmvq_q6_K");
 gguf_mmvq!(mmvq_q8_k, q8_K, Q8K, "mmvq_q8_K");
 
-/// Everything the batched MMVQ launcher is called with, already validated, for one expert and the
-/// identity routing (which is a plain `m_rows x ncols` by `nrows x ncols` quantized matmul).
+/// Everything the batched MMVQ launcher is called with, already validated. One expert with the
+/// identity routing is a plain `m_rows x ncols` by `nrows x ncols` quantized matmul.
 struct RowsCall {
+    n_experts: i32,
     nrows: i32,
     ncols: i32,
     weights: *const std::ffi::c_void,
@@ -667,15 +668,44 @@ fn dim_i32(op_label: &'static str, v: usize, dim_index: usize) -> Result<i32> {
     })
 }
 
-/// `out[row, r] = sum_c W[r, c] * act[row, c]` for `m_rows` contiguous f32 activation rows and a
-/// block-packed `nrows x ncols` weight matrix; output is `m_rows x nrows` f32. `launch` makes the
-/// FFI call for the format (see `gguf_mmvq_rows!`) and returns its status.
+/// The launcher runs one grid row per activation row, and a CUDA grid is at most this tall.
+const MAX_DISPATCH_ROWS: usize = 65_535;
+
+/// The rows of a call grouped by the expert each one uses: the row indices in expert order, and
+/// where each expert's run starts in that list (`n_experts + 1` entries, the last is the row
+/// count). `Err` when a row names an expert outside the stack.
+fn route_rows(expert_of_row: &[u32], n_experts: usize) -> Result<(Vec<i32>, Vec<usize>)> {
+    let mut offsets = vec![0usize; n_experts + 1];
+    for (row, &expert) in expert_of_row.iter().enumerate() {
+        match offsets.get_mut(expert as usize + 1) {
+            Some(count) => *count += 1,
+            None => fuel_ir::bail!("row {row} picks weight {expert} of a stack of {n_experts}"),
+        }
+    }
+    for e in 0..n_experts {
+        offsets[e + 1] += offsets[e];
+    }
+    let mut next = offsets.clone();
+    let mut order = vec![0_i32; expert_of_row.len()];
+    for (row, &expert) in expert_of_row.iter().enumerate() {
+        order[next[expert as usize]] = dim_i32("route_rows", row, 2)?;
+        next[expert as usize] += 1;
+    }
+    Ok((order, offsets))
+}
+
+/// `out[row, r] = sum_c W[e(row)][r, c] * act[row, c]` for `m_rows` contiguous f32 activation rows
+/// and `n_experts` block-packed `nrows x ncols` weight matrices stored one after another; output is
+/// `m_rows x nrows` f32. `e(row)` is `expert_of_row[row]`, or 0 for every row when there is one
+/// expert and `expert_of_row` is `None`. `launch` makes the FFI call for the format and returns its
+/// status.
 fn mmvq_rows_run(
     weights: &CudaStorageBytes,
     activations: &CudaStorageBytes,
     dtype: GgmlDType,
     dims: (usize, usize, usize),
-    launch: impl FnOnce(&RowsCall) -> i32,
+    (n_experts, expert_of_row): (usize, Option<&[u32]>),
+    launch: impl Fn(&RowsCall) -> i32,
     op_label: &'static str,
 ) -> Result<CudaStorageBytes> {
     let (ncols, nrows, m_rows) = dims;
@@ -686,35 +716,61 @@ fn mmvq_rows_run(
         ))
         .bt());
     }
-    let out_bytes = check_rows_extents(weights, activations, dtype, dims, op_label)?;
+    // The weight extent is that of the whole stack, the output that of one expert per row.
+    let stack_rows = nrows
+        .checked_mul(n_experts)
+        .ok_or_else(|| mmvq_overflow(op_label))?;
+    check_rows_extents(
+        weights,
+        activations,
+        dtype,
+        (ncols, stack_rows, m_rows),
+        op_label,
+    )?;
+    let out_bytes = m_rows
+        .checked_mul(nrows)
+        .and_then(|e| e.checked_mul(std::mem::size_of::<f32>()))
+        .ok_or_else(|| mmvq_overflow(op_label))?;
     if out_bytes == 0 {
         return CudaStorageBytes::alloc(&device, 0);
     }
-    let m_i32 = dim_i32(op_label, m_rows, 2)?;
-    // One expert owning tokens [0, m): identity routing.
-    let ids: Vec<u8> = (0..m_i32).flat_map(|i| i.to_ne_bytes()).collect();
-    let offsets: Vec<u8> = [0_i32, m_i32]
-        .iter()
-        .flat_map(|i| i.to_ne_bytes())
-        .collect();
-    let ids_dev = CudaStorageBytes::from_cpu_bytes(&device, &ids)?;
-    let offsets_dev = CudaStorageBytes::from_cpu_bytes(&device, &offsets)?;
-    let scratch = Workspace::alloc(&device, m_rows * std::mem::size_of::<i32>())?;
-    let out_buf = device.alloc_zeros::<u8>(out_bytes)?;
-    let call = RowsCall {
-        nrows: dim_i32(op_label, nrows, 1)?,
-        ncols: dim_i32(op_label, ncols, 0)?,
-        weights: weights.buffer().as_raw().0 as *const std::ffi::c_void,
-        activations: activations.buffer().as_raw().0 as *const std::ffi::c_void,
-        sorted_token_ids: ids_dev.buffer().as_raw().0 as *const i32,
-        expert_offsets: offsets_dev.buffer().as_raw().0 as *const i32,
-        output: out_buf.as_raw().0 as *mut std::ffi::c_void,
-        workspace: scratch.as_raw(),
-        workspace_bytes: scratch.bytes(),
-        stream: device.stream().as_raw(),
+    let (order, offsets) = match expert_of_row {
+        Some(experts) if experts.len() == m_rows => route_rows(experts, n_experts)?,
+        None if n_experts == 1 => (
+            (0..dim_i32(op_label, m_rows, 2)?).collect(),
+            vec![0, m_rows],
+        ),
+        _ => fuel_ir::bail!("{op_label}: {m_rows} rows need one expert index each"),
     };
-    let status = launch(&call);
-    check(status, op_label)?;
+    let out_buf = device.alloc_zeros::<u8>(out_bytes)?;
+    for (chunk, rows) in order.chunks(MAX_DISPATCH_ROWS).enumerate() {
+        let start = chunk * MAX_DISPATCH_ROWS;
+        let ids: Vec<u8> = rows.iter().flat_map(|i| i.to_ne_bytes()).collect();
+        let mut chunk_offsets = Vec::with_capacity(offsets.len() * 4);
+        for &o in &offsets {
+            let clamped = o.saturating_sub(start).min(rows.len());
+            chunk_offsets.extend_from_slice(&dim_i32(op_label, clamped, 2)?.to_ne_bytes());
+        }
+        let ids_dev = CudaStorageBytes::from_cpu_bytes(&device, &ids)?;
+        let offsets_dev = CudaStorageBytes::from_cpu_bytes(&device, &chunk_offsets)?;
+        // The launcher takes its row count from the workspace size.
+        let scratch = Workspace::alloc(&device, rows.len() * std::mem::size_of::<i32>())?;
+        let call = RowsCall {
+            n_experts: dim_i32(op_label, n_experts, 3)?,
+            nrows: dim_i32(op_label, nrows, 1)?,
+            ncols: dim_i32(op_label, ncols, 0)?,
+            weights: weights.buffer().as_raw().0 as *const std::ffi::c_void,
+            activations: activations.buffer().as_raw().0 as *const std::ffi::c_void,
+            sorted_token_ids: ids_dev.buffer().as_raw().0 as *const i32,
+            expert_offsets: offsets_dev.buffer().as_raw().0 as *const i32,
+            output: out_buf.as_raw().0 as *mut std::ffi::c_void,
+            workspace: scratch.as_raw(),
+            workspace_bytes: scratch.bytes(),
+            stream: device.stream().as_raw(),
+        };
+        debug_assert_eq!(call.workspace_bytes, rows.len() * 4);
+        check(launch(&call), op_label)?;
+    }
     Ok(CudaStorageBytes::from_parts(
         Arc::new(out_buf),
         device,
@@ -738,17 +794,18 @@ macro_rules! gguf_mmvq_rows {
                     activations,
                     GgmlDType::$dtype,
                     (ncols, nrows, m_rows),
+                    (1, None),
                     |c| {
                         // SAFETY: `mmvq_rows_run` built `c` from device buffers on one device and
                         // checked, before this call: W's read extent and one activation row
                         // (`validate_mmvq_extent`), all `m_rows` activation rows, the id and
-                        // offset buffers it just built (`4 * m_rows` and 8 bytes), a workspace of
-                        // `m_rows * 4` bytes as the launcher requires, and `m_rows * nrows` f32 of
-                        // output. `topk_weights` is null (weight 1.0) and `top_k == 1` (plain
-                        // store, no output aliasing).
+                        // offset buffers it just built (4 bytes per row of the launch, and 8 bytes), a workspace
+                        // of 4 bytes per row of the launch as the launcher requires, and `m_rows * nrows`
+                        // f32 of output. `topk_weights` is null (weight 1.0) and `top_k == 1`
+                        // (plain store, no output aliasing).
                         unsafe {
                             sys::[<baracuda_kernels_mmvq_ $sys_stem _batched_run>](
-                                1,
+                                c.n_experts,
                                 c.nrows,
                                 c.ncols,
                                 c.weights,
@@ -783,6 +840,56 @@ gguf_mmvq_rows!(mmvq_rows_q5_k, q5_K, Q5K, "mmvq_rows_q5_K");
 gguf_mmvq_rows!(mmvq_rows_q6_k, q6_K, Q6K, "mmvq_rows_q6_K");
 gguf_mmvq_rows!(mmvq_rows_q8_k, q8_K, Q8K, "mmvq_rows_q8_K");
 
+macro_rules! gguf_mmvq_indexed {
+    ($name:ident, $sys_stem:ident, $dtype:ident, $op_label:expr $(,)?) => {
+        ::paste::paste! {
+            #[doc = concat!("Baracuda GGUF `", $op_label, "`: activation row `r` times weight `expert_of_row[r]` of `n_experts` block-packed `nrows x ncols` matrices stored one after another; `m_rows x nrows` f32 out (batched MMVQ).")]
+            pub fn $name(
+                weights: &CudaStorageBytes,
+                activations: &CudaStorageBytes,
+                ncols: usize,
+                nrows: usize,
+                n_experts: usize,
+                expert_of_row: &[u32],
+            ) -> Result<CudaStorageBytes> {
+                mmvq_rows_run(
+                    weights,
+                    activations,
+                    GgmlDType::$dtype,
+                    (ncols, nrows, expert_of_row.len()),
+                    (n_experts, Some(expert_of_row)),
+                    |c| {
+                        // SAFETY: as in `gguf_mmvq_rows!`, with W's read extent checked for
+                        // `n_experts` matrices, every expert index below `n_experts` and every row
+                        // index below `m_rows` (`route_rows`), and `n_experts + 1` offsets.
+                        unsafe {
+                            sys::[<baracuda_kernels_mmvq_ $sys_stem _batched_run>](
+                                c.n_experts,
+                                c.nrows,
+                                c.ncols,
+                                c.weights,
+                                c.activations,
+                                c.sorted_token_ids,
+                                c.expert_offsets,
+                                std::ptr::null(),
+                                c.output,
+                                1,
+                                c.workspace,
+                                c.workspace_bytes,
+                                c.stream,
+                            )
+                        }
+                    },
+                    $op_label,
+                )
+            }
+        }
+    };
+}
+
+gguf_mmvq_indexed!(mmvq_indexed_q4_k, q4_K, Q4K, "mmvq_indexed_q4_K");
+gguf_mmvq_indexed!(mmvq_indexed_q6_k, q6_K, Q6K, "mmvq_indexed_q6_K");
+
 /// GAP-331: the MMVQ argument checks, without a device. Every decline test
 /// breaks exactly one predicate and pins that predicate's message, so a
 /// different check cannot satisfy it; each has an accepted neighbour, so an
@@ -790,6 +897,20 @@ gguf_mmvq_rows!(mmvq_rows_q8_k, q8_K, Q8K, "mmvq_rows_q8_K");
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rows_are_grouped_by_expert_in_their_own_order() {
+        let (order, offsets) = route_rows(&[2, 0, 2, 2], 4).unwrap();
+        assert_eq!(order, [1, 0, 2, 3]);
+        assert_eq!(offsets, [0, 1, 1, 4, 4]);
+        // The last expert of the stack is accepted, the next one is not.
+        assert!(route_rows(&[3], 4).is_ok());
+        let err = route_rows(&[0, 4], 4).unwrap_err().to_string();
+        assert!(
+            err.contains("row 1 picks weight 4 of a stack of 4"),
+            "{err}"
+        );
+    }
 
     const F32: usize = std::mem::size_of::<f32>();
 
