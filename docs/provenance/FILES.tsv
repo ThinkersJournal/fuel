@@ -1031,7 +1031,7 @@ fuel-inference/src/hybrid_state.rs	own		no lineage; 0 of 98 lines verbatim in ca
 fuel-inference/src/kv_compress.rs	own		no lineage; 2 of 327 lines verbatim in candle (1%)
 fuel-inference/src/lib.rs	own		no lineage; 1 of 90 lines verbatim in candle (1%)
 fuel-inference/src/moe_routing.rs	own		no lineage; 2 of 238 lines verbatim in candle (1%)
-fuel-inference/src/multi_session.rs	own		no lineage; 10 of 2915 lines verbatim in candle (0%)
+fuel-inference/src/multi_session.rs	own		no lineage; 12 of 3512 lines verbatim in candle (0%)
 fuel-inference/src/ngram_draft.rs	own		no lineage; 1 of 112 lines verbatim in candle (1%)
 fuel-inference/src/prefix_cache.rs	own		no lineage; 6 of 182 lines verbatim in candle (3%)
 fuel-inference/src/scheduler.rs	not-traced	candle-transformers/src/models/z_image/scheduler.rs	same file name as candle candle-transformers/src/models/z_image/scheduler.rs; a port or re-expression is presumed until judged
@@ -1417,7 +1417,7 @@ fuel-tensor/src/factories.rs	own		no lineage; 0 of 194 lines verbatim in candle 
 fuel-tensor/src/inference_context.rs	own		no lineage; 16 of 1776 lines verbatim in candle (1%)
 fuel-tensor/src/judge/cache.rs	own		no lineage; 0 of 41 lines verbatim in candle (0%)
 fuel-tensor/src/judge/mod.rs	own		no lineage; 4 of 2130 lines verbatim in candle (0%)
-fuel-tensor/src/kv_block_pool_device.rs	own		no lineage; 4 of 1214 lines verbatim in candle (0%)
+fuel-tensor/src/kv_block_pool_device.rs	own		no lineage; 5 of 1330 lines verbatim in candle (0%)
 fuel-tensor/src/lazy.rs	not-traced	candle-core/tests/bilinear_tests.rs	39 of 6466 lines also appear in candle (mostly candle-core/tests/bilinear_tests.rs); not judged
 fuel-tensor/src/lazy_latent_cache.rs	own		no lineage; 4 of 238 lines verbatim in candle (2%)
 fuel-tensor/src/lib.rs	own		no lineage; 8 of 84 lines verbatim in candle (10%)
@@ -1462,6 +1462,7 @@ fuel-tensor/tests/lazy_interpolate2d_oracle.rs	own		no lineage; 1 of 83 lines ve
 fuel-tensor/tests/matmul_k_split.rs	own		no lineage; 0 of 36 lines verbatim in candle (0%)
 fuel-tensor/tests/nonzero_indices.rs	own		no lineage; 0 of 122 lines verbatim in candle (0%)
 fuel-tensor/tests/paged_attn_oracle.rs	own		no lineage; 0 of 38 lines verbatim in candle (0%)
+fuel-tensor/tests/paged_one_row_prefill_live.rs	own		no lineage; 0 of 51 lines verbatim in candle (0%)
 fuel-tensor/tests/phase6a_structured_panics.rs	own		no lineage; 0 of 40 lines verbatim in candle (0%)
 fuel-tensor/tests/phase7b_aocl_anchor.rs	own		no lineage; 0 of 50 lines verbatim in candle (0%)
 fuel-tensor/tests/phase7b_conv2d_oracle.rs	own		no lineage; 0 of 32 lines verbatim in candle (0%)
@@ -1621,7 +1622,7 @@ fuel-transformers/src/models/lazy_quantized_t5.rs	not-traced		lives in a directo
 fuel-transformers/src/models/lazy_quantized_whisper.rs	not-traced		names candle in its text; not judged
 fuel-transformers/src/models/lazy_qwen2.rs	not-traced	candle-transformers/src/models/llama.rs	44 of 961 lines also appear in candle (mostly candle-transformers/src/models/llama.rs); not judged
 fuel-transformers/src/models/lazy_qwen2_moe.rs	not-traced	candle-transformers/src/models/qwen2_moe.rs	same file name as candle candle-transformers/src/models/qwen2_moe.rs; a port or re-expression is presumed until judged
-fuel-transformers/src/models/lazy_qwen3.rs	not-traced	candle-transformers/src/models/llama.rs	51 of 1522 lines also appear in candle (mostly candle-transformers/src/models/llama.rs); not judged
+fuel-transformers/src/models/lazy_qwen3.rs	not-traced	candle-transformers/src/models/llama.rs	51 of 1453 lines also appear in candle (mostly candle-transformers/src/models/llama.rs); not judged
 fuel-transformers/src/models/lazy_qwen3_5.rs	not-traced	candle-transformers/src/models/granitemoehybrid.rs	24 of 342 lines also appear in candle (mostly candle-transformers/src/models/granitemoehybrid.rs); not judged
 fuel-transformers/src/models/lazy_qwen3_5_attn.rs	not-traced		lives in a directory that mirrors candle-transformers/src/models/; no same-name file; not judged
 fuel-transformers/src/models/lazy_qwen3_5_decode.rs	not-traced		lives in a directory that mirrors candle-transformers/src/models/; no same-name file; not judged

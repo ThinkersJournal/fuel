@@ -1572,13 +1572,13 @@ impl LlamaModel {
     /// Feed a run of prompt tokens to ONE paged session in a single model pass
     /// and return the logits `[vocab_size]` of the last token. Equal, up to the
     /// attention reduction order, to calling [`Self::forward_paged_step`] once per
-    /// token. Each token is one batch row of `Op::PagedAttn` over the session's
-    /// block table, with `context_lens` ending at that token, which is what keeps
-    /// a token from reading later ones.
+    /// token. The run is one batch row of `Op::PagedAttn` with one query per
+    /// token, so the context is gathered once; the op lets query `i` read only
+    /// up to its own position.
     ///
     /// Each call builds and optimizes its own graph, whose size grows with
-    /// `tokens.len()`; the speed has not been measured. Fails before the session
-    /// advances if the pool cannot hold the whole run.
+    /// `tokens.len()`. Fails before the session advances if the pool cannot hold
+    /// the whole run.
     ///
     /// `rope_inv_freq`: as [`Self::forward_paged_step_inv_freq`].
     pub fn forward_paged_prefill_inv_freq(
@@ -1601,7 +1601,7 @@ impl LlamaModel {
             tokens,
             &run.positions,
             &run.writes,
-            &run.pt,
+            &run.pt.last_row(),
             pool,
             rope_inv_freq,
             n - 1,

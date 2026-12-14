@@ -2057,7 +2057,8 @@ impl<'m, M: PagedDecodeModel> PagedSessionScheduler<'m, M> {
     /// Feed prompts `tokens` at a time in one model pass each, on models with a
     /// batched prefill ([`PagedDecodeModel::forward_paged_prefill`]: the Llama and
     /// Qwen3 families); others keep
-    /// one token per pass. Off by default (0 or 1): its speed is not measured.
+    /// one token per pass. Off by default (0 or 1): its speed has been measured on
+    /// one CUDA card and model only (`docs/gaps.md` GAP-427).
     /// Each batched pass builds and optimizes its own graph.
     pub fn set_prefill_chunk(&mut self, tokens: usize) {
         self.prefill_chunk = tokens;

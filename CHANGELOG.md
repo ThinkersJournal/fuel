@@ -3,6 +3,13 @@ This documents the main changes to the `fuel` workspace.
 
 > **0.42.0 is not a `main` version.** It is reserved for a seam-only crates.io release (`fuel-kernel-seam-types` and `fuel-kernel-seam` on `unpopped-vocab` ^0.43.2) cut from the branch `seam-vocab-043`. Versions on `main` go 0.41.x, then 0.43.0 (the vocabulary bump); do not stamp 0.42.0 on `main`.
 
+## v0.95.4 - 2026-12-14 (PM-allocated; written by pm-assist from the PR body)
+
+- Batched paged prefill (Llama and Qwen3 families) attends a session's run as one batch row, so the KV context is gathered once per run instead of once per token (GAP-427, part). `set_prefill_chunk` stays off by default.
+- New public item: `PageTableHost::last_row`; `build_decode_attn_batched` and `build_decode_attn_windowed` accept a one-row page table with several queries.
+- GAP-428 is closed.
+- CI: self-hosted checkpoint fetch steps set `HF_HUB_DISABLE_XET=1`.
+
 ## v0.95.3 - 2026-12-14 (PM-allocated; written by pm-assist from the PR body)
 
 - CUDA keeps a shared-array constant on the host until a realize, so admitting a held decode session no longer costs a transient copy of the weights on the card (GAP-428).
