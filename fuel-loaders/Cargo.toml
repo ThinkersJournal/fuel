@@ -38,6 +38,7 @@
 # this: "that crate also uses it from safetensors.rs, which is not part of
 # this crate" -- it now is).
     memmap2 = { workspace = true }
+    bytemuck = { workspace = true }
 
 # `gguf_mmap` and `tokenizer` are both `#[cfg(not(target_arch = "wasm32"))]`
 # (fuel-core/src/quantized/mod.rs's original gating, preserved on the move).

@@ -4418,6 +4418,16 @@ pub mod indexed_matmul {
         _layouts: &[Layout],
         params: &OpParams,
     ) -> Result<()> {
+        if let OpParams::IndexedBf16MatMul {
+            batch_count,
+            m,
+            n,
+            k,
+        } = *params
+        {
+            let extents = (m, batch_count, k, n);
+            return run(IndexedWeights::Bf16, inputs, outputs, extents);
+        }
         let OpParams::QMatMul {
             quant_type,
             batch_count,
@@ -4427,7 +4437,7 @@ pub mod indexed_matmul {
         } = params
         else {
             return Err(Error::Msg(format!(
-                "vulkan_dispatch::indexed_matmul: expected OpParams::QMatMul, got {params:?}",
+                "vulkan_dispatch::indexed_matmul: expected OpParams::QMatMul or IndexedBf16MatMul, got {params:?}",
             ))
             .bt());
         };

@@ -1745,6 +1745,24 @@ pub struct ConstOrigin {
 }
 
 impl ConstOrigin {
+    /// [`Self::of`] for words held by another owner.
+    fn of_words(owner: &Arc<dyn fuel_backend_contract::HostWords>) -> Self {
+        let weak = Arc::downgrade(owner);
+        let counter = weak.clone();
+        Self {
+            key: ConstOriginKey {
+                ptr: owner.words().as_ptr() as usize,
+                len: owner.words().len(),
+                dtype: DType::U32,
+            },
+            pin: Arc::new(move || {
+                weak.upgrade()
+                    .map(|a| Box::new(a) as Box<dyn std::any::Any + Send + Sync>)
+            }),
+            strong: Arc::new(move || counter.strong_count()),
+        }
+    }
+
     fn of<T: Send + Sync + 'static>(data: &Arc<[T]>, dtype: DType) -> Self {
         let weak = Arc::downgrade(data);
         let counter = weak.clone();
@@ -2246,6 +2264,13 @@ impl Graph {
     /// after this call.
     pub fn storage_for(&self, id: NodeId) -> Option<Arc<RwLock<Storage>>> {
         self.storage_map.get(&id).cloned()
+    }
+
+    /// Drop the graph's hold on `id`'s storage. Only for a graph that will not be realized through
+    /// that slot again: a realize that does not already hold the node's storage fails with a typed
+    /// error.
+    pub fn release_storage(&mut self, id: NodeId) {
+        self.storage_map.remove(&id);
     }
 
     /// Register a realized-storage slot for `id`. Replaces any
@@ -4343,6 +4368,18 @@ impl NodeHandle {
         let v: Arc<[u32]> = data.into();
         let origin = ConstOrigin::of(&v, DType::U32);
         self.const_like_host_buffer(SharedHostArray::U32(v), DType::U32, shape)
+            .map(|h| h.with_origin(origin))
+    }
+
+    /// [`Self::const_u32_like`] over words held by another owner, such as a range of a mapped
+    /// file: a CPU realize reads them where they are.
+    pub fn const_words_like(
+        &self,
+        words: Arc<dyn fuel_backend_contract::HostWords>,
+        shape: impl Into<Shape>,
+    ) -> Result<Self, fuel_ir::Error> {
+        let origin = ConstOrigin::of_words(&words);
+        self.const_like_host_buffer(SharedHostArray::Words(words), DType::U32, shape)
             .map(|h| h.with_origin(origin))
     }
 
@@ -8076,6 +8113,63 @@ impl NodeHandle {
             ),
             inputs: vec![self.id, ids.id, weight_bytes.id],
             shape: Shape::from_dims(&[rows, stack.n]),
+            dtype: DType::F32,
+        });
+        Ok(Self {
+            graph: self.graph.clone(),
+            id,
+        })
+    }
+
+    /// [`Self::indexed_matmul`] over a BF16 stack: `weight_words` is a flat `U32`
+    /// tensor holding `stack` BF16 weights of `[n, k]` each (ROADMAP row 181),
+    /// `self` is `[R, k]` F32 and `ids` is `[R]` U32. The output is `[R, n]` F32.
+    pub fn indexed_bf16_matmul(
+        &self,
+        ids: &NodeHandle,
+        weight_words: &NodeHandle,
+        stack: usize,
+        k: usize,
+        n: usize,
+    ) -> std::result::Result<NodeHandle, fuel_ir::Error> {
+        if !Arc::ptr_eq(&self.graph, &ids.graph) || !Arc::ptr_eq(&self.graph, &weight_words.graph) {
+            return Err(fuel_ir::Error::Msg(
+                "indexed_bf16_matmul: all three operands must live on one graph".into(),
+            )
+            .bt());
+        }
+        let dtypes = [self.dtype(), ids.dtype(), weight_words.dtype()];
+        if dtypes != [DType::F32, DType::U32, DType::U32] {
+            return Err(fuel_ir::Error::Msg(format!(
+                "indexed_bf16_matmul: dtypes must be [F32, U32, U32], got {dtypes:?}"
+            ))
+            .bt());
+        }
+        let (a, i, w) = (self.shape(), ids.shape(), weight_words.shape());
+        let rows = match (a.dims(), i.dims()) {
+            (&[rows, k_a], &[rows_ids]) if rows == rows_ids && k_a == k => rows,
+            (a, i) => {
+                return Err(fuel_ir::Error::Msg(format!(
+                    "indexed_bf16_matmul: needs a [R, {k}] and ids [R]; got {a:?}, {i:?}",
+                ))
+                .bt());
+            }
+        };
+        let len = crate::registry::indexed_matmul::bf16_u32_len(stack, k, n);
+        if len.map(|len| vec![len]).as_deref() != Some(w.dims()) {
+            return Err(fuel_ir::Error::Msg(format!(
+                "indexed_bf16_matmul: weight words {:?} do not hold {stack} BF16 [{n}, {k}]",
+                w.dims(),
+            ))
+            .bt());
+        }
+        let id = self.graph.write().unwrap().push(Node {
+            op: Op::Fused(
+                crate::registry::FusedOps::INDEXED_MATMUL,
+                crate::registry::FusedOpParams::IndexedBf16MatMul { stack, k, n },
+            ),
+            inputs: vec![self.id, ids.id, weight_words.id],
+            shape: Shape::from_dims(&[rows, n]),
             dtype: DType::F32,
         });
         Ok(Self {

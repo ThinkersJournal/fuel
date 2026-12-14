@@ -292,6 +292,13 @@ pub trait DynBackendStorage: Send + Sync + std::fmt::Debug {
     fn as_any_mut(&mut self) -> &mut dyn Any;
 }
 
+/// Read-only `u32` words that live in something other than an `Arc<[u32]>`, such as a range of a
+/// mapped model file. The words must stay at the same address and unchanged while the value lives.
+pub trait HostWords: Send + Sync + std::fmt::Debug {
+    /// The words.
+    fn words(&self) -> &[u32];
+}
+
 /// A host array that a caller shares with a storage instead of giving it a copy
 /// (see [`DynBackendDevice::storage_from_shared_host_dyn`]).
 #[derive(Debug, Clone)]
@@ -301,6 +308,8 @@ pub enum SharedHostArray {
     U8(Arc<[u8]>),
     /// `u32` elements.
     U32(Arc<[u32]>),
+    /// `u32` elements held by another owner (see [`HostWords`]).
+    Words(Arc<dyn HostWords>),
     /// `bf16` elements.
     BF16(Arc<[half::bf16]>),
     /// `f16` elements.
@@ -314,7 +323,7 @@ impl SharedHostArray {
     pub fn dtype(&self) -> DType {
         match self {
             Self::U8(_) => DType::U8,
-            Self::U32(_) => DType::U32,
+            Self::U32(_) | Self::Words(_) => DType::U32,
             Self::BF16(_) => DType::BF16,
             Self::F16(_) => DType::F16,
             Self::F32(_) => DType::F32,
@@ -326,6 +335,7 @@ impl SharedHostArray {
         match self {
             Self::U8(a) => a.len(),
             Self::U32(a) => a.len(),
+            Self::Words(w) => w.words().len(),
             Self::BF16(a) => a.len(),
             Self::F16(a) => a.len(),
             Self::F32(a) => a.len(),
@@ -342,6 +352,7 @@ impl SharedHostArray {
         let holders = match self {
             Self::U8(a) => Arc::strong_count(a),
             Self::U32(a) => Arc::strong_count(a),
+            Self::Words(w) => Arc::strong_count(w),
             Self::BF16(a) => Arc::strong_count(a),
             Self::F16(a) => Arc::strong_count(a),
             Self::F32(a) => Arc::strong_count(a),
@@ -354,6 +365,7 @@ impl SharedHostArray {
         match self {
             Self::U8(a) => HostBuffer::U8(a.to_vec()),
             Self::U32(a) => HostBuffer::U32(a.to_vec()),
+            Self::Words(w) => HostBuffer::U32(w.words().to_vec()),
             Self::BF16(a) => HostBuffer::BF16(a.to_vec()),
             Self::F16(a) => HostBuffer::F16(a.to_vec()),
             Self::F32(a) => HostBuffer::F32(a.to_vec()),

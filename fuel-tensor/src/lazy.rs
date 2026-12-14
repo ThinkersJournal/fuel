@@ -1039,6 +1039,23 @@ impl Tensor {
         })
     }
 
+    /// [`Self::indexed_matmul`] over a BF16 stack: `weight_words` is the `U32`
+    /// form of `stack` BF16 weights of `[n, k]` each, one after another.
+    pub fn indexed_bf16_matmul(
+        &self,
+        ids: &Self,
+        weight_words: &Self,
+        stack: usize,
+        k: usize,
+        n: usize,
+    ) -> std::result::Result<Self, fuel_ir::Error> {
+        Ok(Self {
+            inner: self
+                .inner
+                .indexed_bf16_matmul(&ids.inner, &weight_words.inner, stack, k, n)?,
+        })
+    }
+
     /// Matmul over a caller-stated split of the contracted axis: slice `i` of
     /// `k_slices` covers `[i*K/s, (i+1)*K/s)` of K, each slice is multiplied
     /// on its own, and the partial products are added in ascending slice
@@ -5619,6 +5636,18 @@ impl Tensor {
     ) -> std::result::Result<Self, fuel_ir::Error> {
         Ok(Self {
             inner: self.inner.const_u32_like(data, shape)?,
+        })
+    }
+
+    /// [`Self::const_u32_like`] over words held by another owner: see
+    /// [`fuel_graph::NodeHandle::const_words_like`].
+    pub fn const_words_like(
+        &self,
+        words: Arc<dyn fuel_backend_contract::HostWords>,
+        shape: impl Into<Shape>,
+    ) -> std::result::Result<Self, fuel_ir::Error> {
+        Ok(Self {
+            inner: self.inner.const_words_like(words, shape)?,
         })
     }
 

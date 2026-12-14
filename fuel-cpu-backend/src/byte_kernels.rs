@@ -1370,21 +1370,41 @@ pub fn contiguize_cpu(
     }
     let in_bytes = input.bytes();
     let out_bytes = out.bytes_mut();
-    for (out_i, src_elem_off) in layout.strided_index().enumerate() {
-        let src_byte_off = src_elem_off.checked_mul(dtype_size).ok_or_else(|| {
-            Error::Msg("contiguize_cpu: src byte offset overflow".to_string()).bt()
-        })?;
-        let dst_byte_off = out_i * dtype_size;
-        if src_byte_off + dtype_size > in_bytes.len() {
-            return Err(Error::Msg(format!(
-                "contiguize_cpu: layout points past input bytes \
-                 (src_byte={src_byte_off}, dtype_size={dtype_size}, input_bytes={})",
-                in_bytes.len(),
-            ))
-            .bt());
+    // Copy one contiguous run at a time: a transposed or repeated view usually
+    // keeps its innermost dims contiguous.
+    let mut copy_run = |dst_elem: usize, src_elem: usize, len: usize| -> Result<()> {
+        let src = src_elem
+            .checked_mul(dtype_size)
+            .zip(
+                src_elem
+                    .checked_add(len)
+                    .and_then(|e| e.checked_mul(dtype_size)),
+            )
+            .and_then(|(start, end)| in_bytes.get(start..end))
+            .ok_or_else(|| {
+                Error::Msg(format!(
+                    "contiguize_cpu: layout points past input bytes \
+                     (src_elem={src_elem}, run={len}, dtype_size={dtype_size}, input_bytes={})",
+                    in_bytes.len(),
+                ))
+                .bt()
+            })?;
+        let dst = dst_elem * dtype_size;
+        out_bytes[dst..dst + src.len()].copy_from_slice(src);
+        Ok(())
+    };
+    match layout.strided_blocks() {
+        fuel_ir::StridedBlocks::SingleBlock { start_offset, len } => {
+            copy_run(0, start_offset, len)?;
         }
-        out_bytes[dst_byte_off..dst_byte_off + dtype_size]
-            .copy_from_slice(&in_bytes[src_byte_off..src_byte_off + dtype_size]);
+        fuel_ir::StridedBlocks::MultipleBlocks {
+            block_start_index,
+            block_len,
+        } => {
+            for (block, src_elem) in block_start_index.enumerate() {
+                copy_run(block * block_len, src_elem, block_len)?;
+            }
+        }
     }
     Ok(out)
 }
@@ -2075,6 +2095,72 @@ macro_rules! indexed_qmatmul_wrapper {
 
 indexed_qmatmul_wrapper!(indexed_qmatmul_q4_k_m_f32, fuel_quantized::BlockQ4K);
 indexed_qmatmul_wrapper!(indexed_qmatmul_q6k_f32, fuel_quantized::BlockQ6K);
+
+/// [`indexed_matmul_f32`] over a BF16 stack: `w` holds `stack` weights of
+/// `[n, k]` BF16 elements, one after another, zero-padded to a whole `u32`.
+#[allow(clippy::too_many_arguments)]
+pub fn indexed_bf16_matmul_f32(
+    a: &CpuStorageBytes,
+    ids: &CpuStorageBytes,
+    w: &CpuStorageBytes,
+    out: &mut CpuStorageBytes,
+    rows: usize,
+    stack: usize,
+    k: usize,
+    n: usize,
+) -> Result<()> {
+    use rayon::prelude::*;
+    const NAME: &str = "indexed_bf16_matmul";
+    let elements = stack.saturating_mul(n).saturating_mul(k);
+    let need_w = elements.saturating_mul(2);
+    let a: &[f32] = a.as_slice()?;
+    let ids: &[u32] = ids.as_slice()?;
+    let out: &mut [f32] = out.as_slice_mut()?;
+    if a.len() != rows * k
+        || ids.len() != rows
+        || w.len_bytes() != need_w.next_multiple_of(4) && w.len_bytes() != need_w
+        || out.len() != rows * n
+    {
+        return Err(Error::Msg(format!(
+            "{NAME}: buffers hold a={} ids={} elements, w={} bytes, out={} elements, which do \
+             not fit rows={rows} stack={stack} k={k} n={n}",
+            a.len(),
+            ids.len(),
+            w.len_bytes(),
+            out.len(),
+        )));
+    }
+    if let Some((row, &id)) = ids
+        .iter()
+        .enumerate()
+        .find(|&(_, &id)| id as usize >= stack)
+    {
+        return Err(Error::Msg(format!(
+            "{NAME}: row {row} picks weight {id} of a stack of {stack}",
+        )));
+    }
+    if n == 0 || k == 0 {
+        out.fill(0.0);
+        return Ok(());
+    }
+    let weights: &[half::bf16] = bytemuck::try_cast_slice(&w.bytes()[..need_w])
+        .map_err(|e| Error::Msg(format!("{NAME}: {e}")).bt())?;
+    out.par_chunks_mut(n)
+        .enumerate()
+        .for_each(|(row, out_row)| {
+            let x = &a[row * k..][..k];
+            let weight = &weights[ids[row] as usize * n * k..][..n * k];
+            for (acc, weight_row) in out_row.iter_mut().zip(weight.chunks_exact(k)) {
+                // A BF16 is the high half of the f32 it names.
+                *acc = x
+                    .iter()
+                    .zip(weight_row)
+                    .map(|(&x, w)| x * f32::from_bits(u32::from(w.to_bits()) << 16))
+                    .sum();
+            }
+        });
+    Ok(())
+}
 
 /// [`indexed_matmul_f32`] over a quantized stack: `w` holds `stack` weights of
 /// `[n, k / block]` blocks of `T`, one after another, zero-padded to a whole
@@ -13711,6 +13797,57 @@ mod tests {
         );
         let out = contiguize_cpu(&input, &layout, 4).expect("contiguize");
         assert_eq!(out.as_slice::<f32>().unwrap(), &[1.0, 2.0, 3.0]);
+    }
+
+    #[test]
+    fn contiguize_cpu_run_copy_matches_element_by_element() {
+        let values: Vec<f32> = (0..2 * 3 * 4 * 5).map(|i| i as f32).collect();
+        let input = CpuStorageBytes::from_slice(&values);
+        let base = Layout::contiguous(fuel_ir::Shape::from_dims(&[2, 3, 4, 5]));
+        let layouts = [
+            // Innermost dim stays contiguous.
+            base.transpose(1, 2).expect("transpose"),
+            // Innermost dim is strided: runs of one element.
+            base.transpose(2, 3).expect("transpose"),
+            // Start offset, with a run shorter than the parent's rows.
+            base.narrow(1, 1, 2)
+                .expect("narrow")
+                .narrow(3, 1, 3)
+                .expect("narrow"),
+            // Stride-0 axis above a contiguous run.
+            base.narrow(0, 1, 1)
+                .expect("narrow")
+                .broadcast_as(fuel_ir::Shape::from_dims(&[3, 3, 4, 5]))
+                .expect("broadcast"),
+        ];
+        let mut longest_run = 1;
+        for layout in &layouts {
+            if let fuel_ir::StridedBlocks::MultipleBlocks { block_len, .. } =
+                layout.strided_blocks()
+            {
+                longest_run = longest_run.max(block_len);
+            }
+            let want: Vec<f32> = layout.strided_index().map(|i| values[i]).collect();
+            let out = contiguize_cpu(&input, layout, 4).expect("contiguize");
+            assert_eq!(
+                out.as_slice::<f32>().unwrap(),
+                want.as_slice(),
+                "{layout:?}"
+            );
+        }
+        assert!(longest_run > 1, "no case exercised a multi-element run");
+    }
+
+    #[test]
+    fn contiguize_cpu_rejects_a_run_past_the_input() {
+        let input = CpuStorageBytes::from_slice(&[1.0_f32; 5]);
+        // Runs of 3 at offsets 0 and 3: the second ends one element past the input.
+        let layout = Layout::new(
+            fuel_ir::Shape::from_dims(&[2, 3]),
+            fuel_ir::StrideVec::from_slice(&[3_isize, 1]),
+            0,
+        );
+        assert!(contiguize_cpu(&input, &layout, 4).is_err());
     }
 
     #[test]

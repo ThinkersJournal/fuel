@@ -4516,6 +4516,7 @@ pub(crate) fn indexed_qmatmul_cpu_wrapper(
         ))
         .bt());
     }
+    // `None` is a BF16 stack.
     let (quant_type, stack, rows, n, k) = match params {
         OpParams::QMatMul {
             quant_type,
@@ -4523,10 +4524,16 @@ pub(crate) fn indexed_qmatmul_cpu_wrapper(
             m,
             n,
             k,
-        } => (*quant_type, *batch_count, *m, *n, *k),
+        } => (Some(*quant_type), *batch_count, *m, *n, *k),
+        OpParams::IndexedBf16MatMul {
+            batch_count,
+            m,
+            n,
+            k,
+        } => (None, *batch_count, *m, *n, *k),
         other => {
             return Err(Error::Msg(format!(
-                "indexed_qmatmul wrapper expects OpParams::QMatMul, got {other:?}",
+                "indexed_qmatmul wrapper expects OpParams::QMatMul or IndexedBf16MatMul, got {other:?}",
             ))
             .bt());
         }
@@ -4544,8 +4551,11 @@ pub(crate) fn indexed_qmatmul_cpu_wrapper(
     use fuel_cpu_backend::byte_kernels as kernels;
     use fuel_graph::QuantType;
     match quant_type {
-        QuantType::Q4_K_M => kernels::indexed_qmatmul_q4_k_m_f32(a, ids, w, out, rows, stack, k, n),
-        QuantType::Q6K => kernels::indexed_qmatmul_q6k_f32(a, ids, w, out, rows, stack, k, n),
+        None => kernels::indexed_bf16_matmul_f32(a, ids, w, out, rows, stack, k, n),
+        Some(QuantType::Q4_K_M) => {
+            kernels::indexed_qmatmul_q4_k_m_f32(a, ids, w, out, rows, stack, k, n)
+        }
+        Some(QuantType::Q6K) => kernels::indexed_qmatmul_q6k_f32(a, ids, w, out, rows, stack, k, n),
         other => Err(Error::Msg(format!("indexed_qmatmul: no CPU kernel for {other:?}",)).bt()),
     }
 }

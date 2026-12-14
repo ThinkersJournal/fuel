@@ -79,6 +79,7 @@ docs/design-notes/2026-11-25-row172-item3-conv-epilogue.md	own		no lineage; 0 of
 docs/design-notes/2026-11-26-row175-gguf-encoder-embeddings.md	own		no lineage; 0 of 41 lines verbatim in candle (0%)
 docs/design-notes/2026-12-04-gap415-cuda-read-decline.md	own		no lineage; 0 of 16 lines verbatim in candle (0%)
 docs/design-notes/2026-12-10-row180-sparse-expert-dispatch.md	own		no lineage; 0 of 44 lines verbatim in candle (0%)
+docs/design-notes/2026-12-13-laguna-borrowed-expert-weights.md	own		no lineage; 0 of 26 lines verbatim in candle (0%)
 docs/design/facade-inversion-recipe.md	own		no lineage; 0 of 216 lines verbatim in candle (0%)
 docs/design/gaps-status-conversion-table.md	own		no lineage; 0 of 80 lines verbatim in candle (0%)
 docs/design/gaps-status-vocabulary.md	own		no lineage; 0 of 213 lines verbatim in candle (0%)
@@ -1116,6 +1117,7 @@ fuel-kernels-source/THIRD-PARTY-NOTICES.md	copy		byte-identical packaged copy of
 fuel-kernels-source/kernels/compare_f32.glsl	own		no lineage; written for GAP-424
 fuel-kernels-source/kernels/compare_float.glsl	own		no lineage; written for GAP-424
 fuel-kernels-source/kernels/compile.sh	own		no lineage; 0 of 72 lines verbatim in candle (0%)
+fuel-kernels-source/kernels/indexed_matvec_bf16.glsl	own		no lineage; 0 of 23 lines verbatim in candle (0%)
 fuel-kernels-source/kernels/indexed_matvec_f32.glsl	own		no lineage; 0 of 21 lines verbatim in candle (0%)
 fuel-kernels-source/kernels/indexed_qmatvec_q4_k.glsl	not-traced		names candle in its text; not judged
 fuel-kernels-source/kernels/indexed_qmatvec_q6_k.glsl	not-traced		names candle in its text; not judged
@@ -1872,6 +1874,7 @@ fuel-vulkan-kernels/spv/index_select.spv	data		binary file; no path or similarit
 fuel-vulkan-kernels/spv/index_select_bf16.spv	data		binary file; no path or similarity match to a candle file
 fuel-vulkan-kernels/spv/index_select_f16.spv	data		binary file; no path or similarity match to a candle file
 fuel-vulkan-kernels/spv/index_select_f64.spv	data		binary file; no path or similarity match to a candle file
+fuel-vulkan-kernels/spv/indexed_matvec_bf16.spv	data		binary file; no path or similarity match to a candle file
 fuel-vulkan-kernels/spv/indexed_matvec_f32.spv	data		binary file; no path or similarity match to a candle file
 fuel-vulkan-kernels/spv/indexed_qmatvec_q4_k.spv	data		binary file; no path or similarity match to a candle file
 fuel-vulkan-kernels/spv/indexed_qmatvec_q6_k.spv	data		binary file; no path or similarity match to a candle file

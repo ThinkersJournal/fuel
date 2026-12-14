@@ -194,3 +194,70 @@ fn a_quantized_stack_of_the_wrong_size_or_format_is_rejected_when_built() {
     assert!(build(QuantType::Q4_K_M, STACK, QK, QN + 1).is_err());
     assert!(build(QuantType::Q4_0, STACK, QK, QN).is_err());
 }
+
+// BF16 stacks (row 181, step 2): each weight is `[n, k]`, as a checkpoint stores
+// an expert. Odd extents, so the stack is not a whole number of `u32`s.
+const BK: usize = 5;
+const BN: usize = 3;
+
+fn bf16_weights() -> Vec<half::bf16> {
+    (0..STACK * BN * BK)
+        .map(|i| half::bf16::from_f32(((i * 11 + 5) % 29) as f32 * 0.125 - 1.5))
+        .collect()
+}
+
+fn bf16_operands(ids: &[u32]) -> (Tensor, Tensor, Tensor) {
+    let a = Tensor::from_f32(
+        values(ROWS * BK, 0.25),
+        Shape::from_dims(&[ROWS, BK]),
+        &Device::cpu(),
+    )
+    .unwrap();
+    let ids = a
+        .const_u32_like(ids.to_vec(), Shape::from_dims(&[ids.len()]))
+        .unwrap();
+    let words = pack(bytemuck::cast_slice(&bf16_weights()));
+    let len = words.len();
+    let w = a.const_u32_like(words, Shape::from_dims(&[len])).unwrap();
+    (a, ids, w)
+}
+
+#[test]
+fn a_bf16_stack_multiplies_each_row_by_the_weight_its_id_names() {
+    let ids = [2_u32, 0, 1, 2, 0];
+    let (a, i, w) = bf16_operands(&ids);
+    let out = a.indexed_bf16_matmul(&i, &w, STACK, BK, BN).unwrap();
+    assert_eq!(out.shape().dims(), [ROWS, BN]);
+
+    let (x, weights) = (values(ROWS * BK, 0.25), bf16_weights());
+    let mut want = vec![0.0_f32; ROWS * BN];
+    for r in 0..ROWS {
+        for n in 0..BN {
+            let row = (ids[r] as usize * BN + n) * BK;
+            for k in 0..BK {
+                want[r * BN + n] += x[r * BK + k] * weights[row + k].to_f32();
+            }
+        }
+    }
+    assert_eq!(out.realize_f32(), want);
+}
+
+#[test]
+fn a_bf16_id_outside_the_stack_is_an_error() {
+    let (a, i, w) = bf16_operands(&[0, 1, STACK as u32, 0, 1]);
+    let out = a.indexed_bf16_matmul(&i, &w, STACK, BK, BN).unwrap();
+    let t = out.graph_tensor();
+    let graph = t.graph().clone();
+    let error = realize_one_as::<f32>(&graph, t.id(), &Device::cpu()).unwrap_err();
+    assert!(error.to_string().contains("of a stack of 3"), "{error}");
+}
+
+#[test]
+fn a_bf16_stack_of_the_wrong_size_is_rejected_when_built() {
+    let (a, i, w) = bf16_operands(&[0; ROWS]);
+    let build = |stack, k, n| a.indexed_bf16_matmul(&i, &w, stack, k, n);
+    assert!(build(STACK, BK, BN).is_ok());
+    assert!(build(STACK + 1, BK, BN).is_err());
+    assert!(build(STACK, BK + 1, BN).is_err());
+    assert!(build(STACK, BK, BN + 1).is_err());
+}

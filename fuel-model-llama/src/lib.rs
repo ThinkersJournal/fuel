@@ -10160,6 +10160,38 @@ mod generate_tests {
         Ok(())
     }
 
+    /// GAP-428: a held plan keeps no build-time copy of the weights. Its realize reads them from
+    /// its own cache, so a slot left on a weight `Const` is a second copy (on a card, one per
+    /// session).
+    #[test]
+    fn a_held_paged_plan_keeps_no_weight_slot() {
+        use fuel_tensor::inference_context::{PagedDecodePlan, PagedDecodeSession};
+        let (model, geom, dev) = paged_gate_fixture();
+        let mut pool =
+            fuel_tensor::kv_block_pool_device::DeviceKvPool::new(geom, DType::F32, &dev).unwrap();
+        let session = pool.core_mut().open();
+        let mut held: Option<PagedDecodeSession> = None;
+        model
+            .forward_paged_step_persistent(
+                1,
+                &mut pool,
+                session,
+                8,
+                PagedDecodePlan::PlanOnce,
+                &mut held,
+            )
+            .unwrap();
+        let graph = held.expect("PlanOnce holds a plan").graph().clone();
+        let graph = graph.read().unwrap();
+        let weights: Vec<_> = graph.const_origins().map(|(id, _)| id).collect();
+        assert!(!weights.is_empty(), "the fixture's weights have origins");
+        let kept = weights
+            .iter()
+            .filter(|&&id| graph.storage_for(id).is_some())
+            .count();
+        assert_eq!(kept, 0, "of {} weight constants", weights.len());
+    }
+
     /// Task 4 · the primary correctness gate: N decode tokens crossing a block
     /// boundary, plan-once (A) vs re-planning control (B) in one process, all
     /// three invariants (byte-identity + plan-once HIT + control MISS) asserted

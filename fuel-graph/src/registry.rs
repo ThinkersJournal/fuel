@@ -365,6 +365,9 @@ pub enum FusedOpParams {
     IndexedMatMul {
         quantized: Option<indexed_matmul::QuantizedStack>,
     },
+    /// IndexedMatMul over a BF16 stack: the third input is a flat `U32` tensor
+    /// holding `stack` weights of `[n, k]` BF16 elements, one after another.
+    IndexedBf16MatMul { stack: usize, k: usize, n: usize },
     /// TopKLastDim: the `k` largest values along the last axis (`k` static).
     TopKLastDim { k: usize },
     /// MatMulTopK: `TopKLastDim(a @ b)` fused (`k` static).
@@ -720,6 +723,11 @@ impl FusedOpParams {
                         q.n as i64,
                     ]
                 }),
+            },
+            FusedOpParams::IndexedBf16MatMul { stack, k, n } => FusedOpParamsKey {
+                tag: 29,
+                bits: Vec::new(),
+                ints: vec![*stack as i64, *k as i64, *n as i64],
             },
             FusedOpParams::TopKLastDim { k } => FusedOpParamsKey {
                 tag: 25,

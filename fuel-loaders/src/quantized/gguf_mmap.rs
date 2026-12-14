@@ -27,6 +27,7 @@
 use super::arch::{Architecture, detect_from_gguf};
 use super::gguf_file::{Content, Value};
 use crate::model_progress::{ProgressEvent, ProgressReporter};
+use fuel_backend_contract::HostWords;
 use fuel_ir::error::Result;
 use memmap2::Mmap;
 use std::collections::HashMap;
@@ -58,6 +59,26 @@ fn read_exact_at(file: &File, buf: &mut [u8], offset: u64) -> std::io::Result<()
         let mut file = file;
         file.seek(SeekFrom::Start(offset))?;
         file.read_exact(buf)
+    }
+}
+
+/// A word-aligned range of a mapped file.
+struct MappedWords {
+    map: Arc<Mmap>,
+    local: usize,
+    len: usize,
+}
+
+impl std::fmt::Debug for MappedWords {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "MappedWords({} bytes at {})", self.len, self.local)
+    }
+}
+
+impl HostWords for MappedWords {
+    fn words(&self) -> &[u32] {
+        // Checked when the value was made: the range is in bounds, aligned and whole words.
+        bytemuck::try_cast_slice(&self.map[self.local..self.local + self.len]).unwrap_or(&[])
     }
 }
 
@@ -231,6 +252,19 @@ impl MmapedContent {
             fuel_ir::error::Error::Msg(format!("gguf: reading tensor bytes {start}..+{len}: {e}"))
                 .with_path(&self.path)
         })
+    }
+
+    /// `len` bytes at `start` as words read from the mapping itself, with no copy. `None` when
+    /// the range is not 4-byte aligned or not a whole number of words; the caller reads a copy
+    /// with [`Self::read_at`]. The same file contract as [`Self::bytes_at`] applies for as long
+    /// as the words live.
+    pub fn mapped_words(&self, start: usize, len: usize) -> Result<Option<Arc<dyn HostWords>>> {
+        let (shard, local) = self.locate(start, len)?;
+        let map = Arc::clone(&self.shards[shard]);
+        if bytemuck::try_cast_slice::<u8, u32>(&map[local..local + len]).is_err() {
+            return Ok(None);
+        }
+        Ok(Some(Arc::new(MappedWords { map, local, len })))
     }
 
     /// The shard holding `start..start + len`, and `start`'s offset inside it.

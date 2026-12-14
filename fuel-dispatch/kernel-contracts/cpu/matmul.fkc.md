@@ -1007,7 +1007,7 @@ determinism: same_hardware_bitwise
 
 ## indexed_qmatmul_f32  (matmul picking a quantized weight per row)
 
-`indexed_matmul_f32` over a stack of Q4_K or Q6_K weights (ROADMAP row 180; `fuel_cpu_backend::byte_kernels::indexed_qmatmul_q4_k_m_f32` and `indexed_qmatmul_q6k_f32`). Reuses `OpParams::QMatMul`: `batch_count` is the stack size and `m` the row count. An id of the stack size or more is an error.
+`indexed_matmul_f32` over a stack of Q4_K or Q6_K weights (ROADMAP row 180; `fuel_cpu_backend::byte_kernels::indexed_qmatmul_q4_k_m_f32` and `indexed_qmatmul_q6k_f32`). Reuses `OpParams::QMatMul`: `batch_count` is the stack size and `m` the row count. An id of the stack size or more is an error. The same binding takes a BF16 stack (row 181) under `OpParams::IndexedBf16MatMul`: `w` holds the `[E, n, k]` BF16 elements, run by `indexed_bf16_matmul_f32`.
 
 ```fkc
 kernel: indexed_qmatmul_f32

@@ -782,25 +782,29 @@ impl DeviceKvPool {
         window: Option<usize>,
     ) -> crate::Result<Tensor> {
         let g = self.geometry();
-        let slot_shape = Shape::from_dims(&[1, 1, g.n_kv_heads, g.head_dim]);
         let mut post_k: Option<Tensor> = None;
         let mut post_v: Option<Tensor> = None;
-        for (i, &(phys, slot)) in writes.iter().enumerate() {
-            let p = phys as usize;
+        // Rows that land in consecutive slots of one block go in as one write:
+        // a prefill run is one session's consecutive positions.
+        for run in write_runs(writes) {
+            let p = run.phys as usize;
             let ranges = vec![
                 (p, p + 1),
-                (slot, slot + 1),
+                (run.slot, run.slot + run.len),
                 (0, g.n_kv_heads),
                 (0, g.head_dim),
             ];
-            // Row i of the batched new K/V: [K,Hkv,1,D] --slice0--> [1,Hkv,1,D]
-            // --reshape--> [1,1,Hkv,D] (the block-slot layout).
-            let k_row = k_new.slice(0, i, 1)?.reshape(slot_shape.clone())?;
-            let v_row = v_new.slice(0, i, 1)?.reshape(slot_shape.clone())?;
+            let run_shape = Shape::from_dims(&[1, run.len, g.n_kv_heads, g.head_dim]);
+            // Rows of the batched new K/V: [K,Hkv,1,D] --slice0--> [n,Hkv,1,D]
+            // --reshape--> [1,n,Hkv,D] (the block-slot layout).
+            let k_rows = k_new
+                .slice(0, run.row, run.len)?
+                .reshape(run_shape.clone())?;
+            let v_rows = v_new.slice(0, run.row, run.len)?.reshape(run_shape)?;
             let dest_k = post_k.as_ref().unwrap_or(k_pool_ph);
             let dest_v = post_v.as_ref().unwrap_or(v_pool_ph);
-            post_k = Some(dest_k.write_slice(&k_row, ranges.clone())?);
-            post_v = Some(dest_v.write_slice(&v_row, ranges)?);
+            post_k = Some(dest_k.write_slice(&k_rows, ranges.clone())?);
+            post_v = Some(dest_v.write_slice(&v_rows, ranges)?);
         }
         let post_k = post_k.ok_or_else(|| {
             msg_err("build_decode_attn_batched: writes is empty (need ≥ 1 session)".into())
@@ -1236,9 +1240,61 @@ fn alloc_layer_buffers(
     Ok((k_pools, v_pools))
 }
 
+/// Batch rows `row..row + len` that land in slots `slot..slot + len` of `phys`.
+#[derive(Debug, PartialEq, Eq)]
+struct WriteRun {
+    row: usize,
+    len: usize,
+    phys: PhysBlockId,
+    slot: usize,
+}
+
+/// Split per-row `(physical block, slot)` targets into maximal consecutive runs.
+fn write_runs(writes: &[(PhysBlockId, usize)]) -> Vec<WriteRun> {
+    let mut runs: Vec<WriteRun> = Vec::new();
+    for (row, &(phys, slot)) in writes.iter().enumerate() {
+        match runs.last_mut() {
+            Some(run) if run.phys == phys && run.slot + run.len == slot => run.len += 1,
+            _ => runs.push(WriteRun {
+                row,
+                len: 1,
+                phys,
+                slot,
+            }),
+        }
+    }
+    runs
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn write_runs_joins_only_consecutive_slots_of_one_block() {
+        let run = |row, len, phys, slot| WriteRun {
+            row,
+            len,
+            phys,
+            slot,
+        };
+        // A prefill that starts mid-block and crosses into the next one.
+        assert_eq!(
+            write_runs(&[(3, 2), (3, 3), (7, 0), (7, 1)]),
+            vec![run(0, 2, 3, 2), run(2, 2, 7, 0)]
+        );
+        // A batched decode step: different blocks, or a gap, never join.
+        assert_eq!(
+            write_runs(&[(1, 4), (2, 5), (2, 7), (2, 6)]),
+            vec![
+                run(0, 1, 1, 4),
+                run(1, 1, 2, 5),
+                run(2, 1, 2, 7),
+                run(3, 1, 2, 6)
+            ]
+        );
+        assert!(write_runs(&[]).is_empty());
+    }
 
     fn geom(n_layers: usize, num_blocks: usize, block_size: usize) -> KvGeometry {
         KvGeometry {

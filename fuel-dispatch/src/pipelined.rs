@@ -4353,6 +4353,34 @@ fn op_to_op_params(
                 k: q.k,
             }
         }
+        // IndexedMatMul over a BF16 stack: `(a [R, K], ids [R], w words)`.
+        &Op::Fused(_, fuel_graph::registry::FusedOpParams::IndexedBf16MatMul { stack, k, n }) => {
+            if node.inputs.len() != 3 {
+                return Err(Error::Msg(format!(
+                    "Op::IndexedMatMul expects 3 inputs (a, ids, w), got {}",
+                    node.inputs.len(),
+                ))
+                .bt());
+            }
+            let a = input_layout(node.inputs[0]);
+            let ids = input_layout(node.inputs[1]);
+            let (a, ids) = (a.shape().dims(), ids.shape().dims());
+            let rows = match (a, ids) {
+                (&[rows, k_a], &[rows_ids]) if rows == rows_ids && k_a == k => rows,
+                _ => {
+                    return Err(Error::Msg(format!(
+                        "Op::IndexedMatMul needs a [R, {k}] and ids [R]; got {a:?}, {ids:?}",
+                    ))
+                    .bt());
+                }
+            };
+            OpParams::IndexedBf16MatMul {
+                batch_count: stack,
+                m: rows,
+                n,
+                k,
+            }
+        }
         // IndexedMatMul: `(a [R, K], ids [R], w [E, K, N])`. Reuses
         // OpParams::Matmul with the stack size as the one rhs batch dim.
         Op::Fused(fid, _) if *fid == fuel_graph::registry::FusedOps::INDEXED_MATMUL => {
