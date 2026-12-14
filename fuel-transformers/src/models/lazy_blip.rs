@@ -94,12 +94,14 @@ impl BlipForConditionalGeneration {
         // Sanity check: cross-attention K/V projects from
         // `text_config.encoder_hidden_size`, which must match the
         // vision tower's hidden dim.
-        assert_eq!(
-            self.config.text_config.encoder_hidden_size, self.config.vision_config.hidden_size,
-            "BLIP: text_config.encoder_hidden_size ({}) must equal \
+        if self.config.text_config.encoder_hidden_size != self.config.vision_config.hidden_size {
+            fuel_ir::bail!(
+                "BLIP: text_config.encoder_hidden_size ({}) must equal \
              vision_config.hidden_size ({})",
-            self.config.text_config.encoder_hidden_size, self.config.vision_config.hidden_size,
-        );
+                self.config.text_config.encoder_hidden_size,
+                self.config.vision_config.hidden_size
+            );
+        }
 
         // Text decoder cross-attends to encoder_hidden in every layer.
         let text = BlipTextModel {
@@ -377,5 +379,33 @@ mod tests {
             max_diff > 1e-6,
             "different pixel inputs should yield different logits (max diff = {max_diff})"
         );
+    }
+
+    /// GAP-308: a config this model cannot run is a typed `Err`, not a panic.
+    fn declines<T>(r: Result<T>, needle: &str) {
+        let msg = r.err().expect("must decline").to_string();
+        assert!(msg.contains(needle), "{needle:?} not in: {msg}");
+    }
+
+    #[test]
+    fn a_config_it_cannot_run_is_an_error_not_a_panic() {
+        let mut cfg = tiny_config();
+        let weights = BlipWeights {
+            vision: tiny_vision_weights(&cfg.vision_config),
+            text: tiny_text_weights(&cfg.text_config),
+        };
+        cfg.text_config.encoder_hidden_size = 8;
+        let side = cfg.vision_config.image_size;
+        let img = Tensor::from_f32(
+            vec![0.0_f32; 3 * side * side],
+            Shape::from_dims(&[1, 3, side, side]),
+            &Device::cpu(),
+        )
+        .unwrap();
+        let model = BlipForConditionalGeneration {
+            config: cfg,
+            weights,
+        };
+        declines(model.forward(&img, &[1_u32], 0), "encoder_hidden_size");
     }
 }

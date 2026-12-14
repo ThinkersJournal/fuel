@@ -168,12 +168,13 @@ pub struct PixtralModel {
 impl PixtralModel {
     pub fn forward(&self, pixel_values: &Tensor, text_tokens: &[u32]) -> Result<Tensor> {
         let cfg = &self.config;
-        assert_eq!(
-            cfg.projector.out_dim, cfg.text.hidden_size,
-            "projector out_dim must equal text hidden_size",
-        );
+        if cfg.projector.out_dim != cfg.text.hidden_size {
+            fuel_ir::bail!("projector out_dim must equal text hidden_size");
+        }
         let text_len = text_tokens.len();
-        assert!(text_len > 0);
+        if text_len == 0 {
+            fuel_ir::bail!("text_tokens must be non-empty");
+        }
 
         let vision_out = self.encode_vision(pixel_values)?;
         let projected = self.apply_projector(&vision_out)?;
@@ -206,7 +207,9 @@ impl PixtralModel {
             .dims4()
             .map_err(|e| e.context("PixtralModel::encode_vision: pixel_values"))?;
         let batch = dims[0];
-        assert_eq!(batch, 1, "v1 supports batch == 1");
+        if batch != 1 {
+            fuel_ir::bail!("v1 supports batch == 1");
+        }
         if dims[2] != cfg.image_size || dims[3] != cfg.image_size {
             return Err(fuel_ir::error::Error::Msg(format!(
                 "pixtral vision: input spatial dims ({}, {}) must equal image_size {}; this model \
@@ -1026,5 +1029,44 @@ mod tests {
         // vision_tower.*  (patch_conv + ln_pre + transformer.layers.{i}.*)
         // multi_modal_projector.linear_{1,2}.*
         // language_model.*  (Mistral decoder under model.*)
+    }
+
+    /// GAP-308: a config this model cannot run is a typed `Err`, not a panic.
+    fn declines<T>(r: Result<T>, needle: &str) {
+        let msg = r.err().expect("must decline").to_string();
+        assert!(msg.contains(needle), "{needle:?} not in: {msg}");
+    }
+
+    #[test]
+    fn a_config_it_cannot_run_is_an_error_not_a_panic() {
+        let v_cfg = tiny_vision_cfg();
+        let t_cfg = tiny_text_cfg();
+        let p_cfg = tiny_projector_cfg(t_cfg.hidden_size);
+        let weights = PixtralWeights {
+            vision: tiny_vision_weights(&v_cfg),
+            projector: tiny_projector_weights(&p_cfg),
+            text: tiny_text_weights(&t_cfg),
+        };
+        let img = tiny_image(&v_cfg);
+        let mut model = PixtralModel {
+            config: PixtralConfig {
+                vision: v_cfg,
+                projector: p_cfg,
+                text: t_cfg,
+            },
+            weights,
+        };
+        declines(model.forward(&img, &[]), "text_tokens");
+        model.config.projector.out_dim += 1;
+        declines(model.forward(&img, &[1_u32]), "projector out_dim");
+        model.config.projector.out_dim -= 1;
+        let side = model.config.vision.image_size;
+        let two = Tensor::from_f32(
+            vec![0.0_f32; 2 * 3 * side * side],
+            Shape::from_dims(&[2, 3, side, side]),
+            &Device::cpu(),
+        )
+        .unwrap();
+        declines(model.forward(&two, &[1_u32]), "batch == 1");
     }
 }

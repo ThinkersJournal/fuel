@@ -75,12 +75,13 @@ impl PaligemmaModel {
         let cfg = &self.config;
         let v_cfg = &cfg.vision_config;
         let t_cfg = &cfg.text_config;
-        assert_eq!(
-            cfg.projection_dim, t_cfg.hidden_size,
-            "v1: projection_dim must equal text hidden_size",
-        );
+        if cfg.projection_dim != t_cfg.hidden_size {
+            fuel_ir::bail!("v1: projection_dim must equal text hidden_size");
+        }
         let text_len = text_tokens.len();
-        assert!(text_len > 0, "text_tokens must be non-empty");
+        if text_len == 0 {
+            fuel_ir::bail!("text_tokens must be non-empty");
+        }
 
         // ---- Run SigLIP vision encoder (no pooling head) -----------------
         let vision = SiglipVisionModel {
@@ -149,12 +150,13 @@ impl PaligemmaModel {
         let cfg = &self.config;
         let v_cfg = &cfg.vision_config;
         let t_cfg = &cfg.text_config;
-        assert_eq!(
-            cfg.projection_dim, t_cfg.hidden_size,
-            "v1: projection_dim must equal text hidden_size",
-        );
+        if cfg.projection_dim != t_cfg.hidden_size {
+            fuel_ir::bail!("v1: projection_dim must equal text hidden_size");
+        }
         let text_len = text_tokens.len();
-        assert!(text_len > 0, "text_tokens must be non-empty");
+        if text_len == 0 {
+            fuel_ir::bail!("text_tokens must be non-empty");
+        }
 
         let vision = SiglipVisionModel {
             config: v_cfg.clone(),
@@ -998,5 +1000,38 @@ mod tests {
         // asserted nothing, so it was removed rather than kept as a vacuous green.)
         // Canonical: google/paligemma-3b-mix-224 — uses the HF layout
         // documented above.
+    }
+
+    /// GAP-308: a config this model cannot run is a typed `Err`, not a panic.
+    fn declines<T>(r: Result<T>, needle: &str) {
+        let msg = r.err().expect("must decline").to_string();
+        assert!(msg.contains(needle), "{needle:?} not in: {msg}");
+    }
+
+    #[test]
+    fn a_config_it_cannot_run_is_an_error_not_a_panic() {
+        let v_cfg = tiny_vision_cfg();
+        let t_cfg = tiny_text_cfg();
+        let hidden = t_cfg.hidden_size;
+        let weights = PaligemmaWeights {
+            vision: tiny_vision_weights(&v_cfg),
+            mm_proj: WeightStorage::F32(vec_of(v_cfg.hidden_size * hidden, &mut || 0.01)),
+            mm_proj_bias: vec_of(hidden, &mut || 0.01),
+            text: tiny_gemma_weights(&t_cfg),
+        };
+        let img = tiny_image(&v_cfg);
+        let mut model = PaligemmaModel {
+            config: PaligemmaConfig {
+                vision_config: v_cfg,
+                text_config: t_cfg,
+                projection_dim: hidden,
+            },
+            weights,
+        };
+        declines(model.forward(&img, &[]), "text_tokens");
+        declines(model.forward_hidden(&img, &[]), "text_tokens");
+        model.config.projection_dim += 1;
+        declines(model.forward(&img, &[1_u32]), "projection_dim");
+        declines(model.forward_hidden(&img, &[1_u32]), "projection_dim");
     }
 }

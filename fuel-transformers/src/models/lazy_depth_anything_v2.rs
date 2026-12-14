@@ -192,19 +192,15 @@ impl DepthAnythingV2Model {
     /// by the final `output_conv2` chain (1×1 stride-1 + pads).
     pub fn forward(&self, image: &Tensor) -> Result<Tensor> {
         let cfg = &self.config;
-        assert!(
-            !cfg.use_batch_norm,
-            "DepthAnythingV2 v1: use_batch_norm=true is future work",
-        );
-        assert!(
-            !cfg.use_class_token,
-            "DepthAnythingV2 v1: use_class_token=true is future work",
-        );
-        assert_eq!(
-            cfg.layer_ids_vits.len(),
-            4,
-            "layer_ids_vits must have length 4"
-        );
+        if cfg.use_batch_norm {
+            fuel_ir::bail!("DepthAnythingV2 v1: use_batch_norm=true is future work");
+        }
+        if cfg.use_class_token {
+            fuel_ir::bail!("DepthAnythingV2 v1: use_class_token=true is future work");
+        }
+        if cfg.layer_ids_vits.len() != 4 {
+            fuel_ir::bail!("layer_ids_vits must have length 4");
+        }
 
         let dinov2 = Dinov2Model {
             config: self.dinov2_config.clone(),
@@ -222,7 +218,9 @@ impl DepthAnythingV2Model {
     // iterations.
     #[allow(clippy::needless_range_loop)]
     fn depth_head_forward(&self, anchor: &Tensor, features: &[Tensor]) -> Result<Tensor> {
-        assert_eq!(features.len(), 4, "DPT head expects 4 feature levels");
+        if features.len() != 4 {
+            fuel_ir::bail!("DPT head expects 4 feature levels");
+        }
         let cfg = &self.config;
         let n_patches_per_side = cfg.target_patch_size;
         let head = &self.weights.depth_head;
@@ -674,5 +672,37 @@ mod tests {
         // across different inputs (the path executes).
         let _ = model.forward(&img_a).unwrap().realize_f32();
         let _ = model.forward(&img_b).unwrap().realize_f32();
+    }
+
+    /// GAP-308: a config this model cannot run is a typed `Err`, not a panic.
+    fn declines<T>(r: Result<T>, needle: &str) {
+        let msg = r.err().expect("must decline").to_string();
+        assert!(msg.contains(needle), "{needle:?} not in: {msg}");
+    }
+
+    #[test]
+    fn a_config_it_cannot_run_is_an_error_not_a_panic() {
+        let dino_cfg = tiny_dinov2_config();
+        let da_cfg = tiny_da_config();
+        let model = DepthAnythingV2Model {
+            weights: tiny_da_weights(&da_cfg, tiny_dinov2_weights(&dino_cfg)),
+            config: da_cfg,
+            dinov2_config: dino_cfg,
+        };
+        let img = Tensor::from_f32(
+            vec![0.0_f32; 3 * 14 * 14],
+            Shape::from_dims(&[1, 3, 14, 14]),
+            &Device::cpu(),
+        )
+        .unwrap();
+        let mut m = model.clone();
+        m.config.use_batch_norm = true;
+        declines(m.forward(&img), "use_batch_norm");
+        let mut m = model.clone();
+        m.config.use_class_token = true;
+        declines(m.forward(&img), "use_class_token");
+        let mut m = model;
+        m.config.layer_ids_vits = vec![0, 1, 2];
+        declines(m.forward(&img), "layer_ids_vits");
     }
 }

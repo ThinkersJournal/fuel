@@ -265,12 +265,13 @@ impl LlavaModel {
         let cfg = &self.config;
         let v_cfg = &cfg.vision_config;
         let t_cfg = &cfg.text_config;
-        assert_eq!(
-            cfg.projection_dim, t_cfg.dim,
-            "v1: projection_dim must equal text_config.dim",
-        );
+        if cfg.projection_dim != t_cfg.dim {
+            fuel_ir::bail!("v1: projection_dim must equal text_config.dim");
+        }
         let text_len = text_tokens.len();
-        assert!(text_len > 0, "text_tokens must be non-empty");
+        if text_len == 0 {
+            fuel_ir::bail!("text_tokens must be non-empty");
+        }
 
         // ---- Run CLIP vision encoder and harvest per-patch features ------
         // The packaged ClipVisionModel::forward returns CLS-pooled output;
@@ -329,7 +330,9 @@ impl LlavaModel {
         let dims = pixel_values.shape();
         let dims = dims.dims();
         let batch = dims[0];
-        assert_eq!(batch, 1, "v1 supports batch == 1");
+        if batch != 1 {
+            fuel_ir::bail!("v1 supports batch == 1");
+        }
         // GAP-314: the channel assert `dims[1] == num_channels` was an a1 REGRESSION —
         // the patch conv2d weight below is `[embed_dim, num_channels, p, p]`, so a wrong
         // channel count already surfaces as a typed Err at build; deleted to restore that
@@ -1458,5 +1461,29 @@ mod tests {
             let pick = select_best_resolution((512, 512), grid);
             assert_eq!(pick, (672, 672));
         }
+    }
+
+    /// GAP-308: a config this model cannot run is a typed `Err`, not a panic.
+    fn declines<T>(r: Result<T>, needle: &str) {
+        let msg = r.err().expect("must decline").to_string();
+        assert!(msg.contains(needle), "{needle:?} not in: {msg}");
+    }
+
+    #[test]
+    fn a_config_it_cannot_run_is_an_error_not_a_panic() {
+        let mut model = tiny_llava_model();
+        let img = tiny_image(&tiny_vision_cfg());
+        declines(model.forward(&img, &[]), "text_tokens");
+        model.config.projection_dim += 1;
+        declines(model.forward(&img, &[1_u32]), "projection_dim");
+        model.config.projection_dim -= 1;
+        let side = model.config.vision_config.image_size;
+        let two = Tensor::from_f32(
+            vec![0.0_f32; 2 * 3 * side * side],
+            Shape::from_dims(&[2, 3, side, side]),
+            &Device::cpu(),
+        )
+        .unwrap();
+        declines(model.forward(&two, &[1_u32]), "batch == 1");
     }
 }

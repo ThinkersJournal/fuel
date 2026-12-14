@@ -169,8 +169,12 @@ pub struct T5Model {
 impl T5Model {
     pub fn forward(&self, src_tokens: &[u32], tgt_tokens: &[u32]) -> Result<Tensor> {
         let cfg = &self.config;
-        assert!(!src_tokens.is_empty());
-        assert!(!tgt_tokens.is_empty());
+        if src_tokens.is_empty() {
+            fuel_ir::bail!("src_tokens must be non-empty");
+        }
+        if tgt_tokens.is_empty() {
+            fuel_ir::bail!("tgt_tokens must be non-empty");
+        }
 
         let embed = Tensor::from_f32(
             self.weights.shared_embedding.clone(),
@@ -184,10 +188,9 @@ impl T5Model {
         let lm_head = match &self.weights.lm_head {
             Some(w) => w.clone(),
             None => {
-                assert!(
-                    cfg.tie_word_embeddings,
-                    "lm_head absent but tie_word_embeddings=false",
-                );
+                if !cfg.tie_word_embeddings {
+                    fuel_ir::bail!("lm_head absent but tie_word_embeddings=false");
+                }
                 WeightStorage::F32(self.weights.shared_embedding.clone())
             }
         };
@@ -212,7 +215,9 @@ impl T5Model {
     /// Mistral, Qwen2) and the SD-text-encoder shape.
     pub fn forward_encoder(&self, src_tokens: &[u32]) -> Result<Tensor> {
         let cfg = &self.config;
-        assert!(!src_tokens.is_empty(), "src_tokens must be non-empty");
+        if src_tokens.is_empty() {
+            fuel_ir::bail!("src_tokens must be non-empty");
+        }
         let embed = Tensor::from_f32(
             self.weights.shared_embedding.clone(),
             Shape::from_dims(&[cfg.vocab_size, cfg.d_model]),
@@ -297,7 +302,9 @@ impl T5Model {
     /// generated token.
     pub fn forward_decoder(&self, tgt_tokens: &[u32], encoder_out: &Tensor) -> Result<Tensor> {
         let cfg = &self.config;
-        assert!(!tgt_tokens.is_empty(), "tgt_tokens must be non-empty");
+        if tgt_tokens.is_empty() {
+            fuel_ir::bail!("tgt_tokens must be non-empty");
+        }
         let embed = encoder_out.const_f32_like(
             self.weights.shared_embedding.clone(),
             Shape::from_dims(&[cfg.vocab_size, cfg.d_model]),
@@ -306,10 +313,9 @@ impl T5Model {
         let lm_head = match &self.weights.lm_head {
             Some(w) => w.clone(),
             None => {
-                assert!(
-                    cfg.tie_word_embeddings,
-                    "lm_head absent but tie_word_embeddings=false",
-                );
+                if !cfg.tie_word_embeddings {
+                    fuel_ir::bail!("lm_head absent but tie_word_embeddings=false");
+                }
                 WeightStorage::F32(self.weights.shared_embedding.clone())
             }
         };
@@ -1213,5 +1219,29 @@ mod tests {
         for &v in &hidden.realize_f32() {
             assert!(v.is_finite(), "non-finite hidden: {v}");
         }
+    }
+
+    /// GAP-308: a config this model cannot run is a typed `Err`, not a panic.
+    fn declines<T>(r: Result<T>, needle: &str) {
+        let msg = r.err().expect("must decline").to_string();
+        assert!(msg.contains(needle), "{needle:?} not in: {msg}");
+    }
+
+    #[test]
+    fn a_config_it_cannot_run_is_an_error_not_a_panic() {
+        let cfg = tiny_config();
+        let mut model = T5Model {
+            weights: tiny_weights(&cfg),
+            config: cfg,
+        };
+        let enc = model.forward_encoder(&[1_u32, 2]).unwrap();
+        declines(model.forward(&[], &[1]), "src_tokens");
+        declines(model.forward(&[1], &[]), "tgt_tokens");
+        declines(model.forward_encoder(&[]), "src_tokens");
+        declines(model.forward_decoder(&[], &enc), "tgt_tokens");
+        model.weights.lm_head = None;
+        model.config.tie_word_embeddings = false;
+        declines(model.forward(&[1], &[1]), "tie_word_embeddings");
+        declines(model.forward_decoder(&[1], &enc), "tie_word_embeddings");
     }
 }
