@@ -583,8 +583,8 @@ mod tests {
 
     /// The paged path, rebuilt each step and held, with its pool on a Vulkan
     /// device against the CPU full forward. Where each op runs is the planner's
-    /// choice; the test checks only that `MatMul` ran on Vulkan. At this size
-    /// the paged attention and the expert matmuls stay on the CPU.
+    /// choice; the test checks that `MatMul` ran on Vulkan, and with stacked
+    /// experts that `IndexedMatMul` did too.
     #[cfg(feature = "vulkan")]
     #[test]
     fn paged_decode_on_vulkan_matches_the_cpu_forward() {
@@ -605,6 +605,13 @@ mod tests {
             assert!(
                 launches.iter().any(|r| r.0 == "MatMul" && r.1 == "Vulkan"),
                 "{name}: no MatMul ran on Vulkan: {launches:?}"
+            );
+            assert!(
+                name == "f32 experts"
+                    || launches
+                        .iter()
+                        .any(|r| r.0 == "IndexedMatMul" && r.1 == "Vulkan"),
+                "{name}: no IndexedMatMul ran on Vulkan: {launches:?}"
             );
         }
     }

@@ -3,8 +3,10 @@
 Status: steps 1 to 3 done on the CPU, checked on tiny models only. Step 4 done:
 the three Vulkan kernels agree with a host reference on random weights (one
 Vulkan device). Step 5 not started. A tiny synthetic model decodes with its KV
-pool on a Vulkan device and matches the CPU full forward; at that size the
-paged attention and the expert matmuls stay on the CPU.
+pool on a Vulkan device and matches the CPU full forward. The `IndexedMatMul`
+bindings now claim a measured accuracy bound (1e-4), so default placement can
+put the stacked experts on Vulkan, as it does in that test; the paged attention
+stays on the CPU.
 
 ## Problem
 
