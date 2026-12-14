@@ -1,5 +1,7 @@
 # FKC Fusion Patterns — declarative subgraph patterns so a backend's fused kernel auto-wires on import
 
+> **Code update:** the passages below that call `PatternKind::Declarative` a stub describe the code when this spec was written. It now matches through `fuel_graph::jit::match_region` (`fuel-graph/src/opt.rs`).
+
 **Status: DRAFT for review (2026-06-20, rev 4).** ⚠️ **The branch this line used to name,
 `feat/kernel-contracts-dlpack`, does not exist on origin; the subject is live on `main`.** Extension to
 the Fuel Kernel Contract Format (FKC). Reviewed adversarially against Fuel's real fusion matchers

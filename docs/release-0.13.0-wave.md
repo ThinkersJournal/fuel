@@ -1,5 +1,7 @@
 # 0.13.0 release wave — breaking and behavior-changing items
 
+> **Historical:** 0.13.0 has shipped.
+
 Tracks every breaking or behavior-changing item bundled into the next MAJOR
 bump (pre-1.0, so the SECOND number per CireSnave's versioning rule: 0.12.x →
 0.13.0). One line per item, linking its PR and/or gap row. Keep this current

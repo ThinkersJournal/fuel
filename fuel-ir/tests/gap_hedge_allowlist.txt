@@ -52,8 +52,6 @@ fuel-dispatch/src/driver.rs	// (it would need a new `fuel-graph` mutation API an
 fuel-dispatch/src/fkc/caps_map.rs	/// not yet carry). An empty operand set is not generic (no contract to fall
 fuel-dispatch/src/fkc/caps_map.rs	/// retained, even the ones not yet projected onto `KernelCaps` (§6
 fuel-dispatch/src/fkc/error.rs	/// A contract is describable but NOT yet registrable on today's types
-fuel-dispatch/src/fkc/mod.rs	//! NOT yet implemented (later slices of the plan): the cost trampoline /
-fuel-dispatch/src/fkc/mod.rs	//! `CostFn` for now), the full `V-FKC-*` validators, and the CI lint.
 fuel-dispatch/src/fkc/register.rs	/// `ResolvedFused.cost` but not yet wired into a `CostFn`; the Judge
 fuel-dispatch/src/fkc/register.rs	/// bootstraps all imported costs for now (a follow-up slice adds the cost
 fuel-dispatch/src/fkc/validate.rs	// a future ragged/CSR `kind >= 2` that FKC cannot yet key.)

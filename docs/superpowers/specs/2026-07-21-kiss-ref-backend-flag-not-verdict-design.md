@@ -72,7 +72,7 @@ New crate `fuel-kiss-ref-backend/` (new workspace member). CPU, `std`.
 **Dependencies — git, not path.** kiss-ref is referenced from GitHub so cargo fetches it automatically
 (no sibling checkout required, no workspace-unparseable-without-kiss-ref brittleness):
 ```toml
-kiss-ref-core     = { git = "https://github.com/ciresnave/kiss-ref", rev = "<pinned-sha>" }
+kiss-ref-core     = "0.6"   # crates.io; this design first proposed a git pin
 kiss-ops-vocab    = { git = "https://github.com/ciresnave/kiss-ref", rev = "<pinned-sha>" }
 kiss-classify-vocab = { git = "https://github.com/ciresnave/kiss-ref", rev = "<pinned-sha>" }
 ```

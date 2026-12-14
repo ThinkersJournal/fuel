@@ -1,5 +1,7 @@
 # Facade-inversion repoint — the recipe
 
+> **Paths:** `fuel-core` was dissolved in 0.19.0 into `fuel-tensor` and its sibling crates. `fuel-core/...` paths below are historical.
+
 **Status:** MEASURED on `fuel-datasets`, 2026-09-02. One crate, landed and green.
 **Purpose:** de-risk the remaining repoints, of which `fuel-nn` is the expensive one:
 **213 code lines carrying 215 symbol references**, plus 6 doc-comment lines

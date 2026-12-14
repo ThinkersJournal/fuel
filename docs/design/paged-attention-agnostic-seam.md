@@ -71,6 +71,7 @@ kernel request; Baracuda has been told explicitly not to build to this yet.
 > executes on the host under CUDA (per-node `placement_of`), the recipe is
 > 6-of-7 CUDA-resolvable with `ge` the sole gap, and §1 is capacity-bound by
 > construction.
+> (Later: `ge` has a CUDA contract, `fuel-cuda-dispatch/kernel-contracts/cuda/compare.fkc.md`.)
 >
 > **Two new hardware facts that bound the whole exercise (2026-08-06):**
 > - **k ≥ 4 OOMs on BOTH paths** on this 8 GB card, at the same 44 MiB FFN

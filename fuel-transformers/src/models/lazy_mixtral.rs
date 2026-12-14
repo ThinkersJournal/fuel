@@ -4,7 +4,8 @@
 //!
 //! Phase D LLM port. Mixtral is "Mistral + per-layer MoE FFN":
 //! standard Mistral attention (GQA + sliding-window mask) plus a
-//! sparse top-K-routed MoE block instead of the dense SwiGLU FFN.
+//! MoE block instead of the dense SwiGLU FFN (trained with sparse top-K
+//! routing; evaluated here with dense routing, see below).
 //! Sibling of `crate::models::lazy_qwen2_moe::Qwen2MoeModel`; the two
 //! share the dense-routing pattern (every expert evaluated, output
 //! weighted by full router softmax) for the v1 lazy port.
