@@ -1105,6 +1105,168 @@ pub mod qmatmul {
 }
 
 // ===========================================================================
+// IndexedMatMul over a weight stack (ROADMAP row 181)
+// ===========================================================================
+//
+// `(IndexedMatMul, [F32, U32, U32, F32], Cuda)`: activations `[R, k]`, one weight index per row,
+// and a stack of `n x k` weights. One key serves two stack forms, told apart by the params:
+//   * Q4_K / Q6_K (`OpParams::QMatMul`) -> baracuda batched MMVQ with the rows grouped by expert.
+//   * BF16 (`OpParams::IndexedBf16MatMul`) -> the host: baracuda has no kernel for BF16 weights
+//     with F32 activations. Only the weights the call's rows name are copied down.
+
+pub mod indexed_matmul {
+    use super::*;
+    use fuel_cuda_backend::CudaStorageBytes;
+    use fuel_cuda_backend::baracuda::gguf as bk;
+    use fuel_graph::QuantType;
+
+    /// How many calls ran on the device kernels and how many took the host route, since process
+    /// start. The live test reads the deltas to prove which route a case took.
+    pub static DEVICE_CALLS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    pub static HOST_CALLS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+    const NAME: &str = "indexed_qmatmul_f32";
+
+    /// The host route for a BF16 stack. `rows` names at most as many weights as it has entries, so
+    /// those alone are copied down, packed, and the indices renumbered to match.
+    fn bf16_on_host(
+        a: &CudaStorageBytes,
+        w: &CudaStorageBytes,
+        rows: &[u32],
+        (stack, n, k): (usize, usize, usize),
+    ) -> Result<CudaStorageBytes> {
+        let overflow = || Error::Msg(format!("{NAME}: sizes overflow")).bt();
+        let weight_bytes = n
+            .checked_mul(k)
+            .and_then(|e| e.checked_mul(2))
+            .ok_or_else(overflow)?;
+        let mut used: Vec<u32> = rows.to_vec();
+        used.sort_unstable();
+        used.dedup();
+        if let Some(&bad) = used.iter().find(|&&e| e as usize >= stack) {
+            return Err(Error::Msg(format!(
+                "{NAME}: a row picks weight {bad} of a stack of {stack}"
+            ))
+            .bt());
+        }
+        let mut packed = Vec::with_capacity(used.len() * weight_bytes);
+        for &e in &used {
+            let slot = w.slot_copy_to_new(e as usize * weight_bytes, weight_bytes)?;
+            packed.extend_from_slice(&slot.to_cpu_bytes()?);
+        }
+        packed.resize(packed.len().next_multiple_of(4), 0);
+        let renumbered: Vec<u8> = rows
+            .iter()
+            .flat_map(|e| {
+                let at = used
+                    .binary_search(e)
+                    .expect("`used` holds every row's weight");
+                (at as u32).to_ne_bytes()
+            })
+            .collect();
+        let out_bytes = rows
+            .len()
+            .checked_mul(n)
+            .and_then(|e| e.checked_mul(4))
+            .ok_or_else(overflow)?;
+        let a_cpu = fuel_cpu_backend::CpuStorageBytes::from_bytes(&a.to_cpu_bytes()?);
+        let ids_cpu = fuel_cpu_backend::CpuStorageBytes::from_bytes(&renumbered);
+        let w_cpu = fuel_cpu_backend::CpuStorageBytes::from_bytes(&packed);
+        let mut out_cpu = fuel_cpu_backend::CpuStorageBytes::from_zero_bytes(out_bytes);
+        fuel_cpu_backend::byte_kernels::indexed_bf16_matmul_f32(
+            &a_cpu,
+            &ids_cpu,
+            &w_cpu,
+            &mut out_cpu,
+            rows.len(),
+            used.len(),
+            k,
+            n,
+        )?;
+        CudaStorageBytes::from_cpu_bytes(w.device(), out_cpu.bytes())
+    }
+
+    pub fn indexed_qmatmul_f32(
+        inputs: &[Arc<RwLock<Storage>>],
+        outputs: &mut [Arc<RwLock<Storage>>],
+        _layouts: &[Layout],
+        params: &OpParams,
+    ) -> Result<()> {
+        if inputs.len() != 3 || outputs.len() != 1 {
+            return Err(Error::Msg(format!(
+                "{NAME}: expected 3 inputs (a, ids, w) + 1 output, got {} + {}",
+                inputs.len(),
+                outputs.len(),
+            ))
+            .bt());
+        }
+        // `None` is a BF16 stack.
+        let (quant, stack, m, n, k) = match params {
+            OpParams::QMatMul {
+                quant_type,
+                batch_count,
+                m,
+                n,
+                k,
+            } => (Some(*quant_type), *batch_count, *m, *n, *k),
+            OpParams::IndexedBf16MatMul {
+                batch_count,
+                m,
+                n,
+                k,
+            } => (None, *batch_count, *m, *n, *k),
+            other => {
+                return Err(Error::Msg(format!(
+                    "{NAME}: expected OpParams::QMatMul or IndexedBf16MatMul, got {other:?}"
+                ))
+                .bt());
+            }
+        };
+        let a_guard = read_storage(&inputs[0])?;
+        let ids_guard = read_storage(&inputs[1])?;
+        let w_guard = read_storage(&inputs[2])?;
+        let a = cuda_input(&a_guard)?;
+        let ids = cuda_input(&ids_guard)?;
+        let w = cuda_input(&w_guard)?;
+        // The routing is built on the host: `m` indices down, the grouped order back up.
+        let rows: Vec<u32> = ids
+            .to_cpu_bytes()?
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|c| u32::from_ne_bytes(*c))
+            .collect();
+        if rows.len() != m {
+            return Err(Error::Msg(format!(
+                "{NAME}: {} weight indices for {m} rows",
+                rows.len()
+            ))
+            .bt());
+        }
+        let result = match quant {
+            None => {
+                HOST_CALLS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                bf16_on_host(a, w, &rows, (stack, n, k))?
+            }
+            Some(q) => {
+                let run = match q {
+                    QuantType::Q4_K_M => bk::mmvq_indexed_q4_k,
+                    QuantType::Q6K => bk::mmvq_indexed_q6_k,
+                    other => {
+                        return Err(Error::Msg(format!("{NAME}: no kernel for {other:?}")).bt());
+                    }
+                };
+                DEVICE_CALLS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                run(w, a, k, n, stack, &rows)?
+            }
+        };
+        let mut out_guard = write_storage(&outputs[0])?;
+        *cuda_output(&mut out_guard)? = result;
+        Ok(())
+    }
+}
+
+// ===========================================================================
 // AwqMatmul — baracuda W4A16 AWQ GEMM (ROADMAP row 31a)
 // ===========================================================================
 //
@@ -4438,6 +4600,30 @@ fn register_cuda_qmatmul_from_contract(table: &mut KernelBindingTable) {
         .expect("CUDA qmatmul contract must register into the binding table");
 }
 
+/// The authored CUDA (baracuda) IndexedMatMul kernel contract (`include_str!`), imported by
+/// [`register_cuda_indexed_matmul_from_contract`] - the SOLE registration path.
+const CUDA_INDEXED_MATMUL_CONTRACT: &str =
+    include_str!("../kernel-contracts/cuda/indexed_matmul.fkc.md");
+
+/// Register the CUDA IndexedMatMul binding (ROADMAP row 181) FROM its FKC contract.
+fn register_cuda_indexed_matmul_from_contract(table: &mut KernelBindingTable) {
+    let provider = fuel_dispatch::fkc::import_bundle_str(
+        CUDA_INDEXED_MATMUL_CONTRACT,
+        &crate::link::CudaLinkRegistry,
+    )
+    .expect(
+        "authored CUDA indexed_matmul contract must import (embedded include_str!, CudaLinkRegistry)",
+    );
+    debug_assert!(
+        provider.fused.is_empty(),
+        "cuda indexed_matmul contract declares no fused ops"
+    );
+    let mut fused = fuel_dispatch::fused::FusedKernelRegistry::new();
+    provider
+        .register_into(table, &mut fused)
+        .expect("CUDA indexed_matmul contract must register into the binding table");
+}
+
 /// The authored CUDA (baracuda) TopKLastDim kernel contract (`include_str!`), imported by
 /// [`register_cuda_top_k_last_dim_from_contract`] - the SOLE registration path.
 const CUDA_TOP_K_LAST_DIM_CONTRACT: &str =
@@ -4697,6 +4883,7 @@ pub fn register_baracuda_cuda_kernels(table: &mut KernelBindingTable) {
     register_cuda_awq_matmul_from_contract(table);
     register_cuda_top_k_last_dim_from_contract(table);
     register_cuda_qmatmul_from_contract(table);
+    register_cuda_indexed_matmul_from_contract(table);
     register_cuda_indexing_from_contract(table);
 
     // ----- GROUP 6 MatMul facades (gemm_dense f32/f64/f16/bf16 + gemm_int

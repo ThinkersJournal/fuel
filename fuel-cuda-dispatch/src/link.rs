@@ -1403,6 +1403,14 @@ pub static CUDA_QMATMUL_ENTRY_POINTS: &[(&str, KernelRef)] = &[cuda_ep!(
     crate::baracuda_dispatch::qmatmul::qmatmul_f32
 )];
 
+/// CUDA `indexed_qmatmul` (a weight per row from a Q4_K, Q6_K or BF16 stack;
+/// `OpKind::IndexedMatMul`): symbol -> production wrapper.
+/// Contract: `fuel-cuda-dispatch/kernel-contracts/cuda/indexed_matmul.fkc.md`.
+pub static CUDA_INDEXED_MATMUL_ENTRY_POINTS: &[(&str, KernelRef)] = &[cuda_ep!(
+    "indexed_qmatmul_f32",
+    crate::baracuda_dispatch::indexed_matmul::indexed_qmatmul_f32
+)];
+
 /// CUDA `gemm_dense` family (dense FP matmul facade (gemm_dense at OpKind::MatMul)): fanned `<op>_<dtype>` symbol -> production wrapper.
 /// Contract: `fuel-cuda-dispatch/kernel-contracts/cuda/gemm_dense.fkc.md`.
 pub static CUDA_GEMM_DENSE_ENTRY_POINTS: &[(&str, KernelRef)] = &[
@@ -1616,6 +1624,7 @@ impl LinkRegistry for CudaLinkRegistry {
             .chain(CUDA_AWQ_MATMUL_ENTRY_POINTS.iter())
             .chain(CUDA_TOP_K_LAST_DIM_ENTRY_POINTS.iter())
             .chain(CUDA_QMATMUL_ENTRY_POINTS.iter())
+            .chain(CUDA_INDEXED_MATMUL_ENTRY_POINTS.iter())
             .chain(CUDA_GEMM_DENSE_ENTRY_POINTS.iter())
             .chain(CUDA_GEMM_INT_ENTRY_POINTS.iter())
             .chain(CUDA_INDEXING_ENTRY_POINTS.iter())
