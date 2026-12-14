@@ -581,6 +581,34 @@ mod tests {
         }
     }
 
+    /// The paged path, rebuilt each step and held, with its pool on a Vulkan
+    /// device against the CPU full forward. Where each op runs is the planner's
+    /// choice; the test checks only that `MatMul` ran on Vulkan. At this size
+    /// the paged attention and the expert matmuls stay on the CPU.
+    #[cfg(feature = "vulkan")]
+    #[test]
+    fn paged_decode_on_vulkan_matches_the_cpu_forward() {
+        fuel_test_support::require_gpu_run_lock();
+        let device = fuel_tensor::vulkan_backend::new_device_from_env().unwrap();
+        let (_, stacked) = quantized_pair();
+        for (name, m) in [("f32 experts", tiny()), ("stacked experts", stacked)] {
+            fuel_dispatch::compiled::op_profile::set_enabled(true);
+            let _ = fuel_dispatch::compiled::op_profile::take();
+            let held = decode_held_on(&m, &device).0;
+            for (route, rows) in [("rebuilt", decode_on(&m, &device)), ("held", held)] {
+                let d = against_forward(&m, &rows);
+                println!("vulkan paged decode, {name}, {route}: worst difference {d:e}");
+                assert!(d < TOL, "{name}, {route}: worst difference {d:e}");
+            }
+            let launches = fuel_dispatch::compiled::op_profile::take();
+            fuel_dispatch::compiled::op_profile::set_enabled(false);
+            assert!(
+                launches.iter().any(|r| r.0 == "MatMul" && r.1 == "Vulkan"),
+                "{name}: no MatMul ran on Vulkan: {launches:?}"
+            );
+        }
+    }
+
     /// The comparison can see the window and the two rotary settings.
     #[test]
     fn paged_comparison_notices_the_window_and_the_two_ropes() {
@@ -605,7 +633,14 @@ mod tests {
     }
 
     fn decode_held(m: &LagunaModel) -> (Vec<Vec<f32>>, Option<PagedDecodeSession>) {
-        let mut pool = pool(m);
+        decode_held_on(m, &Device::cpu())
+    }
+
+    fn decode_held_on(
+        m: &LagunaModel,
+        device: &Device,
+    ) -> (Vec<Vec<f32>>, Option<PagedDecodeSession>) {
+        let mut pool = pool_on(m, device);
         let session = pool.core_mut().open();
         let mut held = None;
         let rows = TOKENS

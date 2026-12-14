@@ -2,7 +2,9 @@
 
 Status: steps 1 to 3 done on the CPU, checked on tiny models only. Step 4 done:
 the three Vulkan kernels agree with a host reference on random weights (one
-Vulkan device). Step 5 not started.
+Vulkan device). Step 5 not started. A tiny synthetic model decodes with its KV
+pool on a Vulkan device and matches the CPU full forward; at that size the
+paged attention and the expert matmuls stay on the CPU.
 
 ## Problem
 
