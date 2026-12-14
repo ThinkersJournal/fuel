@@ -38,12 +38,14 @@ fn claim_constants_match_the_contracts() {
             include_str!("../kernel-contracts/vulkan/norm.fkc.md")
         }
         "rope_f32" => include_str!("../kernel-contracts/vulkan/rope.fkc.md"),
-        "qmatmul_vk" => include_str!("../kernel-contracts/vulkan/qmatmul.fkc.md"),
+        "qmatmul_vk" | "indexed_matmul_f32_vk" | "indexed_qmatmul_vk" => {
+            include_str!("../kernel-contracts/vulkan/qmatmul.fkc.md")
+        }
         other => panic!("no contract file known for claim `{other}`"),
     };
     let claims = dev_tools::vulkan_f32_accuracy_claims();
-    // Positive control: all nine claims arrive, so a loop over an empty list cannot pass.
-    assert_eq!(claims.len(), 9);
+    // Positive control: all eleven claims arrive, so a loop over an empty list cannot pass.
+    assert_eq!(claims.len(), 11);
     for (kernel, max_relative, max_absolute) in claims {
         let s = section(contract(kernel), kernel);
         assert!(
@@ -130,6 +132,31 @@ fn the_vulkan_non_f32_layer_norm_claims_decide_default_placement() {
             meets_accuracy_bound(p, &DEFAULT_ACCURACY_BOUND),
             eligible,
             "{dtype:?}: {p:?}"
+        );
+    }
+}
+
+/// Without a claim, the Vulkan `IndexedMatMul` bindings lose default placement to the bit-stable
+/// CPU kernels, so the expert matmuls of a sparse mixture-of-experts stay on the CPU (row 180).
+#[test]
+fn the_vulkan_indexed_matmul_bindings_can_win_default_placement() {
+    use fuel_dispatch::kernel::KernelBindingTable;
+    use fuel_dispatch::ranker::filters::{DEFAULT_ACCURACY_BOUND, meets_accuracy_bound};
+    use fuel_ir::DType::{F32, U32};
+    use fuel_ir::dispatch::OpKind;
+    use fuel_ir::probe::BackendId;
+
+    let mut table = KernelBindingTable::new();
+    fuel_vulkan_dispatch::register_vulkan_kernels(&mut table);
+    // F32 stack, and the u32-word stack (Q4_K, Q6_K, BF16).
+    for dtypes in [[F32, U32, F32, F32], [F32, U32, U32, F32]] {
+        let alts = table.lookup_alternatives(OpKind::IndexedMatMul, &dtypes, BackendId::Vulkan);
+        assert_eq!(alts.len(), 1, "{dtypes:?}");
+        let p = &alts[0].precision;
+        assert!(!p.bit_stable_on_same_hardware, "premise: {dtypes:?}");
+        assert!(
+            meets_accuracy_bound(p, &DEFAULT_ACCURACY_BOUND),
+            "{dtypes:?}: {p:?}"
         );
     }
 }

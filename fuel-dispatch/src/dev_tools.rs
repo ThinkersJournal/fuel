@@ -91,7 +91,7 @@ pub fn seed_vulkan_ledger(register: fn(&mut crate::kernel::KernelBindingTable)) 
 /// declare the same numbers moved to `fuel-vulkan-dispatch`, so the test that keeps the two in step moved with
 /// them and reads the claims through this function (the constants themselves are private to `fkc::verify`).
 #[cfg(feature = "vulkan")]
-pub fn vulkan_f32_accuracy_claims() -> [(&'static str, f64, f64); 9] {
+pub fn vulkan_f32_accuracy_claims() -> [(&'static str, f64, f64); 11] {
     use verify::seed_vulkan_matmul_accuracy as s;
     [
         (
@@ -138,6 +138,16 @@ pub fn vulkan_f32_accuracy_claims() -> [(&'static str, f64, f64); 9] {
             "qmatmul_vk",
             s::QMATMUL_F32_CLAIM.max_relative,
             s::QMATMUL_F32_CLAIM.max_absolute,
+        ),
+        (
+            "indexed_matmul_f32_vk",
+            s::INDEXED_F32_CLAIM.max_relative,
+            s::INDEXED_F32_CLAIM.max_absolute,
+        ),
+        (
+            "indexed_qmatmul_vk",
+            s::INDEXED_WORDS_CLAIM.max_relative,
+            s::INDEXED_WORDS_CLAIM.max_absolute,
         ),
     ]
 }

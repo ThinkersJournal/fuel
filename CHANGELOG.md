@@ -3,6 +3,13 @@ This documents the main changes to the `fuel` workspace.
 
 > **0.42.0 is not a `main` version.** It is reserved for a seam-only crates.io release (`fuel-kernel-seam-types` and `fuel-kernel-seam` on `unpopped-vocab` ^0.43.2) cut from the branch `seam-vocab-043`. Versions on `main` go 0.41.x, then 0.43.0 (the vocabulary bump); do not stamp 0.42.0 on `main`.
 
+## v0.96.0 - 2026-12-14 (PM-allocated; written by pm-assist from the PR body)
+
+- **Breaking:** baracuda moves to `0.1.0-alpha.278`, and `fuel-cuda-backend` exposes baracuda types in its public API.
+- Vulkan `IndexedMatMul` carries measured accuracy claims (ROADMAP row 180), so its bindings can win default placement: stacked experts that ran only on CPU now run on Vulkan. Paged attention still runs on CPU.
+- New test: paged Laguna decode with its KV pool on a Vulkan device, checked against the CPU forward; it runs on the self-hosted GPU runner.
+- CI: the self-hosted Vulkan job now builds and runs `fuel-transformers`.
+
 ## v0.95.4 - 2026-12-14 (PM-allocated; written by pm-assist from the PR body)
 
 - Batched paged prefill (Llama and Qwen3 families) attends a session's run as one batch row, so the KV context is gathered once per run instead of once per token (GAP-427, part). `set_prefill_chunk` stays off by default.
@@ -55,6 +62,7 @@ This documents the main changes to the `fuel` workspace.
 ## v0.93.0 - 2026-12-13 (PM-allocated; BREAKING: PagedAttn gains a window (rows 178-180); written by pm-assist from the PR body)
 
 - **Breaking:** `FusedOpParams::PagedAttn` and `OpParams::PagedAttn` gain a `window` field. New `paged_attn_windowed`.
+- **Fix:** CPU paged attention given a `context_len` shorter than the number of queries in the row now returns an error. Before, the query position underflowed: a build with overflow checks panicked, and one without them let the affected queries attend to every key in the context.
 - **Fix:** the portable paged-attention decomposition, with several queries per row, now masks keys after each query, as the CPU kernel does. Before, it masked only keys past `context_len`.
 - `LagunaModel` paged decode with a sliding window; the Laguna GGUF loader reads tensors from the file instead of the mapping.
 - Not run on CUDA or Vulkan; no real-weight Laguna run.

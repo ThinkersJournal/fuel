@@ -233,10 +233,10 @@ cost:
 precision:
   bit_stable_on_same_hardware: false
   max_ulp: ~
-  max_relative: ~
-  max_absolute: ~
+  max_relative: 0.0001
+  max_absolute: 0.0001
   audited: true
-  notes: "No accuracy bound is claimed: f32 accumulation in the shader, whose order is not pinned. A row whose id is outside the stack is written as NaN."
+  notes: "[evidence: accuracy MEASURED, not derived (fuel-vulkan-dev-tools check-vulkan-accuracy): F32 stacks, 6 shapes (rows 1 to 64, n up to 2048, k 256 to 8192, a stack of 4) x 4 seeds, uniform [-1, 1) activations and weights, against an f64 product with the selected (dequantized) weights; worst abs 2.4e-5 and worst rel 1.7e-5 over the RTX 4070 Laptop and the Radeon 610M. Not evidence about k above 8192 or inputs off unit scale.] f32 accumulation in the shader, whose order is not pinned, so bit stability is not claimed. A row whose id is outside the stack is written as NaN."
 
 determinism: nondeterministic
 ```
@@ -307,10 +307,10 @@ cost:
 precision:
   bit_stable_on_same_hardware: false
   max_ulp: ~
-  max_relative: ~
-  max_absolute: ~
+  max_relative: 0.0001
+  max_absolute: 0.0001
   audited: true
-  notes: "No accuracy bound is claimed: f32 accumulation in the shader, whose order is not pinned. A row whose id is outside the stack is written as NaN."
+  notes: "[evidence: accuracy MEASURED, not derived (fuel-vulkan-dev-tools check-vulkan-accuracy): Q4_K, Q6_K and BF16 stacks, 6 shapes (rows 1 to 64, n up to 2048, k 256 to 8192, a stack of 4) x 4 seeds, uniform [-1, 1) activations and weights, against an f64 product with the selected (dequantized) weights; worst abs 2.4e-5 and worst rel 1.7e-5 over the RTX 4070 Laptop and the Radeon 610M. Not evidence about k above 8192 or inputs off unit scale.] f32 accumulation in the shader, whose order is not pinned, so bit stability is not claimed. A row whose id is outside the stack is written as NaN."
 
 determinism: nondeterministic
 ```

@@ -142,12 +142,12 @@ jobs:
       - name: Build
         shell: powershell
         run: >
-          cargo test -j 4 -p fuel-dispatch -p fuel-vulkan-backend -p fuel-vulkan-dispatch -p fuel-tensor -p fuel-model-llama
-          --features fuel-dispatch/vulkan,fuel-tensor/vulkan,fuel-model-llama/vulkan --no-run
+          cargo test -j 4 -p fuel-dispatch -p fuel-vulkan-backend -p fuel-vulkan-dispatch -p fuel-tensor -p fuel-model-llama -p fuel-transformers
+          --features fuel-dispatch/vulkan,fuel-tensor/vulkan,fuel-model-llama/vulkan,fuel-transformers/vulkan --no-run
       - name: Run (GPU mutex held)
         shell: powershell
         run: >
           powershell -NoProfile -File scripts/gpu-run.ps1 -Project fuel --
-          cargo test --no-fail-fast -j 4 -p fuel-dispatch -p fuel-vulkan-backend -p fuel-vulkan-dispatch -p fuel-tensor -p fuel-model-llama
-          --features fuel-dispatch/vulkan,fuel-tensor/vulkan,fuel-model-llama/vulkan
+          cargo test --no-fail-fast -j 4 -p fuel-dispatch -p fuel-vulkan-backend -p fuel-vulkan-dispatch -p fuel-tensor -p fuel-model-llama -p fuel-transformers
+          --features fuel-dispatch/vulkan,fuel-tensor/vulkan,fuel-model-llama/vulkan,fuel-transformers/vulkan
           -- --include-ignored --test-threads=1

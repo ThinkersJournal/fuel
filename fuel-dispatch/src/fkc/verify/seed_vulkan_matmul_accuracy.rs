@@ -34,6 +34,7 @@ use super::accuracy_common::{
     Claim, OpAccuracy, f32s, find_entry, measure_layer_norm, measure_layer_norm_typed,
     measure_matmul, measure_rms_norm, measure_rope, measure_softmax,
 };
+use super::accuracy_indexed::{measure_indexed_f32, measure_indexed_words};
 use super::accuracy_qmatmul::measure_qmatmul_formats;
 use super::bit_stability::{HostTensor, KernelInvoker, VerifyError};
 use super::invoker_cpu::CpuInvoker;
@@ -95,6 +96,18 @@ pub(crate) const ROPE_F32_CLAIM: Claim = Claim {
 pub(crate) const QMATMUL_F32_CLAIM: Claim = Claim {
     max_relative: 1.0e-3,
     max_absolute: 1.0e-3,
+};
+
+/// `indexed_matmul_f32_vk` and `indexed_qmatmul_vk` (`kernel-contracts/vulkan/qmatmul.fkc.md`),
+/// unit-scale uniform inputs. Without a claim the placement rule keeps the expert matmuls of a
+/// sparse mixture-of-experts on the CPU (ROADMAP row 180).
+pub(crate) const INDEXED_F32_CLAIM: Claim = Claim {
+    max_relative: 1.0e-4,
+    max_absolute: 1.0e-4,
+};
+pub(crate) const INDEXED_WORDS_CLAIM: Claim = Claim {
+    max_relative: 1.0e-4,
+    max_absolute: 1.0e-4,
 };
 
 /// Run `entry` on the Vulkan device with `inputs`/`params`, returning the f32 output.
@@ -198,6 +211,22 @@ pub(crate) fn measure_vulkan_f32_accuracy(
             entry(OpKind::QMatMul, &[DType::F32, DType::U32, DType::F32])?,
             QMATMUL_F32_CLAIM,
             true,
+        )?,
+        measure_indexed_f32(
+            &run,
+            entry(
+                OpKind::IndexedMatMul,
+                &[DType::F32, DType::U32, DType::F32, DType::F32],
+            )?,
+            INDEXED_F32_CLAIM,
+        )?,
+        measure_indexed_words(
+            &run,
+            entry(
+                OpKind::IndexedMatMul,
+                &[DType::F32, DType::U32, DType::U32, DType::F32],
+            )?,
+            INDEXED_WORDS_CLAIM,
         )?,
     ];
     Ok(AccuracyRun { device_name, ops })
@@ -317,6 +346,8 @@ mod tests {
             LAYER_NORM_F64_CLAIM,
             ROPE_F32_CLAIM,
             QMATMUL_F32_CLAIM,
+            INDEXED_F32_CLAIM,
+            INDEXED_WORDS_CLAIM,
         ] {
             assert!(c.max_relative <= DEFAULT_ACCURACY_BOUND.max_relative);
             assert!(c.max_absolute <= DEFAULT_ACCURACY_BOUND.max_absolute);
