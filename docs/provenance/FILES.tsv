@@ -613,6 +613,7 @@ fuel-dispatch/src/fkc/verify/accuracy_common.rs	own		no lineage; 1 of 182 lines 
 fuel-dispatch/src/fkc/verify/accuracy_elementwise.rs	own		no lineage; 0 of 213 lines verbatim in candle (0%)
 fuel-dispatch/src/fkc/verify/accuracy_elementwise_tests.rs	own		no lineage; 0 of 45 lines verbatim in candle (0%)
 fuel-dispatch/src/fkc/verify/accuracy_half.rs	own		no lineage; 0 of 53 lines verbatim in candle (0%)
+fuel-dispatch/src/fkc/verify/accuracy_indexed.rs	own		no lineage; 0 of 79 lines verbatim in candle (0%)
 fuel-dispatch/src/fkc/verify/accuracy_qmatmul.rs	own		no lineage; 0 of 65 lines verbatim in candle (0%)
 fuel-dispatch/src/fkc/verify/accuracy_reduce.rs	own		no lineage; 0 of 99 lines verbatim in candle (0%)
 fuel-dispatch/src/fkc/verify/bit_stability.rs	own		no lineage; 2 of 134 lines verbatim in candle (1%)
