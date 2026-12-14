@@ -438,15 +438,15 @@ dependencies = [
 
 [[package]]
 name = "baracuda-build"
-version = "0.1.0-alpha.256"
+version = "0.1.0-alpha.278"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e1d27f5c76aa8e519e178f53453754a23097f141c18a9afbf4875190932b13f5"
+checksum = "1f0ee67f1c6082373e8956ee2549bc86ededbba565071f12de449f4a1f1d7523"
 
 [[package]]
 name = "baracuda-core"
-version = "0.1.0-alpha.256"
+version = "0.1.0-alpha.278"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "aa96df72e755b99ddbf1e4e5e0ff2751eed9e4e546c2025261030bd876a795d9"
+checksum = "4ce992188cf90e62c086711f2781b84360d869784d23c84e5b50ebd6899fde13"
 dependencies = [
  "baracuda-types",
  "libloading 0.9.1",
@@ -487,7 +487,7 @@ checksum = "cf4068d7ac54f89cf94dc13e2251f694f39a991e5b3e50f4a65b0e6b40c4891b"
 dependencies = [
  "baracuda-nvrtc",
  "unpopped",
- "unpopped-vocab",
+ "unpopped-vocab 0.75.9",
 ]
 
 [[package]]
@@ -500,7 +500,7 @@ dependencies = [
  "fireline-grammar",
  "fireline-synth",
  "unpopped",
- "unpopped-vocab",
+ "unpopped-vocab 0.75.9",
 ]
 
 [[package]]
@@ -585,9 +585,9 @@ dependencies = [
 
 [[package]]
 name = "baracuda-cutlass-kernels-sys"
-version = "0.1.0-alpha.256"
+version = "0.1.0-alpha.278"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5946f60c0fb1d2684c0564ea344aa4cf4a445482c7afb075d8d49abc70e39eb5"
+checksum = "1e93322c0b8d5b3e47363cf1c691ffa9ed5d1f314ec9836107b290a0e8a334e9"
 dependencies = [
  "baracuda-cutlass-sys",
  "baracuda-forge",
@@ -595,9 +595,9 @@ dependencies = [
 
 [[package]]
 name = "baracuda-cutlass-sys"
-version = "0.1.0-alpha.256"
+version = "0.1.0-alpha.278"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "14a7f0a182c85a7cf031c7eb51df9821bde963c2d1207457f18dba38d39061ab"
+checksum = "75254119b3bf276b850eabd6055541d8b163b8ee0e83df86b6dba054b74113e9"
 dependencies = [
  "fs2",
 ]
@@ -616,9 +616,9 @@ dependencies = [
 
 [[package]]
 name = "baracuda-forge"
-version = "0.1.0-alpha.256"
+version = "0.1.0-alpha.278"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "06d68de6fe77a2178e087614b035c0ae02c30ecb92357ffd5c67d27fabd97411"
+checksum = "2744a82f8345a3cbe249aff859c72e4b8dda2dae9016ed7e368d20cbbe699c06"
 dependencies = [
  "baracuda-build",
  "fs2",
@@ -634,9 +634,9 @@ dependencies = [
 
 [[package]]
 name = "baracuda-kernels-sys"
-version = "0.1.0-alpha.256"
+version = "0.1.0-alpha.267"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1ad028e5339c80e3a046e354997fe57c5a129625ae5509784115a41c586f6c12"
+checksum = "3ea1a49fe80e6e54d2baa6842f924ae47c9cad641f55988a90a2ceb13516dcc6"
 dependencies = [
  "baracuda-core",
  "baracuda-cutlass-kernels-sys",
@@ -655,7 +655,7 @@ dependencies = [
  "float8",
  "half",
  "thiserror 2.0.21",
- "unpopped-vocab",
+ "unpopped-vocab 0.75.9",
 ]
 
 [[package]]
@@ -710,13 +710,13 @@ dependencies = [
 
 [[package]]
 name = "baracuda-types"
-version = "0.1.0-alpha.256"
+version = "0.1.0-alpha.278"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "35acfba8c15c346f4739ec7ea38f039eeaf774d8f9201e82aa1bc40e87c65659"
+checksum = "297fa87c4b9d4e975ecde9ad6236eb65f9b2b04014a3a10986cab6d47252271a"
 dependencies = [
  "float8",
  "half",
- "unpopped-vocab",
+ "unpopped-vocab 0.116.15",
 ]
 
 [[package]]
@@ -1765,7 +1765,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e976bb8506427e73deaa62a25830abe4aea4a881f945d31f77251dc72d0afb8f"
 dependencies = [
  "fireline-grammar",
- "unpopped-vocab",
+ "unpopped-vocab 0.75.9",
 ]
 
 [[package]]
@@ -1991,7 +1991,7 @@ dependencies = [
  "fuel-quantized",
  "fuel-test-support",
  "half",
- "unpopped-vocab",
+ "unpopped-vocab 0.75.9",
 ]
 
 [[package]]
@@ -2041,7 +2041,7 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.21",
  "tracing",
- "unpopped-vocab",
+ "unpopped-vocab 0.75.9",
 ]
 
 [[package]]
@@ -6300,7 +6300,7 @@ dependencies = [
  "libm",
  "serde",
  "serde_json",
- "unpopped-vocab",
+ "unpopped-vocab 0.75.9",
 ]
 
 [[package]]
@@ -6308,6 +6308,16 @@ name = "unpopped-vocab"
 version = "0.75.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "939d6965d7aa6a6173bcfa17ef412371a53fa8a82cf5e234d34000b5e20af3d4"
+dependencies = [
+ "float8",
+ "half",
+]
+
+[[package]]
+name = "unpopped-vocab"
+version = "0.116.15"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f9b71b68e5f64defa7d6107e524f362755332bf15c0ba3b0bf91c00a9d4f2c43"
 dependencies = [
  "float8",
  "half",
