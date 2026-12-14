@@ -57,6 +57,8 @@ jobs:
           python -m pip install --quiet huggingface_hub
           if ($LASTEXITCODE -ne 0) { throw "pip install huggingface_hub failed ($LASTEXITCODE)" }
           $env:HF_HOME = $hf
+          # The Xet download path has failed on this runner; use plain HTTP.
+          $env:HF_HUB_DISABLE_XET = '1'
           python -c "from huggingface_hub import hf_hub_download as d; [d('Qwen/Qwen3.5-0.8B', f) for f in ('config.json', 'model.safetensors-00001-of-00001.safetensors')]"
           if ($LASTEXITCODE -ne 0) { throw "checkpoint download failed ($LASTEXITCODE)" }
 
@@ -85,6 +87,8 @@ jobs:
           python -m pip install --quiet huggingface_hub
           if ($LASTEXITCODE -ne 0) { throw "pip install huggingface_hub failed ($LASTEXITCODE)" }
           $env:HF_HOME = $hf
+          # The Xet download path has failed on this runner; use plain HTTP.
+          $env:HF_HUB_DISABLE_XET = '1'
           python -c "from huggingface_hub import hf_hub_download as d; d('CompendiumLabs/bge-small-en-v1.5-gguf', 'bge-small-en-v1.5-f16.gguf'); d('nomic-ai/nomic-embed-text-v1.5-GGUF', 'nomic-embed-text-v1.5.f16.gguf')"
           if ($LASTEXITCODE -ne 0) { throw "GGUF download failed ($LASTEXITCODE)" }
 
