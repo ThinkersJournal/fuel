@@ -10,9 +10,10 @@
 
 use std::sync::atomic::Ordering::Relaxed;
 
+use fuel_cuda_backend::CudaDevice;
 use fuel_cuda_dispatch::baracuda_dispatch::indexed_matmul::{DEVICE_CALLS, HOST_CALLS};
 use fuel_graph::QuantType;
-use fuel_ir::Shape;
+use fuel_ir::{DeviceLocation, Shape};
 use fuel_quantized::{BlockQ4K, BlockQ6K, GgmlType};
 use fuel_tensor::Device;
 use fuel_tensor::lazy::Tensor;
@@ -78,8 +79,14 @@ fn realize(
 ) -> Result<(Vec<f32>, (u64, u64)), String> {
     fuel_test_support::require_gpu_run_lock();
     let _turn = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
-    let device = Device::new_cuda(0).expect("cuda device");
-    let a = Tensor::from_f32(a.to_vec(), Shape::from_dims(&[ids.len(), k]), &device).unwrap();
+    let cuda = CudaDevice::new(0).expect("cuda device (a missing device is a failure)");
+    let device: Device = cuda.into();
+    let a = Tensor::from_f32(
+        a.to_vec(),
+        Shape::from_dims(&[ids.len(), k]),
+        &Device::cpu(),
+    )
+    .unwrap();
     let iv = a
         .const_u32_like(ids.to_vec(), Shape::from_dims(&[ids.len()]))
         .unwrap();
@@ -94,6 +101,15 @@ fn realize(
     let before = (DEVICE_CALLS.load(Relaxed), HOST_CALLS.load(Relaxed));
     let t = out.graph_tensor();
     let graph = t.graph().clone();
+    let order = fuel_graph::topo_order(&graph.read().expect("graph lock"), t.id());
+    {
+        let mut g = graph.write().expect("graph lock");
+        for id in order {
+            if !g.node(id).inputs.is_empty() {
+                g.set_placement(id, DeviceLocation::Cuda { gpu_id: 0 });
+            }
+        }
+    }
     let got = realize_one_as::<f32>(&graph, t.id(), &device).map_err(|e| e.to_string())?;
     let routes = (
         DEVICE_CALLS.load(Relaxed) - before.0,
