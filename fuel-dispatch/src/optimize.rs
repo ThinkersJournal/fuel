@@ -844,7 +844,8 @@ pub(crate) fn insert_residency_copies(
 /// pass, mirroring the bridge's old `effective_placements`. Priority per node:
 ///
 /// 1. **Residency-declaring ops** — `Op::Copy`/`Op::Move`/`Op::Alloc` carry
-///    their output location in the variant (definitional).
+///    their output location in the variant (definitional), and
+///    `Op::View`/`Op::ViewOwned` follow their producer.
 /// 2. **Explicit `Graph::placement`** — set by inserted copies (and any
 ///    caller-provided placement hints).
 /// 3. **Input residency** — where a persistent / const input already lives,
@@ -870,6 +871,15 @@ fn effective_placements(
         match node.op {
             Op::Copy { target } | Op::Move { target } | Op::Alloc { target } => {
                 map.insert(id, target);
+                continue;
+            }
+            // A projection reads its producer's storage, so it lives where
+            // the producer does, whatever stamp it carries; any copy goes
+            // after it.
+            Op::View { .. } | Op::ViewOwned { .. } => {
+                if let Some(&loc) = node.inputs.first().and_then(|i| map.get(i)) {
+                    map.insert(id, loc);
+                }
                 continue;
             }
             _ => {}
@@ -1538,6 +1548,45 @@ mod tests {
         );
         assert_eq!(g.len(), pre, "co-located graph must be a no-op");
         assert_eq!(g.node(add).inputs, vec![c1, c2], "edges untouched");
+    }
+
+    /// An `Op::View` / `Op::ViewOwned` reads its producer's storage, so it lives
+    /// where the producer does, whatever it is stamped with.
+    #[test]
+    fn residency_copies_after_a_projection_never_under_it() {
+        let cuda0 = DeviceLocation::Cuda { gpu_id: 0 };
+        for op in [Op::View { slot: 1 }, Op::ViewOwned { slot: 1 }] {
+            let mut g = Graph::new();
+            let c = f32_node(&mut g, Op::Const, vec![]);
+            let producer = f32_node(&mut g, Op::Neg, vec![c]);
+            let view = f32_node(&mut g, op.clone(), vec![producer]);
+            let consumer = f32_node(&mut g, Op::Sqr, vec![view]);
+            g.set_placement(producer, DeviceLocation::Cpu);
+            g.set_target_backend(view, BackendId::Cuda);
+            g.set_target_backend(consumer, BackendId::Cuda);
+            let residency = |id: NodeId| (id == c).then_some(DeviceLocation::Cpu);
+
+            insert_residency_copies(
+                &mut g,
+                &[consumer],
+                &ExecutionPlan::empty(),
+                cuda0,
+                Some(&residency),
+            );
+
+            assert_eq!(
+                g.node(view).inputs,
+                vec![producer],
+                "{op:?}: copied under the view"
+            );
+            let copy = g.node(consumer).inputs[0];
+            assert!(
+                matches!(g.node(copy).op, Op::Copy { target } if target == cuda0),
+                "{op:?}: the consumer reads {:?}",
+                g.node(copy).op,
+            );
+            assert_eq!(g.node(copy).inputs, vec![view], "{op:?}");
+        }
     }
 
     /// A CPU-resident input feeding two CUDA-pinned consumers ⇒ exactly ONE

@@ -461,6 +461,10 @@ mod tests {
     /// Blocks of two tokens, so the window (3) and the prompt both cross
     /// block boundaries.
     fn pool(m: &LagunaModel) -> DeviceKvPool {
+        pool_on(m, &Device::cpu())
+    }
+
+    fn pool_on(m: &LagunaModel, device: &Device) -> DeviceKvPool {
         let cfg = &m.config;
         let geometry = fuel_kv_pool::KvGeometry {
             n_layers: cfg.num_hidden_layers,
@@ -470,7 +474,7 @@ mod tests {
             head_dim: cfg.head_dim,
             elem_size: 4,
         };
-        DeviceKvPool::new(geometry, DType::F32, &Device::cpu()).unwrap()
+        DeviceKvPool::new(geometry, DType::F32, device).unwrap()
     }
 
     /// The worst difference between `rows[i]`, the logits after `TOKENS[i]`,
@@ -486,7 +490,11 @@ mod tests {
     }
 
     fn decode(m: &LagunaModel) -> Vec<Vec<f32>> {
-        let mut pool = pool(m);
+        decode_on(m, &Device::cpu())
+    }
+
+    fn decode_on(m: &LagunaModel, device: &Device) -> Vec<Vec<f32>> {
+        let mut pool = pool_on(m, device);
         let session = pool.core_mut().open();
         TOKENS
             .iter()
@@ -555,6 +563,22 @@ mod tests {
         let d = against_forward(&stacked, &decode(&stacked));
         println!("paged decode, stacked experts: worst difference {d:e}");
         assert!(d < TOL, "worst difference {d:e}");
+    }
+
+    /// The paged path with its pool on CUDA against the CPU full forward, with
+    /// f32 experts and with Q4_K / Q6_K stacks. Where each op runs is the
+    /// planner's choice; at this size it keeps the expert matmuls on the CPU.
+    #[cfg(feature = "cuda")]
+    #[test]
+    fn paged_decode_on_cuda_matches_the_cpu_forward() {
+        fuel_test_support::require_gpu_run_lock();
+        let device = fuel_tensor::cuda_backend::new_device(0).unwrap();
+        let (_, stacked) = quantized_pair();
+        for (name, m) in [("f32 experts", tiny()), ("stacked experts", stacked)] {
+            let d = against_forward(&m, &decode_on(&m, &device));
+            println!("cuda paged decode, {name}: worst difference {d:e}");
+            assert!(d < TOL, "{name}: worst difference {d:e}");
+        }
     }
 
     /// The comparison can see the window and the two rotary settings.
