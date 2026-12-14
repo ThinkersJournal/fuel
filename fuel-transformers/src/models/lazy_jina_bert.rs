@@ -176,7 +176,9 @@ impl JinaBertModel {
         let batch = 1;
         let h = cfg.hidden_size;
         let n_heads = cfg.num_attention_heads;
-        assert!(seq > 0);
+        if seq == 0 {
+            fuel_ir::bail!("token sequence must be non-empty");
+        }
         // GAP-308 (CONFIG_FIELD): input length vs config limit — reject, do not assert.
         if seq > cfg.max_position_embeddings {
             return Err(fuel_ir::error::Error::Msg(format!(
@@ -272,7 +274,9 @@ impl JinaBertModel {
         let batch = 1;
         let h = cfg.hidden_size;
         let n_heads = cfg.num_attention_heads;
-        assert!(seq > 0);
+        if seq == 0 {
+            fuel_ir::bail!("token sequence must be non-empty");
+        }
         // GAP-308 (CONFIG_FIELD): input length vs config limit — reject, do not assert.
         if seq > cfg.max_position_embeddings {
             return Err(fuel_ir::error::Error::Msg(format!(
@@ -290,9 +294,13 @@ impl JinaBertModel {
             )
             .bt());
         }
-        assert!(!layer_ids.is_empty(), "layer_ids must not be empty");
+        if layer_ids.is_empty() {
+            fuel_ir::bail!("layer_ids must not be empty");
+        }
         for w in layer_ids.windows(2) {
-            assert!(w[0] < w[1], "layer_ids must be strictly increasing");
+            if w[0] >= w[1] {
+                fuel_ir::bail!("layer_ids must be strictly increasing");
+            }
         }
         let depth = weights.layers.len();
         assert!(
@@ -777,6 +785,34 @@ mod tests {
         assert!(
             max_diff > 1e-7,
             "layer 0 and layer 1 intermediates must differ, max_diff = {max_diff}"
+        );
+    }
+
+    /// GAP-308: an input this model cannot run is a typed `Err`, not a panic.
+    fn declines<T>(r: fuel_ir::error::Result<T>, needle: &str) {
+        let msg = r.err().expect("must decline").to_string();
+        assert!(msg.contains(needle), "{needle:?} not in: {msg}");
+    }
+
+    #[test]
+    fn an_input_it_cannot_run_is_an_error_not_a_panic() {
+        let cfg = tiny_cfg();
+        let model = JinaBertModel {
+            weights: tiny_weights(&cfg),
+            config: cfg,
+        };
+        declines(model.forward(&[], None), "non-empty");
+        declines(
+            model.forward_intermediate_layers(&[], &[0], None),
+            "non-empty",
+        );
+        declines(
+            model.forward_intermediate_layers(&[1], &[], None),
+            "layer_ids",
+        );
+        declines(
+            model.forward_intermediate_layers(&[1], &[1, 0], None),
+            "strictly increasing",
         );
     }
 }

@@ -196,7 +196,9 @@ impl ClipTextModel {
         let weights = &self.weights;
         let seq = tokens.len();
         let batch = 1;
-        assert!(seq > 0);
+        if seq == 0 {
+            fuel_ir::bail!("token sequence must be non-empty");
+        }
         // GAP-308 (CONFIG_FIELD): input length vs config limit — reject, do not assert.
         if seq > cfg.max_position_embeddings {
             return Err(fuel_ir::error::Error::Msg(format!(
@@ -295,7 +297,9 @@ impl ClipTextModel {
         let weights = &self.weights;
         let seq = tokens.len();
         let batch = 1;
-        assert!(seq > 0);
+        if seq == 0 {
+            fuel_ir::bail!("token sequence must be non-empty");
+        }
         // GAP-308 (CONFIG_FIELD): input length vs config limit — reject, do not assert.
         if seq > cfg.max_position_embeddings {
             return Err(fuel_ir::error::Error::Msg(format!(
@@ -303,9 +307,13 @@ impl ClipTextModel {
                 cfg.max_position_embeddings,
             )));
         }
-        assert!(!layer_ids.is_empty(), "layer_ids must not be empty");
+        if layer_ids.is_empty() {
+            fuel_ir::bail!("layer_ids must not be empty");
+        }
         for w in layer_ids.windows(2) {
-            assert!(w[0] < w[1], "layer_ids must be strictly increasing");
+            if w[0] >= w[1] {
+                fuel_ir::bail!("layer_ids must be strictly increasing");
+            }
         }
         let depth = weights.layers.len();
         assert!(
@@ -374,7 +382,9 @@ impl ClipVisionModel {
             .dims4()
             .map_err(|e| e.context("ClipVisionModel::forward: pixel_values"))?;
         let batch = dims[0];
-        assert_eq!(batch, 1, "v1 supports batch == 1");
+        if batch != 1 {
+            fuel_ir::bail!("v1 supports batch == 1");
+        }
         if dims[2] != cfg.image_size || dims[3] != cfg.image_size {
             return Err(fuel_ir::error::Error::Msg(format!(
                 "clip vision: input spatial dims ({}, {}) must equal image_size {}; this model is \
@@ -480,7 +490,9 @@ impl ClipVisionModel {
             .dims4()
             .map_err(|e| e.context("ClipVisionModel::forward_intermediate_layers: pixel_values"))?;
         let batch = dims[0];
-        assert_eq!(batch, 1, "v1 supports batch == 1");
+        if batch != 1 {
+            fuel_ir::bail!("v1 supports batch == 1");
+        }
         if dims[2] != cfg.image_size || dims[3] != cfg.image_size {
             return Err(fuel_ir::error::Error::Msg(format!(
                 "clip vision: input spatial dims ({}, {}) must equal image_size {}; this model is \
@@ -490,9 +502,13 @@ impl ClipVisionModel {
                 dims[2], dims[3], cfg.image_size,
             )));
         }
-        assert!(!layer_ids.is_empty(), "layer_ids must not be empty");
+        if layer_ids.is_empty() {
+            fuel_ir::bail!("layer_ids must not be empty");
+        }
         for w in layer_ids.windows(2) {
-            assert!(w[0] < w[1], "layer_ids must be strictly increasing");
+            if w[0] >= w[1] {
+                fuel_ir::bail!("layer_ids must be strictly increasing");
+            }
         }
         let depth = weights.layers.len();
         assert!(
@@ -1262,6 +1278,48 @@ mod tests {
         assert!(
             max_diff > 1e-7,
             "layer 0 and layer 1 intermediates must differ, max_diff = {max_diff}"
+        );
+    }
+
+    /// GAP-308: an input this model cannot run is a typed `Err`, not a panic.
+    fn declines<T>(r: fuel_ir::error::Result<T>, needle: &str) {
+        let msg = r.err().expect("must decline").to_string();
+        assert!(msg.contains(needle), "{needle:?} not in: {msg}");
+    }
+
+    #[test]
+    fn an_input_it_cannot_run_is_an_error_not_a_panic() {
+        let cfg = tiny_text_cfg();
+        let model = ClipTextModel {
+            weights: tiny_text_weights(&cfg),
+            config: cfg,
+        };
+        declines(model.forward(&[]), "non-empty");
+        declines(model.forward_intermediate_layers(&[], &[0]), "non-empty");
+        declines(model.forward_intermediate_layers(&[1], &[]), "layer_ids");
+        declines(
+            model.forward_intermediate_layers(&[1], &[1, 0]),
+            "strictly increasing",
+        );
+        let cfg = tiny_vision_cfg();
+        let side = cfg.image_size;
+        let vision = ClipVisionModel {
+            config: cfg.clone(),
+            weights: tiny_vision_weights(&cfg),
+        };
+        let img = tiny_image(&cfg);
+        let two = Tensor::from_f32(
+            vec![0.0_f32; 2 * 3 * side * side],
+            Shape::from_dims(&[2, 3, side, side]),
+            &Device::cpu(),
+        )
+        .unwrap();
+        declines(vision.forward(&two), "batch == 1");
+        declines(vision.forward_intermediate_layers(&two, &[0]), "batch == 1");
+        declines(vision.forward_intermediate_layers(&img, &[]), "layer_ids");
+        declines(
+            vision.forward_intermediate_layers(&img, &[1, 0]),
+            "strictly increasing",
         );
     }
 }
