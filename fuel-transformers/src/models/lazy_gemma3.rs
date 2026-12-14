@@ -317,7 +317,9 @@ impl Gemma3Model {
         let cfg = &self.config;
         let weights = &self.weights;
         let seq = tokens.len();
-        assert!(seq > 0, "Gemma3Model: tokens must be non-empty");
+        if seq == 0 {
+            fuel_ir::bail!("Gemma3Model: tokens must be non-empty");
+        }
 
         let h = Tensor::embed_tokens(
             weights.token_embedding.clone(),
@@ -1784,5 +1786,17 @@ mod tests {
         );
         // The mask axis is independent and stays mixed at pattern 3.
         assert_eq!(model.decode_mask_plan().n_variants(), 2);
+    }
+
+    /// GAP-308: an empty prompt is a typed `Err`, not a panic.
+    #[test]
+    fn an_empty_prompt_is_an_error_not_a_panic() {
+        let cfg = tiny_config();
+        let model = Gemma3Model {
+            weights: tiny_weights(&cfg),
+            config: cfg,
+        };
+        let msg = model.forward(&[], 0).expect_err("must decline").to_string();
+        assert!(msg.contains("non-empty"), "{msg}");
     }
 }

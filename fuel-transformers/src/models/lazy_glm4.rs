@@ -289,7 +289,9 @@ impl Glm4Model {
         let cfg = &self.config;
         let weights = &self.weights;
         let seq = tokens.len();
-        assert!(seq > 0, "Glm4Model::forward: tokens must be non-empty");
+        if seq == 0 {
+            fuel_ir::bail!("Glm4Model::forward: tokens must be non-empty");
+        }
 
         let h = Tensor::embed_tokens(
             weights.token_embedding.clone(),
@@ -1545,5 +1547,17 @@ mod tests {
             ctrl.rope_dim(),
             decode_vs_forward_max_abs(&m_ctrl, &tokens, 3),
         );
+    }
+
+    /// GAP-308: an empty prompt is a typed `Err`, not a panic.
+    #[test]
+    fn an_empty_prompt_is_an_error_not_a_panic() {
+        let cfg = tiny_config();
+        let model = Glm4Model {
+            weights: tiny_weights(&cfg),
+            config: cfg,
+        };
+        let msg = model.forward(&[], 0).expect_err("must decline").to_string();
+        assert!(msg.contains("non-empty"), "{msg}");
     }
 }

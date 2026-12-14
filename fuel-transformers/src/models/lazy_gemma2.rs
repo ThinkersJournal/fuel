@@ -260,7 +260,9 @@ impl Gemma2Model {
         let cfg = &self.config;
         let weights = &self.weights;
         let seq = tokens.len();
-        assert!(seq > 0, "Gemma2Model::forward: tokens must be non-empty");
+        if seq == 0 {
+            fuel_ir::bail!("Gemma2Model::forward: tokens must be non-empty");
+        }
 
         // ---- Embedding + sqrt(hidden_size) scaling -------------------------
         let h = Tensor::embed_tokens(
@@ -1062,5 +1064,17 @@ mod tests {
             max_diff < 1e-5,
             "Gemma2 forward_hidden vs forward_hidden_embeds (post-scale) must agree (max diff {max_diff})"
         );
+    }
+
+    /// GAP-308: an empty prompt is a typed `Err`, not a panic.
+    #[test]
+    fn an_empty_prompt_is_an_error_not_a_panic() {
+        let cfg = tiny_cfg();
+        let model = Gemma2Model {
+            weights: tiny_weights(&cfg, 11),
+            config: cfg,
+        };
+        let msg = model.forward(&[], 0).expect_err("must decline").to_string();
+        assert!(msg.contains("non-empty"), "{msg}");
     }
 }

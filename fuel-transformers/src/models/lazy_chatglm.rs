@@ -222,7 +222,9 @@ impl ChatGlmModel {
         let cfg = &self.config;
         let weights = &self.weights;
         let seq = tokens.len();
-        assert!(seq > 0, "ChatGlmModel: tokens must be non-empty");
+        if seq == 0 {
+            fuel_ir::bail!("ChatGlmModel: tokens must be non-empty");
+        }
 
         let h = Tensor::embed_tokens(
             weights.token_embedding.clone(),
@@ -1025,5 +1027,17 @@ mod tests {
             max_diff < 1e-5,
             "ChatGLM forward_hidden vs forward_hidden_embeds must agree (max diff {max_diff})"
         );
+    }
+
+    /// GAP-308: an empty prompt is a typed `Err`, not a panic.
+    #[test]
+    fn an_empty_prompt_is_an_error_not_a_panic() {
+        let cfg = tiny_config();
+        let model = ChatGlmModel {
+            weights: tiny_weights(&cfg),
+            config: cfg,
+        };
+        let msg = model.forward(&[], 0).expect_err("must decline").to_string();
+        assert!(msg.contains("non-empty"), "{msg}");
     }
 }
