@@ -754,7 +754,7 @@ fn mmvq_rows_run(
         let ids_dev = CudaStorageBytes::from_cpu_bytes(&device, &ids)?;
         let offsets_dev = CudaStorageBytes::from_cpu_bytes(&device, &chunk_offsets)?;
         // The launcher takes its row count from the workspace size.
-        let scratch = Workspace::alloc(&device, rows.len() * std::mem::size_of::<i32>())?;
+        let scratch = Workspace::alloc(&device, std::mem::size_of_val(rows))?;
         let call = RowsCall {
             n_experts: dim_i32(op_label, n_experts, 3)?,
             nrows: dim_i32(op_label, nrows, 1)?,

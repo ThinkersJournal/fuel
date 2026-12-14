@@ -49,7 +49,13 @@ accept:
       layout: { contiguous: required, strided: rejected, broadcast_stride0: rejected, start_offset: rejected, reverse_strides: rejected }
       rank: "1"
   op_params:
-    variant: IndexedMatMul
+    variant: QMatMul
+    fields:
+      quant_type:  { kind: QuantType, note: "Q4_K_M or Q6K; a BF16 stack arrives as OpParams::IndexedBf16MatMul instead" }
+      batch_count: { kind: usize, note: "the stack size" }
+      m:           { kind: usize, note: "the row count" }
+      n:           { kind: usize, note: "output columns" }
+      k:           { kind: usize, constraint: "== a.dim[1]" }
 
 return:
   outputs:
