@@ -29,9 +29,9 @@ const IDS: [u32; 9] = [4, 0, 3, 3, 1, 0, 0, 4, 1];
 /// The route counters are process-wide, so the cases take turns.
 static SERIAL: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
-fn data(len: usize, salt: usize) -> Vec<f32> {
+fn data(len: usize, shift: usize) -> Vec<f32> {
     (0..len)
-        .map(|i| (((i * 31 + salt * 17) % 97) as f32 - 48.0) / 48.0)
+        .map(|i| (((i * 31 + shift * 17) % 97) as f32 - 48.0) / 48.0)
         .collect()
 }
 
