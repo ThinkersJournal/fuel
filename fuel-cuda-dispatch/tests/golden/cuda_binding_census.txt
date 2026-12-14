@@ -218,6 +218,7 @@ IndexSelect [F16, U32, F16] Cuda src=baracuda generic=false rev=7a70ecacea4cdb25
 IndexSelect [F32, U32, F32] Cuda src=baracuda generic=false rev=1a3e242d3a7f894a
 IndexSelect [F64, U32, F64] Cuda src=baracuda generic=false rev=1a3e242d3a7f894a
 IndexSelect [I32, U32, I32] Cuda src=baracuda generic=false rev=1a3e242d3a7f894a
+IndexedMatMul [F32, U32, U32, F32] Cuda src=baracuda generic=false rev=a924f9d821a63055
 InplaceAffine [BF16, BF16] Cuda src=baracuda generic=false rev=186df47892ff4ec7
 InplaceAffine [F16, F16] Cuda src=baracuda generic=false rev=186df47892ff4ec7
 InplaceAffine [F32, F32] Cuda src=baracuda generic=false rev=186df47892ff4ec7
