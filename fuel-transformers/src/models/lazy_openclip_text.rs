@@ -143,7 +143,9 @@ impl OpenClipTextModel {
         let cfg = &self.config;
         let w = &self.weights;
         let seq = input_ids.len();
-        assert!(seq > 0, "input_ids must be non-empty");
+        if seq == 0 {
+            fuel_ir::bail!("input_ids must be non-empty");
+        }
         // GAP-308 (CONFIG_FIELD): input length vs config limit — reject, do not assert.
         if seq > cfg.max_position_embeddings {
             return Err(fuel_ir::error::Error::Msg(format!(
@@ -510,5 +512,17 @@ mod tests {
         assert_eq!(cfg.embed_dim, 512);
         assert_eq!(cfg.max_position_embeddings, 77);
         assert_eq!(cfg.num_hidden_layers, 12);
+    }
+
+    /// GAP-308: an empty prompt is a typed `Err`, not a panic.
+    #[test]
+    fn an_empty_prompt_is_an_error_not_a_panic() {
+        let cfg = tiny_config();
+        let model = OpenClipTextModel {
+            weights: tiny_weights(&cfg),
+            config: cfg,
+        };
+        let msg = model.forward(&[]).expect_err("must decline").to_string();
+        assert!(msg.contains("non-empty"), "{msg}");
     }
 }

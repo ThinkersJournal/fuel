@@ -208,7 +208,9 @@ impl SmolLm3Model {
         let cfg = &self.config;
         let weights = &self.weights;
         let seq = tokens.len();
-        assert!(seq > 0);
+        if seq == 0 {
+            fuel_ir::bail!("token sequence must be non-empty");
+        }
 
         let h = Tensor::embed_tokens(
             weights.token_embedding.clone(),
@@ -1398,5 +1400,31 @@ mod tests {
             decode_vs_forward_max_abs(&m_mixed, &tokens, 3),
             decode_vs_forward_max_abs(&m_ctrl, &tokens, 3),
         );
+    }
+
+    /// GAP-308: an empty prompt is a typed `Err`, not a panic.
+    #[test]
+    fn an_empty_prompt_is_an_error_not_a_panic() {
+        let cfg = SmolLm3Config {
+            vocab_size: 32,
+            hidden_size: 16,
+            intermediate_size: 32,
+            num_hidden_layers: 2,
+            num_attention_heads: 4,
+            num_key_value_heads: 4,
+            head_dim: 4,
+            rms_norm_eps: 1e-5,
+            rope_theta: 10_000.0,
+            max_position_embeddings: 64,
+            attention_bias: false,
+            sliding_window: None,
+            uses_rope_per_layer: None,
+        };
+        let model = SmolLm3Model {
+            weights: tiny_weights(&cfg),
+            config: cfg,
+        };
+        let msg = model.forward(&[], 0).expect_err("must decline").to_string();
+        assert!(msg.contains("non-empty"), "{msg}");
     }
 }

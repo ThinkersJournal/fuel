@@ -212,7 +212,9 @@ impl MistralModel {
         let weights = &self.weights;
         let seq = tokens.len();
         let _batch = 1;
-        assert!(seq > 0, "MistralModel::forward: tokens must be non-empty");
+        if seq == 0 {
+            fuel_ir::bail!("MistralModel::forward: tokens must be non-empty");
+        }
 
         // Embedding lookup.
         let h = Tensor::embed_tokens(
@@ -293,10 +295,9 @@ impl MistralModel {
         let weights = &self.weights;
         let seq = tokens.len();
         let _batch = 1;
-        assert!(
-            seq > 0,
-            "MistralModel::forward_hidden: tokens must be non-empty"
-        );
+        if seq == 0 {
+            fuel_ir::bail!("MistralModel::forward_hidden: tokens must be non-empty");
+        }
 
         let h = Tensor::embed_tokens(
             weights.token_embedding.clone(),
@@ -1049,5 +1050,34 @@ mod tests {
             msg.contains("num_key_value_heads"),
             "the decline must name the relation it rejected, got: {msg}"
         );
+    }
+
+    /// GAP-308: an empty prompt is a typed `Err`, not a panic.
+    #[test]
+    fn an_empty_prompt_is_an_error_not_a_panic() {
+        let cfg = MistralConfig {
+            vocab_size: 32,
+            hidden_size: 16,
+            intermediate_size: 32,
+            num_hidden_layers: 1,
+            num_attention_heads: 4,
+            num_key_value_heads: 2,
+            head_dim: 4, // 4 * 4 == 16 == hidden_size
+            rms_norm_eps: 1e-5,
+            rope_theta: 10_000.0,
+            max_position_embeddings: 32,
+            sliding_window: None,
+        };
+        let model = MistralModel {
+            weights: tiny_weights(&cfg),
+            config: cfg,
+        };
+        let msg = model.forward(&[], 0).expect_err("must decline").to_string();
+        assert!(msg.contains("non-empty"), "{msg}");
+        let msg = model
+            .forward_hidden(&[], 0)
+            .expect_err("must decline")
+            .to_string();
+        assert!(msg.contains("non-empty"), "{msg}");
     }
 }

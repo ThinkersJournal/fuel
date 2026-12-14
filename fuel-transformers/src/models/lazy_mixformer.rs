@@ -123,7 +123,9 @@ impl MixFormerModel {
         let weights = &self.weights;
         let seq = tokens.len();
         let _batch = 1;
-        assert!(seq > 0, "MixFormerModel: tokens must be non-empty");
+        if seq == 0 {
+            fuel_ir::bail!("MixFormerModel: tokens must be non-empty");
+        }
 
         let h = Tensor::embed_tokens(
             weights.token_embedding.clone(),
@@ -204,10 +206,9 @@ impl MixFormerModel {
         let weights = &self.weights;
         let seq = tokens.len();
         let _batch = 1;
-        assert!(
-            seq > 0,
-            "MixFormerModel::forward_hidden: tokens must be non-empty"
-        );
+        if seq == 0 {
+            fuel_ir::bail!("MixFormerModel::forward_hidden: tokens must be non-empty");
+        }
 
         let h = Tensor::embed_tokens(
             weights.token_embedding.clone(),
@@ -601,5 +602,22 @@ mod tests {
             msg.contains("num_attention_heads") && msg.contains("hidden_size"),
             "the decline must name the relation it rejected, got: {msg}"
         );
+    }
+
+    /// GAP-308: an empty prompt is a typed `Err`, not a panic.
+    #[test]
+    fn an_empty_prompt_is_an_error_not_a_panic() {
+        let cfg = tiny_config();
+        let model = MixFormerModel {
+            weights: tiny_weights(&cfg),
+            config: cfg,
+        };
+        let msg = model.forward(&[], 0).expect_err("must decline").to_string();
+        assert!(msg.contains("non-empty"), "{msg}");
+        let msg = model
+            .forward_hidden(&[], 0)
+            .expect_err("must decline")
+            .to_string();
+        assert!(msg.contains("non-empty"), "{msg}");
     }
 }
