@@ -308,19 +308,21 @@ impl BertModel {
         token_ids: &[u32],
         layer_ids: &[usize],
     ) -> fuel_ir::error::Result<Vec<Tensor>> {
-        assert!(
-            !token_ids.is_empty(),
-            "BertModel::forward_intermediate_layers: empty input"
-        );
-        assert!(!layer_ids.is_empty(), "layer_ids must not be empty");
+        if token_ids.is_empty() {
+            fuel_ir::bail!("BertModel::forward_intermediate_layers: empty input");
+        }
+        if layer_ids.is_empty() {
+            fuel_ir::bail!("layer_ids must not be empty");
+        }
         for w in layer_ids.windows(2) {
-            assert!(w[0] < w[1], "layer_ids must be strictly increasing");
+            if w[0] >= w[1] {
+                fuel_ir::bail!("layer_ids must be strictly increasing");
+            }
         }
         let depth = self.weights.layers.len();
-        assert!(
-            layer_ids.iter().all(|&i| i < depth),
-            "layer_ids must all be in [0, num_hidden_layers = {depth})",
-        );
+        if !layer_ids.iter().all(|&i| i < depth) {
+            fuel_ir::bail!("layer_ids must all be in [0, num_hidden_layers = {depth})");
+        }
         let cfg = &self.config;
         let (mut x, pad) = self.embed_inputs(&[token_ids])?;
 
@@ -1627,6 +1629,23 @@ mod tests {
         assert!(
             msg.contains("hidden_size") && msg.contains("num_attention_heads"),
             "the decline must name both operands, got: {msg}"
+        );
+    }
+
+    /// GAP-308: an input this model cannot run is a typed `Err`, not a panic.
+    fn declines<T>(r: fuel_ir::error::Result<T>, needle: &str) {
+        let msg = r.err().expect("must decline").to_string();
+        assert!(msg.contains(needle), "{needle:?} not in: {msg}");
+    }
+
+    #[test]
+    fn an_input_it_cannot_run_is_an_error_not_a_panic() {
+        let model = tiny_bert(8);
+        declines(model.forward_intermediate_layers(&[], &[0]), "empty input");
+        declines(model.forward_intermediate_layers(&[1], &[]), "layer_ids");
+        declines(
+            model.forward_intermediate_layers(&[1], &[1, 0]),
+            "strictly increasing",
         );
     }
 }
