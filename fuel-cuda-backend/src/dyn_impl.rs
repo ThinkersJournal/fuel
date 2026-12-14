@@ -15,7 +15,8 @@
 
 use baracuda_driver::DeviceBuffer as CudaSlice;
 use baracuda_types::{DeviceRepr, ValidAsZeroBits};
-use fuel_backend_contract::dyn_backend::{DynBackendDevice, DynBackendStorage};
+use fuel_backend_contract::dyn_backend::{DynBackendDevice, DynBackendStorage, SharedHostArray};
+use fuel_backend_contract::host_staged::HostStagedStorage;
 use fuel_ir::conv::{ParamsConv1D, ParamsConv2D, ParamsConvTranspose1D, ParamsConvTranspose2D};
 use fuel_ir::op::{BinaryOp, CmpOp, ReduceOp, UnaryOp};
 use fuel_ir::{DType, DeviceLocation, Error, HostBuffer, Layout, Result, Scalar, Shape};
@@ -521,6 +522,16 @@ impl DynBackendDevice for CudaDevice {
         buf: HostBuffer,
     ) -> Result<Box<dyn DynBackendStorage>> {
         self.storage_from_cpu_storage_owned(buf).map(wrap)
+    }
+
+    /// An array the caller keeps is not uploaded when the graph is built: a realize uploads it,
+    /// so a built graph holds no second copy of a model's weights on the card (GAP-428).
+    fn storage_from_shared_host_dyn(
+        &self,
+        array: &SharedHostArray,
+    ) -> Option<Box<dyn DynBackendStorage>> {
+        let device = Arc::new(self.clone());
+        Some(Box::new(HostStagedStorage::shared(array.clone(), device)))
     }
 
     fn rand_uniform_dyn(

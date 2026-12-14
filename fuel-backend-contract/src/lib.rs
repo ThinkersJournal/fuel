@@ -19,6 +19,7 @@
 //!   and the Tier-2 [`BackendStreams`] live-load extension.
 //!   (Their *data* types — `SubstrateClass`, `TransferPath`,
 //!   `BackendCapabilities`, `FitStatus` — stay in [`fuel_ir::backend`].)
+//! - [`host_staged`] — [`HostStagedStorage`], a constant held on the host until a realize uploads it.
 //! - [`quantized`] — [`DynQuantizedStorage`] / [`QuantizedDeviceKernels`].
 //!   (The `GgmlDType` *data* tag stays in [`fuel_ir::quantized`].)
 //! - [`storage`] — [`Storage`], the type-erased `Box<dyn DynBackendStorage>`
@@ -49,6 +50,7 @@
 
 pub mod backend;
 pub mod dyn_backend;
+pub mod host_staged;
 pub mod quantized;
 pub mod storage;
 
@@ -56,5 +58,6 @@ pub use backend::{
     BackendCapabilityProvider, BackendRuntime, BackendStorage, BackendStreams, HostStorage,
 };
 pub use dyn_backend::{DynBackendDevice, DynBackendStorage, HostWords, SharedHostArray};
+pub use host_staged::HostStagedStorage;
 pub use quantized::{DynQuantizedStorage, QuantizedDeviceKernels};
 pub use storage::{Storage, allocate_bundled_storage};

@@ -26,10 +26,10 @@ use std::any::Any;
 use std::sync::{Arc, Mutex};
 
 use fuel_backend_contract::dyn_backend::{DynBackendDevice, DynBackendStorage, SharedHostArray};
+use fuel_backend_contract::host_staged::HostStagedStorage;
 use fuel_ir::{DType, DeviceLocation, Error, HostBuffer, Result, Shape};
 
 use crate::VulkanBackend;
-use crate::host_staged::{HostData, HostStagedStorage};
 
 /// `DynBackendDevice` adapter for [`VulkanBackend`].
 pub struct VulkanBackendDevice {
@@ -158,20 +158,16 @@ impl DynBackendDevice for VulkanBackendDevice {
         &self,
         buf: HostBuffer,
     ) -> Result<Box<dyn DynBackendStorage>> {
-        Ok(Box::new(HostStagedStorage::new(
-            HostData::Owned(buf),
-            &self.inner,
-        )))
+        let device = Arc::new(VulkanBackendDevice::new(Arc::clone(&self.inner)));
+        Ok(Box::new(HostStagedStorage::owned(buf, device)))
     }
 
     fn storage_from_shared_host_dyn(
         &self,
         array: &SharedHostArray,
     ) -> Option<Box<dyn DynBackendStorage>> {
-        Some(Box::new(HostStagedStorage::new(
-            HostData::Shared(array.clone()),
-            &self.inner,
-        )))
+        let device = Arc::new(VulkanBackendDevice::new(Arc::clone(&self.inner)));
+        Some(Box::new(HostStagedStorage::shared(array.clone(), device)))
     }
 
     fn rand_uniform_dyn(

@@ -256,6 +256,7 @@ fuel-backend-contract/README.md	own		no lineage; 0 of 2 lines verbatim in candle
 fuel-backend-contract/THIRD-PARTY-NOTICES.md	copy		byte-identical packaged copy of the root THIRD-PARTY-NOTICES.md
 fuel-backend-contract/src/backend.rs	not-traced	candle-core/src/backend.rs	same file name as candle candle-core/src/backend.rs; a port or re-expression is presumed until judged
 fuel-backend-contract/src/dyn_backend.rs	own		no lineage; 6 of 246 lines verbatim in candle (2%)
+fuel-backend-contract/src/host_staged.rs	own		no lineage; 1 of 117 lines verbatim in candle (1%)
 fuel-backend-contract/src/lib.rs	own		no lineage; 0 of 45 lines verbatim in candle (0%)
 fuel-backend-contract/src/quantized.rs	not-traced	candle-metal-kernels/src/kernels/quantized.rs	same file name as candle candle-metal-kernels/src/kernels/quantized.rs; a port or re-expression is presumed until judged
 fuel-backend-contract/src/storage.rs	not-traced	candle-core/src/storage.rs	33 of 411 lines also appear in candle (mostly candle-core/src/storage.rs); not judged
@@ -1432,6 +1433,7 @@ fuel-tensor/src/test_utils.rs	not-traced	candle-core/src/test_utils.rs	same file
 fuel-tensor/src/vulkan_backend.rs	own		no lineage; 0 of 49 lines verbatim in candle (0%)
 fuel-tensor/tests/cuda_async_realize_live.rs	own		no lineage; 0 of 89 lines verbatim in candle (0%)
 fuel-tensor/tests/cuda_composed_bisect.rs	own		no lineage; 0 of 87 lines verbatim in candle (0%)
+fuel-tensor/tests/cuda_host_staged_const_live.rs	own		no lineage; 0 of 28 lines verbatim in candle (0%)
 fuel-tensor/tests/cuda_multidevice_realize_live.rs	own		no lineage; 0 of 103 lines verbatim in candle (0%)
 fuel-tensor/tests/cuda_oob_index_read_live.rs	own		no lineage; 0 of 33 lines verbatim in candle (0%)
 fuel-tensor/tests/cuda_two_device_instances_live.rs	own		no lineage; 1 of 71 lines verbatim in candle (1%)
@@ -1733,7 +1735,6 @@ fuel-vulkan-backend/examples/recycler_pool_probe.rs	own		no lineage; 0 of 25 lin
 fuel-vulkan-backend/src/byte_storage.rs	own		no lineage; 2 of 118 lines verbatim in candle (2%)
 fuel-vulkan-backend/src/capture.rs	own		no lineage; 0 of 136 lines verbatim in candle (0%)
 fuel-vulkan-backend/src/dyn_impl.rs	own		no lineage; 2 of 103 lines verbatim in candle (2%)
-fuel-vulkan-backend/src/host_staged.rs	own		no lineage; 1 of 114 lines verbatim in candle (1%)
 fuel-vulkan-backend/src/lib.rs	own		no lineage; 11 of 5730 lines verbatim in candle (0%)
 fuel-vulkan-backend/src/mapped_meter.rs	own		no lineage; 1 of 193 lines verbatim in candle (1%)
 fuel-vulkan-backend/src/pipelines.rs	own		no lineage; 0 of 359 lines verbatim in candle (0%)

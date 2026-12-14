@@ -10,10 +10,10 @@
 //!
 //! The free constructors (`new_device`, `new_device_with_stream`) are
 //! always defined: when `--features cuda` is off they return
-//! [`Error::NotCompiledWithCudaSupport`], matching the prior
+//! [`crate::Error::NotCompiledWithCudaSupport`], matching the prior
 //! `Device::new_cuda` ergonomics.
 
-use crate::{Device, Error, Result};
+use crate::Device;
 
 #[cfg(feature = "cuda")]
 pub use fuel_cuda_backend::*;
@@ -27,40 +27,40 @@ impl From<fuel_cuda_backend::CudaDevice> for Device {
 
 /// Creates a new CUDA device with the given GPU ordinal.
 #[cfg(feature = "cuda")]
-pub fn new_device(ordinal: usize) -> Result<Device> {
+pub fn new_device(ordinal: usize) -> crate::Result<Device> {
     Ok(fuel_cuda_backend::CudaDevice::new(ordinal)?.into())
 }
 
 #[cfg(not(feature = "cuda"))]
-pub fn new_device(_ordinal: usize) -> Result<Device> {
-    Err(Error::NotCompiledWithCudaSupport.bt())
+pub fn new_device(_ordinal: usize) -> crate::Result<Device> {
+    Err(crate::Error::NotCompiledWithCudaSupport.bt())
 }
 
 /// Creates a new CUDA device for the physical GPU with this stable identity (resolved to an ordinal
 /// once, here; see [`fuel_cuda_backend::CudaDevice::new_by_identity`]).
 #[cfg(feature = "cuda")]
-pub fn new_device_by_identity(wanted: &fuel_ir::probe::DeviceIdentity) -> Result<Device> {
+pub fn new_device_by_identity(wanted: &fuel_ir::probe::DeviceIdentity) -> crate::Result<Device> {
     Ok(fuel_cuda_backend::CudaDevice::new_by_identity(wanted)?.into())
 }
 
 #[cfg(not(feature = "cuda"))]
-pub fn new_device_by_identity(_wanted: &fuel_ir::probe::DeviceIdentity) -> Result<Device> {
-    Err(Error::NotCompiledWithCudaSupport.bt())
+pub fn new_device_by_identity(_wanted: &fuel_ir::probe::DeviceIdentity) -> crate::Result<Device> {
+    Err(crate::Error::NotCompiledWithCudaSupport.bt())
 }
 
 /// Creates a new CUDA device with a dedicated stream.
 #[cfg(feature = "cuda")]
-pub fn new_device_with_stream(ordinal: usize) -> Result<Device> {
+pub fn new_device_with_stream(ordinal: usize) -> crate::Result<Device> {
     Ok(fuel_cuda_backend::CudaDevice::new_with_stream(ordinal)?.into())
 }
 
 #[cfg(not(feature = "cuda"))]
-pub fn new_device_with_stream(_ordinal: usize) -> Result<Device> {
-    Err(Error::NotCompiledWithCudaSupport.bt())
+pub fn new_device_with_stream(_ordinal: usize) -> crate::Result<Device> {
+    Err(crate::Error::NotCompiledWithCudaSupport.bt())
 }
 
 /// Returns a CUDA device if available, otherwise falls back to CPU.
-pub fn device_if_available(ordinal: usize) -> Result<Device> {
+pub fn device_if_available(ordinal: usize) -> crate::Result<Device> {
     if fuel_hardware::utils::cuda_is_available() {
         new_device(ordinal)
     } else {
@@ -71,10 +71,10 @@ pub fn device_if_available(ordinal: usize) -> Result<Device> {
 /// Returns the underlying [`CudaDevice`] handle, or an error if `device` is
 /// not a CUDA device.
 #[cfg(feature = "cuda")]
-pub fn as_device(device: &Device) -> Result<&fuel_cuda_backend::CudaDevice> {
+pub fn as_device(device: &Device) -> crate::Result<&fuel_cuda_backend::CudaDevice> {
     device
         .inner
         .as_any()
         .downcast_ref::<fuel_cuda_backend::CudaDevice>()
-        .ok_or_else(|| Error::Msg("expected a cuda device".into()).bt())
+        .ok_or_else(|| crate::Error::Msg("expected a cuda device".into()).bt())
 }

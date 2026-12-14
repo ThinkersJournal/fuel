@@ -195,6 +195,9 @@ fn gap029_step0_q4_0_prefill_shape_on_cuda() {
     let c1 = calls();
     let (probe, probe_want) = realize_q4_0((6, K, N), &dev, false);
     let c2 = calls();
+    eprintln!(
+        "[GAP-029 step0] (device, host) calls around the m=1 and m=6 realizes: {c0:?} -> {c1:?} -> {c2:?}"
+    );
     // The PRODUCTION realize (cost-based placement on) must reach the binding too, at the tiny
     // shape and at a prefill-sized one. Before the CUDA contract carried a ledger-backed accuracy
     // claim the planner's AccuracyPreferenceFilter dropped this kernel in favour of the bit-stable
