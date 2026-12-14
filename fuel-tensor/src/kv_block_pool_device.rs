@@ -156,6 +156,19 @@ impl PageTableHost {
     pub fn context_lens_shape(&self) -> Shape {
         Shape::from_dims(&[self.batch])
     }
+    /// The last row alone, as a one-row table. For a [`PagedRun`], whose rows
+    /// share one block table, that row covers every earlier token too: pass it
+    /// to [`DeviceKvPool::build_decode_attn_batched`] with all the run's
+    /// queries.
+    pub fn last_row(&self) -> PageTableHost {
+        let width = self.max_blocks;
+        PageTableHost {
+            block_table: self.block_table[self.block_table.len().saturating_sub(width)..].to_vec(),
+            context_lens: self.context_lens.last().copied().into_iter().collect(),
+            batch: self.batch.min(1),
+            max_blocks: width,
+        }
+    }
 }
 
 /// What [`DeviceKvPool::reserve_run`] reserved: one batch row per token of the run.
@@ -166,6 +179,7 @@ pub struct PagedRun {
     /// Each token's `(physical block, slot)` write target.
     pub writes: Vec<(PhysBlockId, usize)>,
     /// The session's page table repeated per row; row `i`'s context ends at token `i`.
+    /// [`PageTableHost::last_row`] is the one-row form for attending the run at once.
     pub pt: PageTableHost,
 }
 
@@ -734,6 +748,8 @@ impl DeviceKvPool {
     /// slot `writes[i] = (phys, slot)`; then a single `Op::PagedAttn` at batch
     /// `K` reads all K sessions via the `[K, max_blocks]` `block_table` +
     /// `[K]` `context_lens`. `q` is `[K, Hq, 1, D]`; returns `[K, Hq, 1, D]`.
+    /// A prefill run of one session may instead pass a one-row table
+    /// ([`PageTableHost::last_row`]) with its `K` queries and writes.
     ///
     /// The K per-session writes chain on the same bound pool buffer (each
     /// `write_slice` returns the post-write handle) so all land before the op
@@ -815,7 +831,20 @@ impl DeviceKvPool {
         let post_v = post_v.ok_or_else(|| {
             msg_err("build_decode_attn_batched: post_v unset while post_k is set".into())
         })?;
-        match window {
+        // A one-row page table with many queries is one session's prefill
+        // run: attend it as `[1, Hq, K, D]`, so the context is gathered once
+        // rather than once per token. The op places query `i` at
+        // `context_len - Sq + i`, which is that token's own position. The
+        // permutation swaps axes 0 and 2, so it is its own inverse.
+        let one_row = block_table.shape().dims()[0] == 1 && q.shape().dims()[0] > 1;
+        let grouped;
+        let q = if one_row {
+            grouped = q.permute([2, 1, 0, 3_usize])?;
+            &grouped
+        } else {
+            q
+        };
+        let out = match window {
             None => q.paged_attn(
                 &post_k,
                 &post_v,
@@ -837,6 +866,11 @@ impl DeviceKvPool {
                 None,
                 w,
             ),
+        }?;
+        if one_row {
+            out.permute([2, 1, 0, 3_usize])
+        } else {
+            Ok(out)
         }
     }
 
@@ -1758,6 +1792,91 @@ mod tests {
             run(&pt_fit),
             "capacity-padded block_table (mask-neutralized pad) == L-fitted, byte-identical",
         );
+    }
+
+    /// A prefill run belongs to one session, so it can attend as ONE row of
+    /// `n` queries (`run.pt.last_row()`) instead of `n` rows that each gather
+    /// the whole context. Both must give the same attention, across a block
+    /// boundary and after tokens already resident.
+    #[test]
+    fn one_row_prefill_matches_a_row_per_token() {
+        let (hq, hkv, d, block_size) = (4usize, 2usize, 4usize, 4usize);
+        let (resident, n) = (3usize, 7usize);
+        let scale = 1.0f32 / (d as f32).sqrt();
+        let dev = Device::cpu();
+        let g = KvGeometry {
+            n_layers: 1,
+            num_blocks: 8,
+            block_size,
+            n_kv_heads: hkv,
+            head_dim: d,
+            elem_size: 4,
+        };
+
+        let run_arm = |one_row: bool| -> Vec<f32> {
+            let mut pool = DeviceKvPool::new(g, DType::F32, &dev).unwrap();
+            let s = pool.core_mut().open();
+            pool.reserve_run("test", s, resident).unwrap();
+            let run = pool.reserve_run("test", s, n).unwrap();
+            let pt = if one_row {
+                run.pt.last_row()
+            } else {
+                run.pt.clone()
+            };
+
+            let q = Tensor::from_f32(
+                rand_f32(n * hq * d, 1),
+                Shape::from_dims(&[n, hq, 1, d]),
+                &dev,
+            )
+            .unwrap();
+            let kv = |seed| {
+                q.const_f32_like(
+                    rand_f32(n * hkv * d, seed),
+                    Shape::from_dims(&[n, hkv, 1, d]),
+                )
+                .unwrap()
+            };
+            let kc = q.const_placeholder_like(pool.pool_shape().clone(), DType::F32);
+            let vc = q.const_placeholder_like(pool.pool_shape().clone(), DType::F32);
+            let bt = q
+                .const_u32_like(pt.block_table.clone(), pt.block_table_shape())
+                .unwrap();
+            let cl = q
+                .const_u32_like(pt.context_lens.clone(), pt.context_lens_shape())
+                .unwrap();
+            let out = pool
+                .build_decode_attn_batched(
+                    &kc,
+                    &vc,
+                    &q,
+                    &kv(2),
+                    &kv(3),
+                    &bt,
+                    &cl,
+                    &run.writes,
+                    scale,
+                )
+                .unwrap();
+            assert_eq!(out.shape().dims(), &[n, hq, 1, d]);
+            let mut cache = StorageCache::new();
+            cache.insert(kc.node_id(), Arc::clone(pool.k_pool(0).unwrap()));
+            cache.insert(vc.node_id(), Arc::clone(pool.v_pool(0).unwrap()));
+            crate::pipelined_bridge::realize_one_as_with_initial::<f32>(
+                out.graph_handle(),
+                out.node_id(),
+                &dev,
+                cache,
+            )
+            .unwrap()
+        };
+
+        let per_token = run_arm(false);
+        let one_row = run_arm(true);
+        assert_eq!(per_token.len(), one_row.len());
+        for (i, (a, b)) in per_token.iter().zip(&one_row).enumerate() {
+            assert!((a - b).abs() < 1e-5, "element {i}: {a} vs {b}");
+        }
     }
 
     /// Paged plan-once Task 2: writing the new token's K/V via a FLATTENED

@@ -1511,10 +1511,9 @@ impl Qwen3Model {
 
     /// Feed a run of prompt tokens to one session in one pass and return the last
     /// token's logits. The Qwen3 twin of `LlamaModel::forward_paged_prefill`:
-    /// each token is one batch row whose context ends at that token.
+    /// the run is one attention row with a query per token.
     ///
-    /// Each call builds and optimizes its own graph; the speed has not been
-    /// measured. Fails before the session advances if the pool cannot hold the
+    /// Each call builds and optimizes its own graph. Fails before the session advances if the pool cannot hold the
     /// whole run.
     pub fn forward_paged_prefill(
         &self,
@@ -1535,7 +1534,7 @@ impl Qwen3Model {
             PagedReservation {
                 positions: run.positions,
                 writes: run.writes,
-                pt: run.pt,
+                pt: run.pt.last_row(),
             },
         )?;
         let (h, cache) = self.run_paged_layers(WHO, h, pool, &step)?;
