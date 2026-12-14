@@ -3,6 +3,10 @@ This documents the main changes to the `fuel` workspace.
 
 > **0.42.0 is not a `main` version.** It is reserved for a seam-only crates.io release (`fuel-kernel-seam-types` and `fuel-kernel-seam` on `unpopped-vocab` ^0.43.2) cut from the branch `seam-vocab-043`. Versions on `main` go 0.41.x, then 0.43.0 (the vocabulary bump); do not stamp 0.42.0 on `main`.
 
+## v0.95.1 - 2026-12-14 (PM-allocated; written by pm-assist from the PR body)
+
+- `Op::View` / `Op::ViewOwned` take their producer's placement, so any device copy goes after them.
+
 ## v0.95.0 - 2026-12-14 (PM-allocated; BREAKING: Laguna stacked-weight types and new IndexedMatMul variants (row 181); written by pm-assist from the PR body)
 
 - **Breaking:** `LagunaStackedWeight::words` is a `SharedHostArray` with a `words()` accessor, and `quant_type` is now `format` (`LagunaStackFormat`); `FusedOpParams`, `OpParams` and `IndexedWeights` each gain a variant.
