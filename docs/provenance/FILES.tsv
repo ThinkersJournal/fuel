@@ -1002,6 +1002,7 @@ fuel-graph/src/scan.rs	own		no lineage; 2 of 578 lines verbatim in candle (0%)
 fuel-graph/src/shape.rs	not-traced	candle-core/src/shape.rs	same file name as candle candle-core/src/shape.rs; a port or re-expression is presumed until judged
 fuel-graph/tests/commutative_cse_folds_minmax.rs	own		no lineage; 0 of 87 lines verbatim in candle (0%)
 fuel-graph/tests/cross_graph_contract_documented.rs	own		no lineage; 0 of 141 lines verbatim in candle (0%)
+fuel-graph/tests/scan_bundled_returns_err.rs	own		no lineage; 0 of 49 lines verbatim in candle (0%)
 fuel-hardware/Cargo.toml	own		no lineage; 2 of 18 lines verbatim in candle (11%)
 fuel-hardware/LICENSE-APACHE	copy		byte-identical packaged copy of the root LICENSE-APACHE
 fuel-hardware/LICENSE-MIT	copy		byte-identical packaged copy of the root LICENSE-MIT
