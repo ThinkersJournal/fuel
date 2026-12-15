@@ -514,6 +514,40 @@ impl CudaDevice {
     }
 }
 
+/// Bytes the default stream-ordered pool may keep reserved across a sync (256 MiB).
+pub const DEFAULT_POOL_RELEASE_BYTES: u64 = 256 * 1024 * 1024;
+
+/// Environment variable overriding [`DEFAULT_POOL_RELEASE_BYTES`], in decimal bytes. An unparsable
+/// value is ignored (the default applies); `18446744073709551615` restores the old keep-everything
+/// behaviour.
+pub const POOL_RELEASE_BYTES_ENV: &str = "FUEL_CUDA_POOL_RELEASE_BYTES";
+
+fn pool_release_bytes() -> u64 {
+    release_bytes_from(std::env::var(POOL_RELEASE_BYTES_ENV).ok().as_deref())
+}
+
+fn release_bytes_from(value: Option<&str>) -> u64 {
+    value
+        .and_then(|v| v.trim().parse::<u64>().ok())
+        .unwrap_or(DEFAULT_POOL_RELEASE_BYTES)
+}
+
+#[cfg(test)]
+mod pool_release_tests {
+    use super::*;
+
+    #[test]
+    fn the_pool_release_threshold_is_finite_unless_the_override_says_otherwise() {
+        assert_eq!(release_bytes_from(None), 256 * 1024 * 1024);
+        assert_eq!(
+            release_bytes_from(Some("not a number")),
+            DEFAULT_POOL_RELEASE_BYTES
+        );
+        assert_eq!(release_bytes_from(Some(" 1048576 ")), 1_048_576);
+        assert_eq!(release_bytes_from(Some("18446744073709551615")), u64::MAX);
+    }
+}
+
 impl CudaDevice {
     /// Construct a CudaDevice with a freshly-created stream.
     pub fn new_with_stream(ordinal: usize) -> Result<Self> {
@@ -528,10 +562,13 @@ impl CudaDevice {
         // from the driver each op. (Frees are stream-ordered regardless; this is
         // reuse efficiency, not correctness.) The returned handle is non-owning
         // (driver-owned default pool), so dropping it doesn't destroy the pool.
-        // Follow-up: an optional `trim_to` at realize-end (where we already sync
-        // for the D2H read) would bound inter-realize residency.
+        // The threshold is FINITE (`DEFAULT_POOL_RELEASE_BYTES`, override
+        // `POOL_RELEASE_BYTES_ENV`): at each sync the driver gives back whatever the pool
+        // holds above it. Unbounded (`u64::MAX`) kept the peak of every realize reserved for
+        // good: a 128-stage chain left 6176 MiB reserved with 0 in use on an 8 GB card
+        // (fuel-tensor/tests/cuda_pool_retention_live.rs).
         let pool = baracuda_driver::mempool::default_pool(&context, &device).w()?;
-        pool.set_release_threshold(u64::MAX).w()?;
+        pool.set_release_threshold(pool_release_bytes()).w()?;
         Self::new_from(context, stream)
     }
 
