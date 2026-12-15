@@ -227,6 +227,28 @@ pub fn realize_one_as_multi_device<T: bytemuck::Pod + WithDType>(
     .map(|(bytes, _root_kernel_source)| bytes)
 }
 
+/// [`realize_one_as_multi_device`] with an initial [`StorageCache`], for a
+/// mixed-device graph whose placeholders were bound before the realize (a
+/// paged decode step: its KV pool buffers). Same contract for `extra_devices`.
+pub fn realize_one_as_multi_device_with_initial<T: bytemuck::Pod + WithDType>(
+    graph: &Arc<RwLock<Graph>>,
+    target: NodeId,
+    device: &Device,
+    extra_devices: &[&Device],
+    initial: StorageCache,
+) -> Result<Vec<T>> {
+    realize_one_as_reporting_impl::<T>(
+        graph,
+        target,
+        device,
+        initial,
+        &SymEnv::default(),
+        true,
+        extra_devices,
+    )
+    .map(|(bytes, _root_kernel_source)| bytes)
+}
+
 /// Multi-target counterpart of [`realize_one_as`]. Returns parallel
 /// `Vec<Vec<T>>` in the order of `targets`.
 pub fn realize_many_as<T: bytemuck::Pod + WithDType>(

@@ -320,9 +320,18 @@ impl LagunaModel {
             let k_ph = h.const_placeholder_like(shape.clone(), pool.dtype());
             let v_ph = h.const_placeholder_like(shape.clone(), pool.dtype());
             kv_nodes.push(bind_pool_layer(WHO, pool, i, &k_ph, &v_ph, cache)?);
+            let first_node = h.graph_tensor().graph().read().unwrap().len();
             h = self.apply_paged_layer(i, &h, (&k_ph, &v_ph), step)?;
             if let Some(devices) = step.layer_devices {
-                h = h.on_device(&devices[i]);
+                // Pin every node the layer made, not just its output: a hint on
+                // the output alone leaves the planner free to run the layer's
+                // matmuls wherever it costs least.
+                let loc = devices[i].location();
+                let graph = h.graph_tensor().graph();
+                let mut g = graph.write().unwrap();
+                for n in first_node..g.len() {
+                    g.set_placement(fuel_graph::NodeId(n), loc);
+                }
             }
         }
         let normed =
@@ -411,6 +420,22 @@ impl LagunaModel {
             logits.graph_tensor().graph(),
             cache,
         )?;
+        // A layer map that names other devices is a mixed graph: the realize
+        // needs those devices' handles, which an ordinal cannot rebuild.
+        let extra: Vec<&Device> = layer_devices
+            .unwrap_or(&[])
+            .iter()
+            .filter(|d| d.location() != device.location())
+            .collect();
+        if !extra.is_empty() {
+            return fuel_tensor::pipelined_bridge::realize_one_as_multi_device_with_initial::<f32>(
+                logits.graph_tensor().graph(),
+                logits.graph_tensor().id(),
+                &device,
+                &extra,
+                cache,
+            );
+        }
         fuel_tensor::pipelined_bridge::realize_one_as_with_initial::<f32>(
             logits.graph_tensor().graph(),
             logits.graph_tensor().id(),
