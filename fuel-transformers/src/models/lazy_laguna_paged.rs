@@ -15,6 +15,7 @@ use fuel_dispatch::pipelined::StorageCache;
 use fuel_ir::error::{Error, Result};
 use fuel_ir::{DType, Shape};
 use fuel_kv_pool::{PhysBlockId, SessionHandle};
+use fuel_tensor::Device;
 use fuel_tensor::inference_context::{PagedDecodePlan, PagedDecodeSession};
 use fuel_tensor::kv_block_pool_device::DeviceKvPool;
 use fuel_tensor::lazy::Tensor;
@@ -61,6 +62,9 @@ struct StepInputs<'a> {
     write: KvWrite,
     full: Rotary,
     sliding: Rotary,
+    /// Where each layer's output is pinned (row 181), or `None` to leave
+    /// placement to the planner.
+    layer_devices: Option<&'a [Device]>,
 }
 
 impl LagunaModel {
@@ -84,6 +88,41 @@ impl LagunaModel {
         pool: &mut DeviceKvPool,
         sessions: &[SessionHandle],
     ) -> Result<Vec<Vec<f32>>> {
+        self.paged_batched_placed(tokens, pool, sessions, None)
+    }
+
+    /// [`Self::forward_paged_step`] with each layer pinned to a device:
+    /// `layer_devices[i]` is where layer `i`'s output lives, so a stretch of
+    /// layers on one device runs there and the planner inserts the copy where
+    /// two neighbours differ. One entry per layer, or the step is refused
+    /// before any session moves.
+    pub fn forward_paged_step_placed(
+        &self,
+        token: u32,
+        pool: &mut DeviceKvPool,
+        session: SessionHandle,
+        layer_devices: &[Device],
+    ) -> Result<Vec<f32>> {
+        let n = self.config.num_hidden_layers;
+        if layer_devices.len() != n {
+            return Err(Error::Msg(format!(
+                "LagunaModel::forward_paged_step_placed: {} layer devices for {n} layers (need one per layer)",
+                layer_devices.len(),
+            )));
+        }
+        let mut rows =
+            self.paged_batched_placed(&[token], pool, &[session], Some(layer_devices))?;
+        rows.pop()
+            .ok_or_else(|| Error::Msg("LagunaModel: paged step returned no row".into()))
+    }
+
+    fn paged_batched_placed(
+        &self,
+        tokens: &[u32],
+        pool: &mut DeviceKvPool,
+        sessions: &[SessionHandle],
+        layer_devices: Option<&[Device]>,
+    ) -> Result<Vec<Vec<f32>>> {
         const WHO: &str = "LagunaModel::forward_paged_step_batched";
         if tokens.is_empty() || tokens.len() != sessions.len() {
             return Err(Error::Msg(format!(
@@ -101,6 +140,7 @@ impl LagunaModel {
             .map(|(i, &token)| {
                 self.run_paged_row(
                     pool,
+                    layer_devices,
                     &Row {
                         token,
                         position: reserved.positions[i],
@@ -236,6 +276,7 @@ impl LagunaModel {
             ),
             full: rotary(0, full_dim)?,
             sliding: rotary(full_dim, sliding_dim)?,
+            layer_devices: None,
         };
         let mut cache = StorageCache::new();
         let (logits, kv_nodes) = self.paged_logits(h, &step, &mut cache)?;
@@ -280,6 +321,9 @@ impl LagunaModel {
             let v_ph = h.const_placeholder_like(shape.clone(), pool.dtype());
             kv_nodes.push(bind_pool_layer(WHO, pool, i, &k_ph, &v_ph, cache)?);
             h = self.apply_paged_layer(i, &h, (&k_ph, &v_ph), step)?;
+            if let Some(devices) = step.layer_devices {
+                h = h.on_device(&devices[i]);
+            }
         }
         let normed =
             h.rms_norm_affine(Arc::clone(&self.weights.final_norm_gain), cfg.rms_norm_eps)?;
@@ -323,7 +367,12 @@ impl LagunaModel {
         Ok(())
     }
 
-    fn run_paged_row(&self, pool: &DeviceKvPool, row: &Row<'_>) -> Result<Vec<f32>> {
+    fn run_paged_row(
+        &self,
+        pool: &DeviceKvPool,
+        layer_devices: Option<&[Device]>,
+        row: &Row<'_>,
+    ) -> Result<Vec<f32>> {
         let cfg = &self.config;
         let device = pool.device().clone();
         let h = Tensor::embed_tokens(
@@ -353,6 +402,7 @@ impl LagunaModel {
             write: KvWrite::Slot(row.write),
             full: rotary(&cfg.full_rope)?,
             sliding: rotary(&cfg.sliding_rope)?,
+            layer_devices,
         };
         let mut cache = StorageCache::new();
         let (logits, _) = self.paged_logits(h, &step, &mut cache)?;
@@ -614,6 +664,79 @@ mod tests {
                 "{name}: no IndexedMatMul ran on Vulkan: {launches:?}"
             );
         }
+    }
+
+    /// A layer map of the wrong length is refused before any session moves.
+    #[test]
+    fn a_layer_map_of_the_wrong_length_is_an_error_not_a_panic() {
+        let m = tiny();
+        let mut pool = pool(&m);
+        let session = pool.core_mut().open();
+        let short = vec![Device::cpu(); m.config.num_hidden_layers - 1];
+        let err = m
+            .forward_paged_step_placed(TOKENS[0], &mut pool, session, &short)
+            .expect_err("must decline");
+        assert!(err.to_string().contains("one per layer"), "{err}");
+        // The refused step moved nothing: the same session still decodes.
+        let all_cpu = vec![Device::cpu(); m.config.num_hidden_layers];
+        m.forward_paged_step_placed(TOKENS[0], &mut pool, session, &all_cpu)
+            .unwrap();
+    }
+
+    /// Pinning every layer to the CPU is the unplaced decode.
+    #[test]
+    fn an_all_cpu_layer_map_matches_the_unplaced_decode() {
+        let m = tiny();
+        let map = vec![Device::cpu(); m.config.num_hidden_layers];
+        let mut pool = pool(&m);
+        let session = pool.core_mut().open();
+        let rows: Vec<Vec<f32>> = TOKENS
+            .iter()
+            .map(|&t| {
+                m.forward_paged_step_placed(t, &mut pool, session, &map)
+                    .unwrap()
+            })
+            .collect();
+        let d = against_forward(&m, &rows);
+        assert!(d < TOL, "worst difference {d:e}");
+    }
+
+    /// The first half of the layers on the CPU and the rest on Vulkan, with
+    /// the pool on the CPU, matches the CPU forward; the Vulkan half really
+    /// ran there.
+    #[cfg(feature = "vulkan")]
+    #[test]
+    fn a_layer_split_over_cpu_and_vulkan_matches_the_cpu_forward() {
+        fuel_test_support::require_gpu_run_lock();
+        let vk = fuel_tensor::vulkan_backend::new_device_from_env().unwrap();
+        let m = tiny();
+        let n = m.config.num_hidden_layers;
+        let map: Vec<Device> = (0..n)
+            .map(|i| if i < n / 2 { Device::cpu() } else { vk.clone() })
+            .collect();
+        fuel_dispatch::compiled::op_profile::set_enabled(true);
+        let _ = fuel_dispatch::compiled::op_profile::take();
+        let mut pool = pool(&m);
+        let session = pool.core_mut().open();
+        let rows: Vec<Vec<f32>> = TOKENS
+            .iter()
+            .map(|&t| {
+                m.forward_paged_step_placed(t, &mut pool, session, &map)
+                    .unwrap()
+            })
+            .collect();
+        let launches = fuel_dispatch::compiled::op_profile::take();
+        fuel_dispatch::compiled::op_profile::set_enabled(false);
+        let d = against_forward(&m, &rows);
+        assert!(d < TOL, "worst difference {d:e}");
+        assert!(
+            launches.iter().any(|r| r.0 == "MatMul" && r.1 == "Vulkan"),
+            "no MatMul ran on Vulkan: {launches:?}"
+        );
+        assert!(
+            launches.iter().any(|r| r.0 == "MatMul" && r.1 == "Cpu"),
+            "no MatMul ran on the CPU: {launches:?}"
+        );
     }
 
     /// The comparison can see the window and the two rotary settings.
