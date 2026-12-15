@@ -64,6 +64,14 @@ fn the_pool_keeps_what_a_realize_freed() {
         );
         assert!(used <= reserved);
     }
+    // Frees are stream-ordered: a block returns to the pool's free list once the stream has
+    // passed its free, and only a free block can be trimmed.
+    cuda.stream().synchronize().unwrap();
+    println!(
+        "after sync:       used {:.1} MiB  reserved {:.1} MiB",
+        mib(pool.used_bytes().unwrap()),
+        mib(pool.reserved_bytes().unwrap())
+    );
     pool.trim_to(0).unwrap();
     println!(
         "after trim_to(0): used {:.1} MiB  reserved {:.1} MiB",
