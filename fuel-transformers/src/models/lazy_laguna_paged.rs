@@ -67,6 +67,19 @@ struct StepInputs<'a> {
     layer_devices: Option<&'a [Device]>,
 }
 
+/// The ops a layer map pins: the matmuls, which carry the layer's weights and
+/// have a kernel on every GPU backend. Pinning an op that has none on the
+/// device would run its CPU kernel on a device input with no copy between;
+/// the rest of the layer follows its inputs and the planner's fallback.
+fn is_weight_matmul(op: &fuel_graph::Op) -> bool {
+    use fuel_graph::registry::FusedOpParams as P;
+    matches!(op, fuel_graph::Op::MatMul)
+        || matches!(
+            op,
+            fuel_graph::Op::Fused(_, P::IndexedMatMul { .. } | P::IndexedBf16MatMul { .. })
+        )
+}
+
 impl LagunaModel {
     /// Feed one token to `session` and return its logits.
     pub fn forward_paged_step(
@@ -348,7 +361,7 @@ impl LagunaModel {
                         );
                     if at_pool {
                         g.set_placement(id, pool_loc);
-                    } else if !matches!(op, fuel_graph::Op::Const) {
+                    } else if is_weight_matmul(op) {
                         g.set_placement(id, loc);
                     }
                 }
