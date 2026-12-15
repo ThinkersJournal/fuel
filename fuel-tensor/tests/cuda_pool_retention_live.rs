@@ -53,6 +53,12 @@ fn the_pool_keeps_what_a_realize_freed() {
         pool.release_threshold().unwrap(),
         u64::MAX
     );
+    // A finite threshold: the driver gives back what is above it at each sync.
+    if let Ok(v) = std::env::var("POOL_THRESHOLD_MIB") {
+        let bytes = v.parse::<u64>().unwrap() * 1024 * 1024;
+        pool.set_release_threshold(bytes).unwrap();
+        println!("release_threshold set to {v} MiB");
+    }
     for len in [32usize, 64, 128, 128] {
         let out = chain(len, loc).realize_f32_cuda(&cuda);
         assert!(out[0].is_finite());
