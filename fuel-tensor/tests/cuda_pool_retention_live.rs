@@ -14,8 +14,8 @@
 #![cfg(feature = "cuda")]
 
 use fuel_cuda_backend::CudaDevice;
-use fuel_graph::DeviceLocation;
-use fuel_ir::Shape;
+
+use fuel_ir::{DeviceLocation, Shape};
 use fuel_tensor::lazy::Tensor;
 
 const N: usize = 1 << 22;
