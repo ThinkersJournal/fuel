@@ -3268,6 +3268,15 @@ pub struct NodeHandle {
     id: NodeId,
 }
 
+/// Return `Err` from a scan producer when an operand check fails.
+macro_rules! ensure_scan {
+    ($cond:expr, $($msg:tt)+) => {
+        if !$cond {
+            return Err(fuel_ir::Error::Msg(format!($($msg)+)).bt());
+        }
+    };
+}
+
 impl NodeHandle {
     /// Wrap an existing `(graph, node_id)` pair as a NodeHandle handle.
     /// Used by graph-rewriting passes (e.g., `opt::insert_copies`)
@@ -7673,25 +7682,24 @@ impl NodeHandle {
         b: &NodeHandle,
         c: &NodeHandle,
         chunk_size: usize,
-    ) -> NodeHandle {
-        assert!(
+    ) -> std::result::Result<NodeHandle, fuel_ir::Error> {
+        ensure_scan!(
             Arc::ptr_eq(&self.graph, &dt.graph)
                 && Arc::ptr_eq(&self.graph, &a.graph)
                 && Arc::ptr_eq(&self.graph, &b.graph)
                 && Arc::ptr_eq(&self.graph, &c.graph),
-            "ssd_chunk_scan: all tensors must live on the same graph; use `const_*_like` to build on an existing graph",
+            "ssd_chunk_scan: all tensors must live on the same graph; use `const_*_like` to build on an existing graph"
         );
         let dtype = self.dtype();
-        assert!(
+        ensure_scan!(
             matches!(dtype, DType::F32 | DType::F64 | DType::BF16 | DType::F16),
-            "ssd_chunk_scan: x must be F32/F64/BF16/F16, got {dtype:?}",
+            "ssd_chunk_scan: x must be F32/F64/BF16/F16, got {dtype:?}"
         );
         for (name, t) in [("dt", dt), ("a", a), ("b", b), ("c", c)] {
-            assert_eq!(
-                t.dtype(),
-                dtype,
+            ensure_scan!(
+                t.dtype() == dtype,
                 "ssd_chunk_scan: {name} dtype {:?} must match x dtype {dtype:?}",
-                t.dtype(),
+                t.dtype()
             );
         }
         let x_dims = self.shape();
@@ -7704,40 +7712,34 @@ impl NodeHandle {
         let b_dims = b_dims.dims();
         let c_dims = c.shape();
         let c_dims = c_dims.dims();
-        assert_eq!(
-            x_dims.len(),
-            4,
-            "ssd_chunk_scan: x must be rank 4 [batch, seqlen, heads, head_dim], got {x_dims:?}",
+        ensure_scan!(
+            x_dims.len() == 4,
+            "ssd_chunk_scan: x must be rank 4 [batch, seqlen, heads, head_dim], got {x_dims:?}"
         );
         let batch = x_dims[0];
         let seqlen = x_dims[1];
         let heads = x_dims[2];
         let head_dim = x_dims[3];
-        assert_eq!(
-            dt_dims,
-            &[batch, seqlen, heads][..],
-            "ssd_chunk_scan: dt {dt_dims:?} must be [batch={batch}, seqlen={seqlen}, heads={heads}]",
+        ensure_scan!(
+            dt_dims == &[batch, seqlen, heads][..],
+            "ssd_chunk_scan: dt {dt_dims:?} must be [batch={batch}, seqlen={seqlen}, heads={heads}]"
         );
-        assert_eq!(
-            a_dims,
-            &[heads][..],
-            "ssd_chunk_scan: a {a_dims:?} must be [heads={heads}]",
+        ensure_scan!(
+            a_dims == &[heads][..],
+            "ssd_chunk_scan: a {a_dims:?} must be [heads={heads}]"
         );
-        assert_eq!(
-            b_dims.len(),
-            4,
-            "ssd_chunk_scan: b must be rank 4 [batch, seqlen, heads, state_dim], got {b_dims:?}",
+        ensure_scan!(
+            b_dims.len() == 4,
+            "ssd_chunk_scan: b must be rank 4 [batch, seqlen, heads, state_dim], got {b_dims:?}"
         );
         let state_dim = b_dims[3];
-        assert_eq!(
-            b_dims,
-            &[batch, seqlen, heads, state_dim][..],
-            "ssd_chunk_scan: b {b_dims:?} must be [batch={batch}, seqlen={seqlen}, heads={heads}, state_dim={state_dim}]",
+        ensure_scan!(
+            b_dims == &[batch, seqlen, heads, state_dim][..],
+            "ssd_chunk_scan: b {b_dims:?} must be [batch={batch}, seqlen={seqlen}, heads={heads}, state_dim={state_dim}]"
         );
-        assert_eq!(
-            c_dims,
-            &[batch, seqlen, heads, state_dim][..],
-            "ssd_chunk_scan: c {c_dims:?} must match b shape",
+        ensure_scan!(
+            c_dims == &[batch, seqlen, heads, state_dim][..],
+            "ssd_chunk_scan: c {c_dims:?} must match b shape"
         );
         let params = crate::registry::FusedOpParams::SsdChunkScan { chunk_size };
         let input_shapes = [
@@ -7765,10 +7767,10 @@ impl NodeHandle {
         g.set_output_views(id, Arc::from(views.into_boxed_slice()))
             .expect("SsdChunkScan set_output_views");
         drop(g);
-        Self {
+        Ok(Self {
             graph: self.graph.clone(),
             id,
-        }
+        })
     }
 
     /// Single-output SsdChunkScan: returns the `y` slot of the
@@ -7783,6 +7785,8 @@ impl NodeHandle {
     /// deliberate and replaces the hang a cross-graph handle used to produce.
     /// Build every operand from one graph, or use a `Result`-returning entry
     /// point where one exists.
+    /// Also panics on a wrong operand dtype or shape; [`Self::ssd_chunk_scan_bundled`]
+    /// returns `Err` for those.
     pub fn ssd_chunk_scan(
         &self,
         dt: &NodeHandle,
@@ -7795,7 +7799,9 @@ impl NodeHandle {
         self.assert_same_graph(a, "ssd_chunk_scan", "a");
         self.assert_same_graph(b, "ssd_chunk_scan", "b");
         self.assert_same_graph(c, "ssd_chunk_scan", "c");
-        let producer = self.ssd_chunk_scan_producer(dt, a, b, c, chunk_size);
+        let producer = self
+            .ssd_chunk_scan_producer(dt, a, b, c, chunk_size)
+            .unwrap_or_else(|e| panic!("{e}"));
         producer
             .view(0)
             .expect("SsdChunkScan view(0) must succeed (just registered slots)")
@@ -7832,25 +7838,24 @@ impl NodeHandle {
         b: &NodeHandle,
         c: &NodeHandle,
         delta_softplus: bool,
-    ) -> NodeHandle {
-        assert!(
+    ) -> std::result::Result<NodeHandle, fuel_ir::Error> {
+        ensure_scan!(
             Arc::ptr_eq(&self.graph, &delta.graph)
                 && Arc::ptr_eq(&self.graph, &a.graph)
                 && Arc::ptr_eq(&self.graph, &b.graph)
                 && Arc::ptr_eq(&self.graph, &c.graph),
-            "selective_scan: all tensors must live on the same graph; use `const_*_like` to build on an existing graph",
+            "selective_scan: all tensors must live on the same graph; use `const_*_like` to build on an existing graph"
         );
         let dtype = self.dtype();
-        assert!(
+        ensure_scan!(
             matches!(dtype, DType::F32 | DType::F64 | DType::BF16 | DType::F16),
-            "selective_scan: u must be F32/F64/BF16/F16, got {dtype:?}",
+            "selective_scan: u must be F32/F64/BF16/F16, got {dtype:?}"
         );
         for (name, t) in [("delta", delta), ("a", a), ("b", b), ("c", c)] {
-            assert_eq!(
-                t.dtype(),
-                dtype,
+            ensure_scan!(
+                t.dtype() == dtype,
                 "selective_scan: {name} dtype {:?} must match u dtype {dtype:?}",
-                t.dtype(),
+                t.dtype()
             );
         }
         let u_dims = self.shape();
@@ -7863,38 +7868,34 @@ impl NodeHandle {
         let b_dims = b_dims.dims();
         let c_dims = c.shape();
         let c_dims = c_dims.dims();
-        assert_eq!(
-            u_dims.len(),
-            3,
-            "selective_scan: u must be rank 3 [batch, seqlen, dim], got {u_dims:?}",
+        ensure_scan!(
+            u_dims.len() == 3,
+            "selective_scan: u must be rank 3 [batch, seqlen, dim], got {u_dims:?}"
         );
-        assert_eq!(
-            delta_dims, u_dims,
-            "selective_scan: delta {delta_dims:?} must match u {u_dims:?}",
+        ensure_scan!(
+            delta_dims == u_dims,
+            "selective_scan: delta {delta_dims:?} must match u {u_dims:?}"
         );
-        assert_eq!(
-            a_dims.len(),
-            2,
-            "selective_scan: a must be rank 2 [dim, dstate], got {a_dims:?}",
+        ensure_scan!(
+            a_dims.len() == 2,
+            "selective_scan: a must be rank 2 [dim, dstate], got {a_dims:?}"
         );
         let batch = u_dims[0];
         let seqlen = u_dims[1];
         let dim = u_dims[2];
         let dstate = a_dims[1];
-        assert_eq!(
-            a_dims[0], dim,
+        ensure_scan!(
+            a_dims[0] == dim,
             "selective_scan: a's first dim {} must equal dim {dim}",
-            a_dims[0],
+            a_dims[0]
         );
-        assert_eq!(
-            b_dims,
-            &[batch, seqlen, dstate][..],
-            "selective_scan: b {b_dims:?} must be [batch={batch}, seqlen={seqlen}, dstate={dstate}]",
+        ensure_scan!(
+            b_dims == &[batch, seqlen, dstate][..],
+            "selective_scan: b {b_dims:?} must be [batch={batch}, seqlen={seqlen}, dstate={dstate}]"
         );
-        assert_eq!(
-            c_dims,
-            &[batch, seqlen, dstate][..],
-            "selective_scan: c {c_dims:?} must be [batch={batch}, seqlen={seqlen}, dstate={dstate}]",
+        ensure_scan!(
+            c_dims == &[batch, seqlen, dstate][..],
+            "selective_scan: c {c_dims:?} must be [batch={batch}, seqlen={seqlen}, dstate={dstate}]"
         );
         let params = crate::registry::FusedOpParams::SelectiveScan { delta_softplus };
         let input_shapes = [
@@ -7922,10 +7923,10 @@ impl NodeHandle {
         g.set_output_views(id, Arc::from(views.into_boxed_slice()))
             .expect("SelectiveScan set_output_views");
         drop(g);
-        Self {
+        Ok(Self {
             graph: self.graph.clone(),
             id,
-        }
+        })
     }
 
     /// Single-output SelectiveScan: returns the `y` slot of the
@@ -7943,6 +7944,8 @@ impl NodeHandle {
     /// deliberate and replaces the hang a cross-graph handle used to produce.
     /// Build every operand from one graph, or use a `Result`-returning entry
     /// point where one exists.
+    /// Also panics on a wrong operand dtype or shape; [`Self::selective_scan_bundled`]
+    /// returns `Err` for those.
     pub fn selective_scan(
         &self,
         delta: &NodeHandle,
@@ -7955,7 +7958,9 @@ impl NodeHandle {
         self.assert_same_graph(a, "selective_scan", "a");
         self.assert_same_graph(b, "selective_scan", "b");
         self.assert_same_graph(c, "selective_scan", "c");
-        let producer = self.selective_scan_producer(delta, a, b, c, delta_softplus);
+        let producer = self
+            .selective_scan_producer(delta, a, b, c, delta_softplus)
+            .unwrap_or_else(|e| panic!("{e}"));
         producer
             .view(0)
             .expect("SelectiveScan view(0) must succeed (just registered slots)")
@@ -7979,7 +7984,7 @@ impl NodeHandle {
         self.require_same_graph(a, "selective_scan_bundled", "a")?;
         self.require_same_graph(b, "selective_scan_bundled", "b")?;
         self.require_same_graph(c, "selective_scan_bundled", "c")?;
-        let producer = self.selective_scan_producer(delta, a, b, c, delta_softplus);
+        let producer = self.selective_scan_producer(delta, a, b, c, delta_softplus)?;
         let y = producer.view(0)?;
         let last_state = producer.view(1)?;
         Ok((y, last_state))
@@ -7999,7 +8004,7 @@ impl NodeHandle {
         self.require_same_graph(a, "ssd_chunk_scan_bundled", "a")?;
         self.require_same_graph(b, "ssd_chunk_scan_bundled", "b")?;
         self.require_same_graph(c, "ssd_chunk_scan_bundled", "c")?;
-        let producer = self.ssd_chunk_scan_producer(dt, a, b, c, chunk_size);
+        let producer = self.ssd_chunk_scan_producer(dt, a, b, c, chunk_size)?;
         let y = producer.view(0)?;
         let last_state = producer.view(1)?;
         Ok((y, last_state))

@@ -1,5 +1,7 @@
 # Lifecycle: from model file to finished inference/training
 
+> **Paths:** `fuel-core` was dissolved in 0.19.0 into `fuel-tensor` and its sibling crates. `fuel-core/...` paths below are historical.
+
 **Status**: v0.11 (2026-08-08). **v0.11 adds a THIRD admissible disposition for
 baked state to the Stage-5 invariant — re-bind it, under a guard that proves
 interchangeability** ([10-decisions-log §2026-08-08](10-decisions-log.md)). The
@@ -111,7 +113,7 @@ reconvergent routes live as real arena nodes (`fuel-graph/src/lib.rs:1006`, land
 > identity lands here. **Tier 2** (the new goal) — trusted, **Fuel-orchestrated, cost-gated**
 > runtime registration of a *new fused-op identity* (the fused-op *metadata* registry, append-only
 > with **stable, never-reused** `FusedOpId`s), implemented via the **declarative** form
-> (pattern + recipe + cost as data; the stubbed `PatternKind::Declarative` engine at
+> (pattern + recipe + cost as data; the `PatternKind::Declarative` engine, which now matches through `match_region`, at
 > `fuel-graph/src/opt.rs:434` is its prerequisite). "Frozen at startup" applied to untrusted ops
 > and to new primitives — not to this trusted Fuel-driven fused-op path.
 
@@ -464,7 +466,7 @@ dropped; the KV-cache `Arc`s survive because the cache owns them. `cached_len +=
 there is no plan memoization at all. The decode-step graph is *structurally identical* step to
 step (only the host scalar `cached_len` changes), so re-optimizing each token is pure waste. The
 "1.8×/token" planning result that originally motivated memoization was measured on a synthetic
-single-growing-graph loop and **does not reach this production decode path**.
+single-growing-graph loop and **does not reach this production decode path**. (Later: persistent decode shipped 2026-06-30 and the generate loop uses it, ROADMAP row 3; this paragraph and the "fresh graph per decode token" note above describe the code before that.)
 
 Under the redirection this gap closes *by construction*: the decode graph is **not** rebuilt per token — the loaded, input-independent graph is reused across steps, and the only thing that advances is **session-class** storage (the KV-cache, keyed by `SessionId`) together with the runtime values (the write offset `cached_len`) **re-bound per pass** rather than baked into a fresh graph. The substrate for that re-bind has landed at the executor/session level: realize accepts a per-pass environment that binds the runtime value of each symbolic scalar (the KV append offset) into one stable graph, so a step *re-binds and re-runs* instead of re-building and re-planning. Production decode does not yet use it — it still bakes the host scalar and mints a fresh graph each token — so this is the **Intended** mechanism with its substrate proven, not the as-built decode path. Plan reuse then falls out of the graph being the same object, instead of needing a structural-hash plan cache bolted onto fresh-every-step graphs.
 

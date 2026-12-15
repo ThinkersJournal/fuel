@@ -204,11 +204,12 @@ impl ConvMixerModel {
     fn run_backbone(&self, image: &Tensor) -> Result<Tensor> {
         let cfg = &self.config;
         crate::models::input_guard::image_nchw(image, 3, "ConvMixerModel::run_backbone: image")?;
-        assert!(
-            cfg.kernel_size % 2 == 1,
-            "ConvMixer depthwise kernel must be odd for symmetric same-padding (got {})",
-            cfg.kernel_size,
-        );
+        if cfg.kernel_size % 2 != 1 {
+            fuel_ir::bail!(
+                "ConvMixer depthwise kernel must be odd for symmetric same-padding (got {})",
+                cfg.kernel_size
+            );
+        }
 
         let stem_w = self.weights.stem.const_like(
             image,
@@ -511,5 +512,26 @@ mod tests {
         for &v in &feats.realize_f32() {
             assert!(v.is_finite(), "non-finite feature: {v}");
         }
+    }
+
+    /// GAP-308: a config this model cannot run is a typed `Err`, not a panic.
+    fn declines<T>(r: Result<T>, needle: &str) {
+        let msg = r.err().expect("must decline").to_string();
+        assert!(msg.contains(needle), "{needle:?} not in: {msg}");
+    }
+
+    #[test]
+    fn a_config_it_cannot_run_is_an_error_not_a_panic() {
+        let mut cfg = tiny_cfg(2);
+        let weights = tiny_weights(&cfg);
+        cfg.kernel_size = 2;
+        let model = ConvMixerModel {
+            config: cfg,
+            weights,
+        };
+        declines(
+            model.forward(&tiny_image(8, 8, &Device::cpu())),
+            "kernel must be odd",
+        );
     }
 }

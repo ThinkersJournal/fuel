@@ -56,7 +56,7 @@ origin, so the instruction is unfollowable.**
   inline) needs no code change — the step-3 `ggml_block_stype_emits_inline_quant`
   projection test is the contract. Step 6 (NF4/bnb → separate zero-copy `Storage`;
   GGUF → inline) is a loader annotation deferred until a loader-consumer reads the
-  `Encoding` (no NF4 loader exists today; the rule is documented in the spec).
+  `Encoding` (written before the bitsandbytes NF4 loader existed; the rule is documented in the spec).
 
 **Goal.** Make *how a tensor's bytes are encoded* (the SCHEME) self-describing **on the
 tensor** — so any op holding the tensor knows it is e.g. NF4 block-affine without consulting

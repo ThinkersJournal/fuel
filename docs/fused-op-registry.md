@@ -484,7 +484,7 @@ Add Equal/NotEqual/Less/LessEqual/Greater/GreaterEqual to `Op` as primitive vari
 
 ### Layout side-table stays single source of truth
 
-PR 3's Layout-on-Node migration completed before this phase. `Op::is_view_op()` still answers based on the variant; the `Op::Fused` arm is never a view op (none of the 13-14 registered fused ops are layout-only operations). `Graph::push`'s auto-populate logic for view ops is unchanged.
+PR 3's Layout-on-Node migration completed before this phase. `Op::is_view_op()` still answers based on the variant; the `Op::Fused` arm is never a view op (none of the registered fused ops (`fuel-graph/src/registry/`) are layout-only operations). `Graph::push`'s auto-populate logic for view ops is unchanged.
 
 ### CSE / op_key handles `Op::Fused`
 

@@ -1,6 +1,6 @@
 # Fuel restructure — migration design
 
-**Status**: Stage 1 **SHIPPED** 2026-09-02 (`a2027651`, PR #35); Stages 2–4 not yet executed. Originally drafted 2026-08-26, measured at `1b6ae698` (pre-Stage-1).
+**Status**: Stage 1 **SHIPPED** 2026-09-02 (`a2027651`, PR #35); Stage 2 **LANDED** 2026-09-02 (PR #50). Originally drafted 2026-08-26, measured at `1b6ae698` (pre-Stage-1).
 **Reviewers requested**: Vulkane (live external backend), Lightbulb (external consumer of `fuel-core`), Unpopped (provider, if the FKC surface publishes), the portfolio PM (claims-against-refs).
 **Author**: Fuel architect. Corrected four times before landing; see §10.
 

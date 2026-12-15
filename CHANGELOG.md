@@ -3,6 +3,12 @@ This documents the main changes to the `fuel` workspace.
 
 > **0.42.0 is not a `main` version.** It is reserved for a seam-only crates.io release (`fuel-kernel-seam-types` and `fuel-kernel-seam` on `unpopped-vocab` ^0.43.2) cut from the branch `seam-vocab-043`. Versions on `main` go 0.41.x, then 0.43.0 (the vocabulary bump); do not stamp 0.42.0 on `main`.
 
+## v0.97.0 - 2026-12-15 (PM-allocated; written by pm-assist from the PR body)
+
+- **Breaking** (`fuel-graph`): two bundled scan builders return `Result<NodeHandle, fuel_ir::Error>` instead of `NodeHandle`, and return `Err` for a wrong dtype or shape (GAP-309).
+- Config and empty-input checks in BLIP, ConvMixer, Depth Anything V2, LLaVA, Marian, Moondream, PaliGemma, Pixtral and T5 return errors instead of panicking (GAP-308, part; it stays open).
+- Docs and comments that contradicted the code are corrected (ROADMAP row 100).
+
 ## v0.96.0 - 2026-12-14 (PM-allocated; written by pm-assist from the PR body)
 
 - **Breaking:** baracuda moves to `0.1.0-alpha.278`, and `fuel-cuda-backend` exposes baracuda types in its public API.

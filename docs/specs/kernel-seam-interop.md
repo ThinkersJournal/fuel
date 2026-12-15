@@ -275,8 +275,8 @@ slots) and binds plural buffers; it carries these structurally but does not *int
 | `ImplId` = `(backend, op, dtypes, kernel_source, kernel_revision_hash)` — five separable wire fields, never a hash | emit | MUST | N-A | FKC §4.11 (Baracuda-locked) |
 | `pattern:` (declarative) for a pattern-recognized fused op | importer³ | MUST when applicable | N-A | fkc-fusion-patterns §3 |
 
-³ Fuel's declarative-pattern engine is a stub today (`PatternKind::Declarative => false`,
-`fuel-graph/src/opt.rs:434`); implementing it is the Tier-2 prerequisite (§5, [10-decisions-log G4](../architecture/10-decisions-log.md)).
+³ Fuel's declarative-pattern engine matches through `fuel_graph::jit::match_region`
+(`PatternKind::Declarative` in `fuel-graph/src/opt.rs`); it was the Tier-2 prerequisite (§5, [10-decisions-log G4](../architecture/10-decisions-log.md)).
 
 ### 4.4 JIT-on-request & telemetry (the new Profile v1 layer; §5)
 
@@ -454,14 +454,15 @@ light FDX-version path (§3.5) is acceptable.
 
 | Piece | State |
 |---|---|
-| `fuel-core-types::dlpack` (abi, codes, sidecar, validate V1–V21, convert) | **Complete**, behind the `dlpack` feature (default-off) |
-| `fuel-dispatch::fkc` importer (parse, schema, lower, register, validate) | **Complete**, behind the `fkc` feature; **not yet called from dispatch init** |
+| `fuel-ir::dlpack` (abi, codes, sidecar, validate V1–V21, convert) | **Complete**, behind the `dlpack` feature (default-off) |
+| `fuel-dispatch::fkc` importer (parse, schema, lower, register, validate) | **Complete**, always built (there is no `fkc` feature); called from dispatch init |
 | DLPack/FDX view layer (`fuel-memory::dlpack_view::view` / `view_with_quant`) | **Complete**; **not yet wired at the kernel-call boundary** |
 | `LinkRegistry` trait + test stubs | Trait done; **provider impls pending** |
 | `extend_global_bindings` (Tier-1 runtime-extensible binding table) | **Complete** (`dispatch.rs:5098`) |
-| Declarative pattern engine (`PatternKind::Declarative`) | **Stub** (returns `false`); the Tier-2 prerequisite |
+| Declarative pattern engine (`PatternKind::Declarative`) | Matches through `fuel_graph::jit::match_region` |
 | FKC contract corpus | ~68 bundle files / ~856 kernel sections, lint-clean |
-| JIT-on-request + missing-fusion telemetry + `structure_key`/`DispatchRecord` emission | **Not built** (the base-emission seam is the prerequisite) |
+| JIT-on-request | Adoption path built (`fuel-dispatch/src/jit_adopt.rs`, `adopt_runtime_fused`) |
+| Missing-fusion telemetry + `structure_key`/`DispatchRecord` emission | **Not built** (the base-emission seam is the prerequisite) |
 
 #### 7.3.1 `OpAttrs` full first-order coverage (Convergence Increment A, 2026-07-16)
 

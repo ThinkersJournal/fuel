@@ -1,5 +1,7 @@
 # The atoms — Fuel's foundational types
 
+> **Paths:** `fuel-core` was dissolved in 0.19.0 into `fuel-tensor` and its sibling crates. `fuel-core/...` paths below are historical.
+
 **Audience**: a new contributor (human or a fresh model instance) who needs to read
 Fuel's code without drowning. The architecture set (`docs/architecture/`) says *what*
 Fuel is and *why*; it is deliberately free of type signatures. This doc is its

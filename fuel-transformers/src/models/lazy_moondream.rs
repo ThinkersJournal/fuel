@@ -170,12 +170,13 @@ impl MoondreamModel {
     /// Run the full multimodal forward pass.
     pub fn forward(&self, pixel_values: &Tensor, text_tokens: &[u32]) -> Result<Tensor> {
         let cfg = &self.config;
-        assert_eq!(
-            cfg.projection.out_dim, cfg.text.hidden_size,
-            "projection out_dim must equal text hidden_size",
-        );
+        if cfg.projection.out_dim != cfg.text.hidden_size {
+            fuel_ir::bail!("projection out_dim must equal text hidden_size");
+        }
         let text_len = text_tokens.len();
-        assert!(text_len > 0, "text_tokens must be non-empty");
+        if text_len == 0 {
+            fuel_ir::bail!("text_tokens must be non-empty");
+        }
 
         // ---- Vision encoder ------------------------------------------------
         let vision_out = self.vision_encode(pixel_values)?;
@@ -215,7 +216,9 @@ impl MoondreamModel {
             .dims4()
             .map_err(|e| e.context("MoondreamModel::vision_encode: pixel_values"))?;
         let batch = dims[0];
-        assert_eq!(batch, 1, "v1 supports batch == 1");
+        if batch != 1 {
+            fuel_ir::bail!("v1 supports batch == 1");
+        }
         if dims[2] != cfg.image_size || dims[3] != cfg.image_size {
             return Err(fuel_ir::error::Error::Msg(format!(
                 "moondream vision: input spatial dims ({}, {}) must equal image_size {}; this \
@@ -227,11 +230,9 @@ impl MoondreamModel {
             .bt());
         }
         let np_side = cfg.image_size / cfg.patch_size;
-        assert_eq!(
-            np_side * np_side,
-            cfg.num_patches,
-            "num_patches must equal (image_size / patch_size)^2"
-        );
+        if np_side * np_side != cfg.num_patches {
+            fuel_ir::bail!("num_patches must equal (image_size / patch_size)^2");
+        }
 
         // ---- Patchify into (b, num_patches, c*p*p) -----------------------
         // Eager: reshape (b, c, h/p, p, w/p, p) → permute (0, 2, 4, 1, 3, 5)
@@ -621,5 +622,47 @@ mod tests {
             max_diff > 1e-6,
             "patch-embed change must alter text-position logits, max_diff = {max_diff}"
         );
+    }
+
+    /// GAP-308: a config this model cannot run is a typed `Err`, not a panic.
+    fn declines<T>(r: Result<T>, needle: &str) {
+        let msg = r.err().expect("must decline").to_string();
+        assert!(msg.contains(needle), "{needle:?} not in: {msg}");
+    }
+
+    #[test]
+    fn a_config_it_cannot_run_is_an_error_not_a_panic() {
+        let v_cfg = tiny_vision_cfg();
+        let t_cfg = tiny_text_cfg();
+        let p_cfg = tiny_projection_cfg(t_cfg.hidden_size);
+        let weights = MoondreamWeights {
+            vision: tiny_vision_weights(&v_cfg),
+            projection: tiny_projection_weights(&p_cfg),
+            text: tiny_text_weights(&t_cfg),
+        };
+        let img = tiny_image(&v_cfg);
+        let model = MoondreamModel {
+            config: MoondreamConfig {
+                vision: v_cfg,
+                projection: p_cfg,
+                text: t_cfg,
+            },
+            weights,
+        };
+        declines(model.forward(&img, &[]), "text_tokens");
+        let mut m = model.clone();
+        m.config.projection.out_dim += 1;
+        declines(m.forward(&img, &[1_u32]), "projection out_dim");
+        let mut m = model;
+        m.config.vision.num_patches += 1;
+        declines(m.forward(&img, &[1_u32]), "num_patches");
+        let side = m.config.vision.image_size;
+        let two = Tensor::from_f32(
+            vec![0.0_f32; 2 * 3 * side * side],
+            Shape::from_dims(&[2, 3, side, side]),
+            &Device::cpu(),
+        )
+        .unwrap();
+        declines(m.forward(&two, &[1_u32]), "batch == 1");
     }
 }

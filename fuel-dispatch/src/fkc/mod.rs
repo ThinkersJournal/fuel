@@ -29,9 +29,9 @@
 //! `FusedKernelRegistry` (fused ops), with the duplicate-detection
 //! `finalize` gate surfaced as [`FkcError::DuplicateKernelRef`].
 //!
-//! NOT yet implemented (later slices of the plan): the cost trampoline /
-//! global cost-table (imported costs use the Judge-bootstrapped sentinel
-//! `CostFn` for now), the full `V-FKC-*` validators, and the CI lint.
+//! Contract cost blocks are compiled into ranking costs (`cost_compile`); the
+//! `V-FKC-*` validators are in `validate`, whose tests lint the whole
+//! checked-in corpus.
 //!
 //! ## Authoritative references
 //!

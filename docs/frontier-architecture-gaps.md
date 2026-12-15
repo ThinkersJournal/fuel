@@ -1,5 +1,7 @@
 # Fuel — frontier-architecture gap catalog (2026-07-04)
 
+> **Paths:** `fuel-core` was dissolved in 0.19.0 into `fuel-tensor` and its sibling crates. `fuel-core/...` paths below are historical.
+
 **Purpose.** A durable, single-place capture of the capabilities Fuel needs to run the
 2025–2026 ML research frontier, so none is forgotten. This is a cross-cutting *backlog
 index*, not a program plan — it sits **behind** the active frontier in
