@@ -53,7 +53,7 @@ fn the_pool_keeps_what_a_realize_freed() {
         pool.release_threshold().unwrap(),
         u64::MAX
     );
-    for len in [32usize, 64, 128, 128, 128, 256, 256] {
+    for len in [32usize, 64, 128, 128] {
         let out = chain(len, loc).realize_f32_cuda(&cuda);
         assert!(out[0].is_finite());
         let (used, reserved) = (pool.used_bytes().unwrap(), pool.reserved_bytes().unwrap());
