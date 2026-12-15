@@ -770,6 +770,11 @@ impl Rule for FusionRule {
             shape,
             dtype,
         });
+        // The replacement takes the root's placement hint: a node the caller
+        // pinned to a device stays pinned once it is fused.
+        if let Some(d) = graph.placement(id) {
+            graph.set_placement(new_id, d);
+        }
         if let Some(v) = views {
             graph
                 .set_output_views(new_id, v)
@@ -1882,6 +1887,9 @@ pub fn fuse_linear(graph: &SharedGraph, roots: &[NodeId]) -> usize {
             shape,
             dtype,
         });
+        if let Some(d) = g.placement(nid) {
+            g.set_placement(new_id, d);
+        }
         remap.insert(nid, new_id);
         fused += 1;
     }

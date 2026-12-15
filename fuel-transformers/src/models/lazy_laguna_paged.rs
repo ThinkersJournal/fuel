@@ -327,10 +327,30 @@ impl LagunaModel {
                 // the output alone leaves the planner free to run the layer's
                 // matmuls wherever it costs least.
                 let loc = devices[i].location();
+                let pool_loc = pool.device().location();
                 let graph = h.graph_tensor().graph();
                 let mut g = graph.write().unwrap();
                 for n in first_node..g.len() {
-                    g.set_placement(fuel_graph::NodeId(n), loc);
+                    let id = fuel_graph::NodeId(n);
+                    // A Const stays placeless: its consumer's device makes the
+                    // copy. Tagged to a device, it would be read as already
+                    // there while its bytes still sit on the host.
+                    let op = &g.node(id).op;
+                    // Attention and the write into the KV pool run where the
+                    // pool lives; the layer's projections run on its device.
+                    let at_pool = matches!(op, fuel_graph::Op::WriteSlice { .. })
+                        || matches!(
+                            op,
+                            fuel_graph::Op::Fused(
+                                _,
+                                fuel_graph::registry::FusedOpParams::PagedAttn { .. }
+                            )
+                        );
+                    if at_pool {
+                        g.set_placement(id, pool_loc);
+                    } else if !matches!(op, fuel_graph::Op::Const) {
+                        g.set_placement(id, loc);
+                    }
                 }
             }
         }
