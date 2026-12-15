@@ -340,7 +340,7 @@ impl LagunaModel {
                 // the output alone leaves the planner free to run the layer's
                 // matmuls wherever it costs least.
                 let loc = devices[i].location();
-                let pool_loc = pool.device().location();
+                let pool_loc = pool.layer_device(i).unwrap_or(pool.device()).location();
                 let graph = h.graph_tensor().graph();
                 let mut g = graph.write().unwrap();
                 for n in first_node..g.len() {
@@ -349,16 +349,10 @@ impl LagunaModel {
                     // copy. Tagged to a device, it would be read as already
                     // there while its bytes still sit on the host.
                     let op = &g.node(id).op;
-                    // Attention and the write into the KV pool run where the
-                    // pool lives; the layer's projections run on its device.
-                    let at_pool = matches!(op, fuel_graph::Op::WriteSlice { .. })
-                        || matches!(
-                            op,
-                            fuel_graph::Op::Fused(
-                                _,
-                                fuel_graph::registry::FusedOpParams::PagedAttn { .. }
-                            )
-                        );
+                    // The write into the KV pool runs where the layer's pool lives;
+                    // attention is left to the planner, which reads the pool where it is
+                    // and falls back to the CPU kernel with a copy where the device has none.
+                    let at_pool = matches!(op, fuel_graph::Op::WriteSlice { .. });
                     if at_pool {
                         g.set_placement(id, pool_loc);
                     } else if is_weight_matmul(op) {
@@ -795,6 +789,83 @@ mod tests {
             launches.iter().any(|r| r.0 == "MatMul" && r.1 == "Cpu"),
             "no MatMul ran on the CPU: {launches:?}"
         );
+    }
+
+    fn pool_placed(m: &LagunaModel, devices: &[Device]) -> DeviceKvPool {
+        let cfg = &m.config;
+        let geometry = fuel_kv_pool::KvGeometry {
+            n_layers: cfg.num_hidden_layers,
+            num_blocks: 16,
+            block_size: 2,
+            n_kv_heads: cfg.num_key_value_heads,
+            head_dim: cfg.head_dim,
+            elem_size: 4,
+        };
+        DeviceKvPool::new_placed(geometry, DType::F32, devices).unwrap()
+    }
+
+    /// A pool whose layers are all on the CPU decodes like the single-device pool.
+    #[test]
+    fn a_placed_pool_on_the_cpu_matches_the_unplaced_decode() {
+        let m = tiny();
+        let map = vec![Device::cpu(); m.config.num_hidden_layers];
+        let mut pool = pool_placed(&m, &map);
+        assert!(pool.layer_device(0).is_some());
+        assert!(pool.layer_device(map.len()).is_none());
+        let session = pool.core_mut().open();
+        let rows: Vec<Vec<f32>> = TOKENS
+            .iter()
+            .map(|&t| {
+                m.forward_paged_step_placed(t, &mut pool, session, &map)
+                    .unwrap()
+            })
+            .collect();
+        let d = against_forward(&m, &rows);
+        assert!(d < TOL, "worst difference {d:e}");
+    }
+
+    /// One device short is an error, not a pool.
+    #[test]
+    fn a_placed_pool_needs_one_device_per_layer() {
+        let m = tiny();
+        let cfg = &m.config;
+        let geometry = fuel_kv_pool::KvGeometry {
+            n_layers: cfg.num_hidden_layers,
+            num_blocks: 4,
+            block_size: 2,
+            n_kv_heads: cfg.num_key_value_heads,
+            head_dim: cfg.head_dim,
+            elem_size: 4,
+        };
+        let short = vec![Device::cpu(); cfg.num_hidden_layers - 1];
+        let err = DeviceKvPool::new_placed(geometry, DType::F32, &short)
+            .err()
+            .expect("must decline");
+        assert!(err.to_string().contains("one per layer"), "{err}");
+    }
+
+    /// Each layer's cache beside its layer: the first half on the CPU, the rest on Vulkan.
+    #[cfg(feature = "vulkan")]
+    #[test]
+    fn a_layer_split_with_per_device_pools_matches_the_cpu_forward() {
+        fuel_test_support::require_gpu_run_lock();
+        let vk = fuel_tensor::vulkan_backend::new_device_from_env().unwrap();
+        let m = tiny();
+        let n = m.config.num_hidden_layers;
+        let map: Vec<Device> = (0..n)
+            .map(|i| if i < n / 2 { Device::cpu() } else { vk.clone() })
+            .collect();
+        let mut pool = pool_placed(&m, &map);
+        let session = pool.core_mut().open();
+        let rows: Vec<Vec<f32>> = TOKENS
+            .iter()
+            .map(|&t| {
+                m.forward_paged_step_placed(t, &mut pool, session, &map)
+                    .unwrap()
+            })
+            .collect();
+        let d = against_forward(&m, &rows);
+        assert!(d < TOL, "worst difference {d:e}");
     }
 
     /// The comparison can see the window and the two rotary settings.

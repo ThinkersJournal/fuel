@@ -196,6 +196,9 @@ pub struct DeviceKvPool {
     pool_shape: Shape,
     /// Per-layer K pool buffers (`k_pools[l]` is layer `l`'s `[num_blocks, …]`).
     k_pools: Vec<Arc<RwLock<Storage>>>,
+    /// The device each layer's K and V buffers live on (`device` for every layer unless
+    /// the pool was built by [`Self::new_placed`]).
+    layer_devices: Vec<Device>,
     /// Per-layer V pool buffers.
     v_pools: Vec<Arc<RwLock<Storage>>>,
     /// Identity of these pool buffers — the paged twin of
@@ -244,8 +247,61 @@ impl DeviceKvPool {
             pool_shape,
             k_pools,
             v_pools,
+            layer_devices: vec![device.clone(); n_layers],
             alloc_id: KvAllocId::next(),
         })
+    }
+
+    /// Like [`Self::new`], with layer `l`'s K and V buffers on `layer_devices[l]` (a layer split
+    /// across GPUs keeps each layer's cache beside the layer that reads it). One device per
+    /// layer, or a typed `Err`. [`Self::device`] is layer 0's device; the byte-moving methods
+    /// (`write_block`, `read_block`, evict, restore) address one device and are not meant for a
+    /// pool whose layers differ.
+    pub fn new_placed(geom: KvGeometry, dtype: DType, layer_devices: &[Device]) -> Result<Self> {
+        if layer_devices.len() != geom.n_layers || layer_devices.is_empty() {
+            return Err(Error::Msg(format!(
+                "DeviceKvPool::new_placed: {} layer devices for {} layers (need one per layer)",
+                layer_devices.len(),
+                geom.n_layers,
+            ))
+            .bt());
+        }
+        if geom.elem_size != dtype.size_in_bytes() {
+            return Err(Error::Msg(format!(
+                "DeviceKvPool::new_placed: geometry elem_size {} ≠ dtype {:?} size {}",
+                geom.elem_size,
+                dtype,
+                dtype.size_in_bytes(),
+            ))
+            .bt());
+        }
+        let pool_shape = Shape::from_dims(&[
+            geom.num_blocks,
+            geom.block_size,
+            geom.n_kv_heads,
+            geom.head_dim,
+        ]);
+        let (mut k_pools, mut v_pools) = (Vec::new(), Vec::new());
+        for device in layer_devices {
+            let (k, v) = alloc_layer_buffers(&pool_shape, dtype, device, 1)?;
+            k_pools.extend(k);
+            v_pools.extend(v);
+        }
+        Ok(Self {
+            core: KvBlockPool::new(geom),
+            device: layer_devices[0].clone(),
+            dtype,
+            pool_shape,
+            k_pools,
+            v_pools,
+            layer_devices: layer_devices.to_vec(),
+            alloc_id: KvAllocId::next(),
+        })
+    }
+
+    /// The device layer `layer`'s K/V buffers live on.
+    pub fn layer_device(&self, layer: usize) -> Option<&Device> {
+        self.layer_devices.get(layer)
     }
 
     /// Identity of the physical pool buffers a held paged plan is welded to.
