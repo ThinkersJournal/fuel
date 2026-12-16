@@ -420,6 +420,40 @@ impl LagunaModel {
         layer_devices: Option<&[Device]>,
         row: &Row<'_>,
     ) -> Result<Vec<f32>> {
+        let device = pool.device().clone();
+        let (logits, cache, _) = self.seeded_row(pool, layer_devices, row)?;
+        // A layer map that names other devices is a mixed graph: the realize
+        // needs those devices' handles, which an ordinal cannot rebuild.
+        let extra: Vec<&Device> = layer_devices
+            .unwrap_or(&[])
+            .iter()
+            .filter(|d| d.location() != device.location())
+            .collect();
+        if !extra.is_empty() {
+            return fuel_tensor::pipelined_bridge::realize_one_as_multi_device_with_initial::<f32>(
+                logits.graph_tensor().graph(),
+                logits.graph_tensor().id(),
+                &device,
+                &extra,
+                cache,
+            );
+        }
+        fuel_tensor::pipelined_bridge::realize_one_as_with_initial::<f32>(
+            logits.graph_tensor().graph(),
+            logits.graph_tensor().id(),
+            &device,
+            cache,
+        )
+    }
+
+    /// One row's graph with its weights seeded where each layer runs, ready to
+    /// realize; the third value is the node range each layer made.
+    fn seeded_row(
+        &self,
+        pool: &DeviceKvPool,
+        layer_devices: Option<&[Device]>,
+        row: &Row<'_>,
+    ) -> Result<(Tensor, StorageCache, Vec<Range<usize>>)> {
         let cfg = &self.config;
         let device = pool.device().clone();
         let h = Tensor::embed_tokens(
@@ -460,28 +494,7 @@ impl LagunaModel {
             logits.graph_tensor().graph(),
             cache,
         )?;
-        // A layer map that names other devices is a mixed graph: the realize
-        // needs those devices' handles, which an ordinal cannot rebuild.
-        let extra: Vec<&Device> = layer_devices
-            .unwrap_or(&[])
-            .iter()
-            .filter(|d| d.location() != device.location())
-            .collect();
-        if !extra.is_empty() {
-            return fuel_tensor::pipelined_bridge::realize_one_as_multi_device_with_initial::<f32>(
-                logits.graph_tensor().graph(),
-                logits.graph_tensor().id(),
-                &device,
-                &extra,
-                cache,
-            );
-        }
-        fuel_tensor::pipelined_bridge::realize_one_as_with_initial::<f32>(
-            logits.graph_tensor().graph(),
-            logits.graph_tensor().id(),
-            &device,
-            cache,
-        )
+        Ok((logits, cache, layer_nodes))
     }
 
     /// Seeds each layer's weights on that layer's own device, and every other weight
@@ -826,6 +839,61 @@ mod tests {
         assert!(
             launches.iter().any(|r| r.0 == "MatMul" && r.1 == "Cpu"),
             "no MatMul ran on the CPU: {launches:?}"
+        );
+    }
+
+    /// Read back, not inferred: after seeding, every weight Const a layer made
+    /// is resident on that layer's device. A layer deliberately on the CPU
+    /// reports the CPU (the positive control), a layer on Vulkan reports Vulkan.
+    #[cfg(feature = "vulkan")]
+    #[test]
+    fn seeded_layer_weights_sit_on_the_layers_device() {
+        fuel_test_support::require_gpu_run_lock();
+        let vk = fuel_tensor::vulkan_backend::new_device_from_env().unwrap();
+        let m = tiny();
+        let n = m.config.num_hidden_layers;
+        let map: Vec<Device> = (0..n)
+            .map(|i| if i < n / 2 { Device::cpu() } else { vk.clone() })
+            .collect();
+        let mut pool = pool(&m);
+        let session = pool.core_mut().open();
+        let reserved = reserve_paged_slots("test", &mut pool, &[session]).unwrap();
+        let width = reserved.pt.max_blocks;
+        let row = Row {
+            token: TOKENS[0],
+            position: reserved.positions[0],
+            write: reserved.writes[0],
+            block_table: &reserved.pt.block_table[..width],
+            context_len: reserved.pt.context_lens[0],
+        };
+        let (logits, cache, layer_nodes) = m.seeded_row(&pool, Some(&map), &row).unwrap();
+        let graph = logits.graph_tensor().graph();
+        let g = graph.read().unwrap();
+        let (mut on_cpu, mut on_vk) = (0, 0);
+        for (i, range) in layer_nodes.iter().enumerate() {
+            for (id, _) in g.const_origins().filter(|(id, _)| range.contains(&id.0)) {
+                // A weight the residency cap or the host copy leaves out is read
+                // from the graph where it runs, so only seeded ones carry a claim.
+                let Some(storage) = cache.get(&id) else {
+                    continue;
+                };
+                let loc = storage.read().unwrap().inner.location();
+                assert_eq!(
+                    loc,
+                    Some(map[i].location()),
+                    "layer {i} weight {id:?} sits on {loc:?}, layer is on {:?}",
+                    map[i].location()
+                );
+                if map[i].location() == fuel_ir::DeviceLocation::Cpu {
+                    on_cpu += 1;
+                } else {
+                    on_vk += 1;
+                }
+            }
+        }
+        assert!(
+            on_cpu > 0 && on_vk > 0,
+            "cpu {on_cpu} vulkan {on_vk}: a side had no weights"
         );
     }
 
