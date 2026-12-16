@@ -3,6 +3,12 @@ This documents the main changes to the `fuel` workspace.
 
 > **0.42.0 is not a `main` version.** It is reserved for a seam-only crates.io release (`fuel-kernel-seam-types` and `fuel-kernel-seam` on `unpopped-vocab` ^0.43.2) cut from the branch `seam-vocab-043`. Versions on `main` go 0.41.x, then 0.43.0 (the vocabulary bump); do not stamp 0.42.0 on `main`.
 
+## 0.98.0 — finite CUDA pool release threshold, logit_bias (breaking), conv-epilogue region limit
+
+- **Breaking** (`fuel-tensor`): `SamplingParams` gains a `logit_bias` field, `(token, bias)` pairs added to the logits before temperature and the top-k/top-p/min-p filters (OpenAI `logit_bias`); a `SamplingParams` struct literal without `..Default::default()` no longer compiles.
+- Behaviour change (`fuel-cuda-backend`): the default CUDA memory pool now keeps at most 256 MiB reserved across a sync; memory a realize frees beyond that is returned to the driver. `FUEL_CUDA_POOL_RELEASE_BYTES` overrides the threshold (`18446744073709551615` keeps everything, as before) (#695).
+- `fuel-graph`: a conv-epilogue region is limited to 64 elementwise nodes; a larger region is declined and its ops stay unfused.
+
 ## 0.97.1 — typed errors for an empty encoder input and for batch, sequence and layer-id guards
 
 - An empty input, and a batch, sequence length or layer-id list that does not fit, now return a typed error from the model encoder guards. Only inputs that previously ended in a panic change; valid inputs behave as before.
