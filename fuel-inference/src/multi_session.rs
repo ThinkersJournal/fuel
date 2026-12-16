@@ -6898,6 +6898,39 @@ mod tests {
         );
     }
 
+    /// A session's `logit_bias` reaches its sampler: the same logits pick token 4 with a +100
+    /// bias on it, and token 2 without (the control), on the session's own params.
+    #[test]
+    fn params_logit_bias_reaches_the_sessions_sampler() {
+        let cfg = tiny_cfg();
+        let pick = |bias: Vec<(u32, f32)>| {
+            let mut s = SessionState::new(
+                SessionId(0),
+                dims(&cfg),
+                &[1],
+                SamplingStrategy::Greedy,
+                None,
+                3,
+                &Device::cpu(),
+                DType::F32,
+            )
+            .unwrap();
+            s.params = Some(SamplingParams {
+                logit_bias: bias,
+                ..greedy_params()
+            });
+            s.last_logits = Some(vec![0.0, 0.1, 0.9, 0.5, 0.3]);
+            s.sample_and_append().unwrap()
+        };
+        assert_eq!(pick(vec![]), Some(2), "control: the unbiased argmax");
+        assert_eq!(pick(vec![(4, 100.0)]), Some(4));
+        assert_eq!(
+            pick(vec![(2, -100.0)]),
+            Some(3),
+            "a ban moves the pick to the runner-up"
+        );
+    }
+
     /// `admit_params` is the one gate for every scheduler: invalid params are refused.
     #[test]
     fn admit_params_refuses_invalid_params() {
