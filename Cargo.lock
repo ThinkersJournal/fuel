@@ -2153,6 +2153,7 @@ dependencies = [
  "fuel-ir",
  "fuel-kv-pool",
  "fuel-model-llama",
+ "fuel-test-support",
  "fuel-transformers",
  "half",
  "rand 0.10.4",
