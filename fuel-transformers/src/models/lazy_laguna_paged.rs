@@ -22,6 +22,13 @@ use fuel_tensor::kv_block_pool_device::DeviceKvPool;
 use fuel_tensor::lazy::Tensor;
 use fuel_tensor::persistent_decode::DecodeBackbone;
 
+/// The logits, each layer's `(k, v)` pool placeholders, and the node ids each layer made.
+type PagedLogits = (
+    Tensor,
+    Vec<(fuel_graph::NodeId, fuel_graph::NodeId)>,
+    Vec<Range<usize>>,
+);
+
 use crate::models::lazy_laguna::{LagunaAttentionKind, LagunaModel, LagunaRope};
 use crate::models::paged_step::{
     HeldPagedGraph, PAGED_WRITE_SYM, PagedAdvance, bind_pool_layer, reserve_paged_slot_padded,
@@ -321,11 +328,7 @@ impl LagunaModel {
         mut h: Tensor,
         step: &StepInputs<'_>,
         cache: &mut StorageCache,
-    ) -> Result<(
-        Tensor,
-        Vec<(fuel_graph::NodeId, fuel_graph::NodeId)>,
-        Vec<Range<usize>>,
-    )> {
+    ) -> Result<PagedLogits> {
         let cfg = &self.config;
         let pool = step.pool;
         // The offset write addresses the pool with blocks and slots collapsed.
