@@ -2426,7 +2426,18 @@ fn release_built_weight_slots(graph: &Arc<RwLock<Graph>>, cache: &StorageCache) 
 pub fn seed_resident_weights(
     device: &Device,
     graph: &Arc<RwLock<Graph>>,
+    cache: StorageCache,
+) -> Result<StorageCache> {
+    seed_resident_weights_where(device, graph, cache, |_| true)
+}
+
+/// [`seed_resident_weights`] for the weight Consts `wanted_here` accepts, so a graph whose
+/// layers run on different devices can seed each device with only its own layers' weights.
+pub fn seed_resident_weights_where(
+    device: &Device,
+    graph: &Arc<RwLock<Graph>>,
     mut cache: StorageCache,
+    wanted_here: impl Fn(NodeId) -> bool,
 ) -> Result<StorageCache> {
     if std::env::var(WEIGHT_RESIDENCY_ENV).as_deref() == Ok("0") {
         return Ok(cache);
@@ -2439,7 +2450,7 @@ pub fn seed_resident_weights(
             .read()
             .map_err(|_| Error::Msg("graph lock poisoned".into()).bt())?;
         g.const_origins()
-            .filter(|(id, _)| !cache.contains_key(id))
+            .filter(|(id, _)| !cache.contains_key(id) && wanted_here(*id))
             .map(|(id, o)| (id, o.clone()))
             .collect()
     };

@@ -9,7 +9,8 @@
 //! step build their own graphs and run one after another: routing is built for
 //! one row at a time.
 
-use std::sync::Arc;
+use std::ops::Range;
+use std::sync::{Arc, RwLock};
 
 use fuel_dispatch::pipelined::StorageCache;
 use fuel_ir::error::{Error, Result};
@@ -292,7 +293,7 @@ impl LagunaModel {
             layer_devices: None,
         };
         let mut cache = StorageCache::new();
-        let (logits, kv_nodes) = self.paged_logits(h, &step, &mut cache)?;
+        let (logits, kv_nodes, _) = self.paged_logits(h, &step, &mut cache)?;
         let offset_node = match &step.write {
             KvWrite::Offset(off) => off.as_ref().map(|t| t.graph_tensor().id()),
             KvWrite::Slot(_) => None,
@@ -320,7 +321,11 @@ impl LagunaModel {
         mut h: Tensor,
         step: &StepInputs<'_>,
         cache: &mut StorageCache,
-    ) -> Result<(Tensor, Vec<(fuel_graph::NodeId, fuel_graph::NodeId)>)> {
+    ) -> Result<(
+        Tensor,
+        Vec<(fuel_graph::NodeId, fuel_graph::NodeId)>,
+        Vec<Range<usize>>,
+    )> {
         let cfg = &self.config;
         let pool = step.pool;
         // The offset write addresses the pool with blocks and slots collapsed.
@@ -329,12 +334,15 @@ impl LagunaModel {
             KvWrite::Offset(_) => pool.pool_shape_flat(),
         };
         let mut kv_nodes = Vec::with_capacity(cfg.num_hidden_layers);
+        // The node ids each layer made: its weight Consts are among them.
+        let mut layer_nodes: Vec<Range<usize>> = Vec::with_capacity(cfg.num_hidden_layers);
         for i in 0..cfg.num_hidden_layers {
             let k_ph = h.const_placeholder_like(shape.clone(), pool.dtype());
             let v_ph = h.const_placeholder_like(shape.clone(), pool.dtype());
             kv_nodes.push(bind_pool_layer(WHO, pool, i, &k_ph, &v_ph, cache)?);
             let first_node = h.graph_tensor().graph().read().unwrap().len();
             h = self.apply_paged_layer(i, &h, (&k_ph, &v_ph), step)?;
+            layer_nodes.push(first_node..h.graph_tensor().graph().read().unwrap().len());
             if let Some(devices) = step.layer_devices {
                 // Pin every node the layer made, not just its output: a hint on
                 // the output alone leaves the planner free to run the layer's
@@ -369,7 +377,7 @@ impl LagunaModel {
             .apply_linear(&normed, cfg.hidden_size, cfg.vocab_size)?
             .reshape(Shape::from_dims(&[cfg.vocab_size]))?
             .to_dtype(DType::F32)?;
-        Ok((logits, kv_nodes))
+        Ok((logits, kv_nodes, layer_nodes))
     }
 
     fn check_paged_step(&self, tokens: &[u32], pool: &DeviceKvPool) -> Result<()> {
@@ -441,9 +449,11 @@ impl LagunaModel {
             layer_devices,
         };
         let mut cache = StorageCache::new();
-        let (logits, _) = self.paged_logits(h, &step, &mut cache)?;
-        let cache = fuel_tensor::inference_context::seed_resident_weights(
+        let (logits, _, layer_nodes) = self.paged_logits(h, &step, &mut cache)?;
+        let cache = self.seed_weights_per_layer(
             &device,
+            layer_devices,
+            &layer_nodes,
             logits.graph_tensor().graph(),
             cache,
         )?;
@@ -469,6 +479,31 @@ impl LagunaModel {
             &device,
             cache,
         )
+    }
+
+    /// Seeds each layer's weights on that layer's own device, and every other weight
+    /// (embedding, final norm, head) on the pool device. Without a layer map this is
+    /// the single-device seeding.
+    fn seed_weights_per_layer(
+        &self,
+        pool_device: &Device,
+        layer_devices: Option<&[Device]>,
+        layer_nodes: &[Range<usize>],
+        graph: &Arc<RwLock<fuel_graph::Graph>>,
+        mut cache: StorageCache,
+    ) -> Result<StorageCache> {
+        use fuel_tensor::inference_context::{seed_resident_weights, seed_resident_weights_where};
+        let Some(devices) = layer_devices else {
+            return seed_resident_weights(pool_device, graph, cache);
+        };
+        for (i, dev) in devices.iter().enumerate() {
+            if dev.location() == pool_device.location() {
+                continue;
+            }
+            let range = layer_nodes.get(i).cloned().unwrap_or(0..0);
+            cache = seed_resident_weights_where(dev, graph, cache, |id| range.contains(&id.0))?;
+        }
+        seed_resident_weights(pool_device, graph, cache)
     }
 
     fn apply_paged_layer(
