@@ -47,6 +47,11 @@ pub struct SamplingParams {
     pub seed: u64,
     /// Report this many top logprobs (plus the chosen token's); `None` reports none.
     pub logprobs: Option<usize>,
+    /// `(token, bias)` pairs added to the logits after the penalties and before temperature and
+    /// the top-k/top-p/min-p filters, on the greedy and the sampled path alike (OpenAI
+    /// `logit_bias`). Biases on one token add. A token outside the vocabulary or a non-finite
+    /// bias is an error. Logprobs are reported from the unbiased logits.
+    pub logit_bias: Vec<(u32, f32)>,
 }
 
 impl Default for SamplingParams {
@@ -61,6 +66,7 @@ impl Default for SamplingParams {
             repetition_penalty: 1.0,
             seed: 0,
             logprobs: None,
+            logit_bias: Vec::new(),
         }
     }
 }
@@ -85,6 +91,11 @@ impl SamplingParams {
     pub fn validate(&self, vocab: usize) -> Result<()> {
         self.validate_filters()?;
         self.validate_penalties()?;
+        if let Some(&(token, bias)) = self.logit_bias.iter().find(|(_, b)| !b.is_finite()) {
+            return Err(err(format!(
+                "SamplingParams: logit_bias for token {token} is {bias}, which is not finite"
+            )));
+        }
         if let Some(n) = self.logprobs
             && n > vocab
         {
@@ -143,7 +154,15 @@ pub fn sample_with_params(
     }
     params.validate(vocab)?;
 
-    let adjusted = apply_penalties(logits, params, history)?;
+    let mut adjusted = apply_penalties(logits, params, history)?;
+    for &(token, bias) in &params.logit_bias {
+        let slot = adjusted.get_mut(token as usize).ok_or_else(|| {
+            err(format!(
+                "sample_with_params: logit_bias token {token} is outside the vocabulary of {vocab}"
+            ))
+        })?;
+        *slot += bias;
+    }
     let token = if params.temperature.is_nan() || params.temperature <= 0.0 {
         argmax(&adjusted)
     } else {
@@ -334,6 +353,125 @@ mod tests {
             assert_eq!(new, old);
         }
         assert_eq!(a, b, "both must consume the RNG identically");
+    }
+
+    #[test]
+    fn a_positive_bias_forces_a_token_and_a_negative_bias_bans_one_on_the_greedy_path() {
+        let greedy = |bias: Vec<(u32, f32)>| {
+            let params = SamplingParams {
+                logit_bias: bias,
+                ..Default::default()
+            };
+            sample_with_params(&L, &params, &[], &mut 0).unwrap().token
+        };
+        assert_eq!(greedy(vec![]), 3, "control: the unbiased argmax is token 3");
+        assert_eq!(greedy(vec![(2, 100.0)]), 2, "+100 forces the lowest logit");
+        assert_eq!(
+            greedy(vec![(3, -100.0)]),
+            1,
+            "-100 bans the argmax; token 1 is next"
+        );
+    }
+
+    #[test]
+    fn a_banned_token_is_never_drawn_on_the_sampled_path_and_the_control_draws_it() {
+        assert!(
+            draws(&p(), &[], 300).contains(&3),
+            "control: token 3 is drawn unbiased"
+        );
+        let banned = SamplingParams {
+            logit_bias: vec![(3, -100.0)],
+            ..p()
+        };
+        assert!(!draws(&banned, &[], 300).contains(&3));
+        let forced = SamplingParams {
+            logit_bias: vec![(0, 100.0)],
+            ..p()
+        };
+        assert!(draws(&forced, &[], 100).iter().all(|t| *t == 0));
+    }
+
+    #[test]
+    fn biases_on_one_token_add_and_an_empty_bias_changes_nothing() {
+        let params = SamplingParams {
+            logit_bias: vec![(2, 0.2), (2, 0.2)],
+            ..Default::default()
+        };
+        // 0.0 + 0.4 = 0.4 beats 0.3; one entry alone (0.2) would not.
+        assert_eq!(
+            sample_with_params(&L, &params, &[], &mut 0).unwrap().token,
+            2
+        );
+        let once = SamplingParams {
+            logit_bias: vec![(2, 0.2)],
+            ..Default::default()
+        };
+        assert_eq!(sample_with_params(&L, &once, &[], &mut 0).unwrap().token, 3);
+        assert_eq!(
+            draws(&p(), &[], 100),
+            draws(
+                &SamplingParams {
+                    logit_bias: vec![],
+                    ..p()
+                },
+                &[],
+                100
+            )
+        );
+    }
+
+    #[test]
+    fn a_bias_outside_the_vocabulary_or_not_finite_is_an_error_not_a_panic() {
+        let bad = |bias: Vec<(u32, f32)>| {
+            let params = SamplingParams {
+                logit_bias: bias,
+                ..Default::default()
+            };
+            sample_with_params(&L, &params, &[], &mut 0)
+                .unwrap_err()
+                .to_string()
+        };
+        assert!(
+            bad(vec![(5, 1.0)]).contains("logit_bias token 5"),
+            "{}",
+            bad(vec![(5, 1.0)])
+        );
+        assert!(bad(vec![(0, f32::NAN)]).contains("logit_bias"));
+        assert!(bad(vec![(0, f32::INFINITY)]).contains("logit_bias"));
+        let ok = SamplingParams {
+            logit_bias: vec![(4, 1.0)],
+            ..Default::default()
+        };
+        assert!(
+            sample_with_params(&L, &ok, &[], &mut 0).is_ok(),
+            "control: id 4 is in range"
+        );
+    }
+
+    #[test]
+    fn the_bias_is_added_after_the_penalties_so_it_wins_over_them() {
+        // Token 3 drops to 0.3/3 = 0.1, below token 1 (0.2); +0.2 after gives 0.3 and it wins again.
+        // Added before the penalty it would be (0.3+0.2)/3 = 0.167 and lose, so order is pinned.
+        let params = SamplingParams {
+            repetition_penalty: 3.0,
+            logit_bias: vec![(3, 0.2)],
+            ..Default::default()
+        };
+        assert_eq!(
+            sample_with_params(&L, &params, &[3], &mut 0).unwrap().token,
+            3
+        );
+        let no_bias = SamplingParams {
+            repetition_penalty: 3.0,
+            ..Default::default()
+        };
+        assert_eq!(
+            sample_with_params(&L, &no_bias, &[3], &mut 0)
+                .unwrap()
+                .token,
+            1,
+            "control"
+        );
     }
 
     #[test]
