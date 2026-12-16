@@ -6212,9 +6212,12 @@ mod tests {
         }
     }
 
+    // Compiled only under `--features cuda` (the device-tests job builds it and runs it on the
+    // self-hosted GPU runner), so a missing device is a loud failure, never a silent pass.
+    #[cfg(feature = "cuda")]
     #[test]
-    #[ignore = "live-GPU: RTX 4070, run locally after CUDA build; one live suite at a time"]
     fn t5_gpu_batched_flash_equals_serial_bf16() {
+        fuel_test_support::require_gpu_run_lock();
         // Same structure as t5_cpu, but Device::cuda(0) + DType::BF16 so the
         // optimizer offers the flash_decoding batch arm. bf16 weights required
         // (mirror lazy.rs generate_tests::make_tiny_weights_bf16).
