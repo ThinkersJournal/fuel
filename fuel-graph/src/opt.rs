@@ -5212,6 +5212,77 @@ mod tests {
         assert_eq!(g.node(new_root).inputs, vec![x.id()]);
     }
 
+    /// A node the caller pinned to a device stays pinned once a fusion rule replaces it
+    /// (row 181: a layer's ops are pinned to that layer's GPU). The unpinned run is the control:
+    /// it proves the carry reads the ROOT's hint rather than inventing one.
+    #[test]
+    fn a_fusion_rule_carries_the_roots_placement_to_the_fused_node() {
+        let cuda = DeviceLocation::Cuda { gpu_id: 1 };
+        let run = |pin: Option<DeviceLocation>| {
+            let x = NodeHandle::from_f32(vec![1.0_f32; 6], Shape::from_dims(&[2, 3]), cpu_dev())
+                .unwrap();
+            let m = x.reduce_max_to(Shape::from_dims(&[2, 1]));
+            let mb = m.broadcast_to(Shape::from_dims(&[2, 3]));
+            let e = x.sub(&mb).exp();
+            let d = e.reduce_sum_to(Shape::from_dims(&[2, 1]));
+            let out = e.div(&d.broadcast_to(Shape::from_dims(&[2, 3])));
+            let graph = out.graph().clone();
+            if let Some(d) = pin {
+                graph.write().unwrap().set_placement(out.id(), d);
+            }
+            let registry = RuleRegistry::new().with_rule(Box::new(FusionRule::from_entry(
+                &crate::registry::softmax_last_dim::entry(),
+            )));
+            let root = registry.optimize_to_fixpoint(&graph, &[out.id()])[0];
+            let g = graph.read().unwrap();
+            assert!(
+                matches!(g.node(root).op, Op::Fused(fid, _) if fid == FusedOps::SOFTMAX_LAST_DIM),
+                "the softmax region must have fused"
+            );
+            g.placement(root)
+        };
+        assert_eq!(run(None), None, "control: an unpinned root fuses unpinned");
+        assert_eq!(run(Some(cuda)), Some(cuda));
+    }
+
+    /// Same obligation for `fuse_linear`, which builds its replacement by hand.
+    #[test]
+    fn fuse_linear_carries_the_adds_placement_to_the_fused_node() {
+        let cuda = DeviceLocation::Cuda { gpu_id: 1 };
+        let run = |pin: Option<DeviceLocation>| {
+            let a = NodeHandle::from_f32(
+                vec![1.0_f32, 2.0, 3.0, 4.0, 5.0, 6.0],
+                Shape::from_dims(&[2, 3]),
+                cpu_dev(),
+            )
+            .unwrap();
+            let b = a
+                .const_f32_like(vec![0.5_f32; 12], Shape::from_dims(&[3, 4]))
+                .unwrap();
+            let bias = a
+                .const_f32_like(vec![0.5_f32, -0.5, 1.0, -1.0], Shape::from_dims(&[4]))
+                .unwrap();
+            let out = a
+                .matmul(&b)
+                .add(&bias.broadcast_to(Shape::from_dims(&[2, 4])));
+            if let Some(d) = pin {
+                out.graph().write().unwrap().set_placement(out.id(), d);
+            }
+            assert_eq!(fuse_linear(out.graph(), &[out.id()]), 1);
+            let g = out.graph().read().unwrap();
+            let fused: Vec<NodeId> = (0..g.len())
+                .map(NodeId)
+                .filter(
+                    |&i| matches!(g.node(i).op, Op::Fused(fid, _) if fid == FusedOps::FUSED_LINEAR),
+                )
+                .collect();
+            assert_eq!(fused.len(), 1);
+            g.placement(fused[0])
+        };
+        assert_eq!(run(None), None, "control: an unpinned Add fuses unpinned");
+        assert_eq!(run(Some(cuda)), Some(cuda));
+    }
+
     /// Lower then fuse to fixpoint: a graph with one `Op::SoftmaxLastDim`
     /// returns to a graph that's structurally identical to the input
     /// (modulo a re-canonicalized root NodeId — the original
