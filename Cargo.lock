@@ -38,6 +38,7 @@ checksum = "df3ca8d1551af9c10613a1d38022524dc2ea76206f87b36e9d273bbe8e3e8d05"
 dependencies = [
  "cfg-if",
  "const-random",
+ "getrandom 0.3.4",
  "getrandom 0.4.4",
  "once_cell",
  "serde",
@@ -5822,7 +5823,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "32497e9a4c7b38532efcdebeef879707aa9f794296a4f0244f6f69e9bc8574bd"
 dependencies = [
  "fastrand",
- "getrandom 0.4.4",
+ "getrandom 0.3.4",
  "once_cell",
  "rustix",
  "windows-sys 0.61.2",
@@ -6459,9 +6460,9 @@ dependencies = [
 
 [[package]]
 name = "vulkane"
-version = "0.44.0"
+version = "0.44.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "bdaf1182a7f5a2a97d7a4177148453ec89ea53a401cb97ab354a1f27552188b4"
+checksum = "671659c7f3f38bf4567918ddac2a0f8b76491e21fffef1680561ba9d76946d7b"
 dependencies = [
  "libloading 0.9.1",
  "ureq",

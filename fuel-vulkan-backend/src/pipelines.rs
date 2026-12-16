@@ -7,7 +7,7 @@ use std::sync::OnceLock;
 use vulkane::safe::*;
 
 use crate::OptionalFeatureSupport;
-use crate::spirv_caps::{KernelUnavailable, required_features};
+use crate::spirv_caps::{KernelUnavailable, unavailable_reason};
 
 /// Shader-registry contents, lazily materialized as `&'static
 /// [ShaderSource]` so it satisfies `ShaderRegistry::with_embedded`'s
@@ -26,8 +26,9 @@ fn embedded_shader_sources() -> &'static [ShaderSource] {
 }
 
 /// Loads shader modules, skipping any that need an optional device feature the device
-/// lacks. The check reads the module's own `OpCapability` words, so no hand-kept table
-/// can drift; a skipped kernel is recorded in `unavailable`.
+/// lacks, or more shared memory than the device's `maxComputeSharedMemorySize`. The check
+/// reads the module's own `OpCapability` words and `Workgroup` variables, so no hand-kept
+/// table can drift; a skipped kernel is recorded in `unavailable`.
 struct Gate<'a> {
     registry: &'a ShaderRegistry,
     device: &'a Device,
@@ -38,11 +39,8 @@ struct Gate<'a> {
 impl Gate<'_> {
     fn module(&mut self, name: &'static str) -> Result<Option<ShaderModule>> {
         let bytes = self.registry.load(name)?;
-        if let Some(missing_feature) = self.support.first_missing(&required_features(&bytes)) {
-            self.unavailable.push(KernelUnavailable {
-                kernel: name,
-                missing_feature,
-            });
+        if let Some(reason) = unavailable_reason(self.support, name, &bytes) {
+            self.unavailable.push(reason);
             return Ok(None);
         }
         Ok(Some(ShaderModule::from_spirv_bytes(self.device, &bytes)?))
@@ -351,7 +349,7 @@ pipelines! {
     matmul_small_bf16_bf16_bf16_pipeline, matmul_small_bf16_bf16_bf16_layout, MATMUL_SMALL_BF16_BF16_BF16, layout_3s1u, gated;
     matmul_small_f16_f16_f32_pipeline, matmul_small_f16_f16_f32_layout, MATMUL_SMALL_F16_F16_F32, layout_3s1u, required;
     matmul_small_f16_f16_f16_pipeline, matmul_small_f16_f16_f16_layout, MATMUL_SMALL_F16_F16_F16, layout_3s1u, required;
-    flash_attn_f32_pipeline, flash_attn_f32_layout, FLASH_ATTN_F32, layout_5s1u, required;
+    flash_attn_f32_pipeline, flash_attn_f32_layout, FLASH_ATTN_F32, layout_5s1u, gated;
     flash_attn_split_f32_pipeline, flash_attn_split_f32_layout, FLASH_ATTN_SPLIT_F32, layout_5s1u, required;
     flash_attn_combine_f32_pipeline, flash_attn_combine_f32_layout, FLASH_ATTN_COMBINE_F32, layout_2s1u, required;
     flash_attn_split_bf16_pipeline, flash_attn_split_bf16_layout, FLASH_ATTN_SPLIT_BF16, layout_5s1u, gated;
@@ -359,10 +357,10 @@ pipelines! {
     flash_attn_split_f16_pipeline, flash_attn_split_f16_layout, FLASH_ATTN_SPLIT_F16, layout_5s1u, required;
     flash_attn_combine_f16_pipeline, flash_attn_combine_f16_layout, FLASH_ATTN_COMBINE_F16, layout_2s1u, required;
     flash_attn_bf16_pipeline, flash_attn_bf16_layout, FLASH_ATTN_BF16, layout_5s1u, gated;
-    flash_attn_f16_pipeline, flash_attn_f16_layout, FLASH_ATTN_F16, layout_5s1u, required;
-    flash_attn_backward_q_f32_pipeline, flash_attn_backward_q_f32_layout, FLASH_ATTN_BACKWARD_Q_F32, layout_6s1u, required;
-    flash_attn_backward_k_f32_pipeline, flash_attn_backward_k_f32_layout, FLASH_ATTN_BACKWARD_K_F32, layout_6s1u, required;
-    flash_attn_backward_v_f32_pipeline, flash_attn_backward_v_f32_layout, FLASH_ATTN_BACKWARD_V_F32, layout_6s1u, required;
+    flash_attn_f16_pipeline, flash_attn_f16_layout, FLASH_ATTN_F16, layout_5s1u, gated;
+    flash_attn_backward_q_f32_pipeline, flash_attn_backward_q_f32_layout, FLASH_ATTN_BACKWARD_Q_F32, layout_6s1u, gated;
+    flash_attn_backward_k_f32_pipeline, flash_attn_backward_k_f32_layout, FLASH_ATTN_BACKWARD_K_F32, layout_6s1u, gated;
+    flash_attn_backward_v_f32_pipeline, flash_attn_backward_v_f32_layout, FLASH_ATTN_BACKWARD_V_F32, layout_6s1u, gated;
     matmul_coop_f16_f16_f16_pipeline, matmul_coop_f16_f16_f16_layout, MATMUL_COOP_F16_F16_F16, layout_3s1u, coop;
     softmax_pipeline, softmax_layout, SOFTMAX, layout_2s1u, required;
     softmax_f16_pipeline, softmax_f16_layout, SOFTMAX_F16, layout_2s1u, gated;
@@ -427,7 +425,7 @@ pipelines! {
     concat_along_dim_f64_pipeline, concat_along_dim_f64_layout, CONCAT_ALONG_DIM_F64, layout_3s1u, required;
     conv2d_im2col_pipeline, conv2d_im2col_layout, CONV2D_IM2COL, layout_2s1u, required;
     conv2d_im2col_bf16_pipeline, conv2d_im2col_bf16_layout, CONV2D_IM2COL_BF16, layout_2s1u, gated;
-    flash_attention_pipeline, flash_attention_layout, FLASH_ATTENTION, layout_5s1u, required;
+    flash_attention_pipeline, flash_attention_layout, FLASH_ATTENTION, layout_5s1u, gated;
     dequant_q4_0_pipeline, dequant_q4_0_layout, DEQUANT_Q4_0, layout_2s1u, gated;
     dequant_q8_0_pipeline, dequant_q8_0_layout, DEQUANT_Q8_0, layout_2s1u, gated;
     dequant_q4_km_pipeline, dequant_q4_km_layout, DEQUANT_Q4_KM, layout_2s1u, gated;
@@ -538,6 +536,7 @@ impl Pipelines {
                 .unwrap_or(KernelUnavailable {
                     kernel,
                     missing_feature: "VK_KHR_cooperative_matrix 16x16x16 f16 tile",
+                    shared_memory: None,
                 })
         })
     }
