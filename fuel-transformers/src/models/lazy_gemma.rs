@@ -203,7 +203,9 @@ impl GemmaModel {
         let weights = &self.weights;
         let seq = tokens.len();
         let _batch = 1;
-        assert!(seq > 0, "GemmaModel::forward: tokens must be non-empty");
+        if seq == 0 {
+            fuel_ir::bail!("GemmaModel::forward: tokens must be non-empty");
+        }
         // GAP-281: a typed decline, not a panic. The relation is a CONFIG
         // property a real checkpoint can violate, so it is an error to return,
         // not an invariant to assert.
@@ -285,10 +287,9 @@ impl GemmaModel {
         let weights = &self.weights;
         let seq = tokens.len();
         let _batch = 1;
-        assert!(
-            seq > 0,
-            "GemmaModel::forward_hidden: tokens must be non-empty"
-        );
+        if seq == 0 {
+            fuel_ir::bail!("GemmaModel::forward_hidden: tokens must be non-empty");
+        }
 
         let h_raw = Tensor::embed_tokens(
             weights.token_embedding.clone(),
@@ -940,5 +941,35 @@ mod tests {
             msg.contains("num_key_value_heads"),
             "the decline must name the relation it rejected, got: {msg}"
         );
+    }
+
+    /// GAP-308: an empty prompt is a typed `Err`, not a panic.
+    #[test]
+    fn an_empty_prompt_is_an_error_not_a_panic() {
+        let cfg = GemmaConfig {
+            vocab_size: 32,
+            hidden_size: 16,
+            intermediate_size: 32,
+            num_hidden_layers: 2,
+            num_attention_heads: 4,
+            num_key_value_heads: 2,
+            head_dim: 4,
+            rms_norm_eps: 1e-6,
+            rope_theta: 10_000.0,
+            max_position_embeddings: 64,
+            attention_bias: false,
+            hidden_activation: GemmaActivation::GeluPytorchTanh,
+        };
+        let model = GemmaModel {
+            weights: tiny_weights(&cfg),
+            config: cfg,
+        };
+        let msg = model.forward(&[], 0).expect_err("must decline").to_string();
+        assert!(msg.contains("non-empty"), "{msg}");
+        let msg = model
+            .forward_hidden(&[], 0)
+            .expect_err("must decline")
+            .to_string();
+        assert!(msg.contains("non-empty"), "{msg}");
     }
 }

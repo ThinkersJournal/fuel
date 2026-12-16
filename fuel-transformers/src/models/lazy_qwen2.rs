@@ -307,7 +307,9 @@ impl Qwen2Model {
         let weights = &self.weights;
         let seq = tokens.len();
         let _batch = 1;
-        assert!(seq > 0, "Qwen2Model: tokens must be non-empty");
+        if seq == 0 {
+            fuel_ir::bail!("Qwen2Model: tokens must be non-empty");
+        }
 
         let h = Tensor::embed_tokens(
             weights.token_embedding.clone(),
@@ -1982,5 +1984,31 @@ mod tests {
             msg.contains("num_key_value_heads"),
             "the decline must name the relation it rejected, got: {msg}"
         );
+    }
+
+    /// GAP-308: an empty prompt is a typed `Err`, not a panic.
+    #[test]
+    fn an_empty_prompt_is_an_error_not_a_panic() {
+        let cfg = Qwen2Config {
+            vocab_size: 16,
+            hidden_size: 8,
+            intermediate_size: 16,
+            num_hidden_layers: 1,
+            num_attention_heads: 2,
+            num_key_value_heads: 1,
+            max_position_embeddings: 32,
+            sliding_window: 32,
+            max_window_layers: 0,
+            use_sliding_window: false,
+            rope_theta: 10_000.0,
+            rms_norm_eps: 1e-5,
+            tie_word_embeddings: false,
+        };
+        let model = Qwen2Model {
+            weights: tiny_weights(&cfg),
+            config: cfg,
+        };
+        let msg = model.forward(&[], 0).expect_err("must decline").to_string();
+        assert!(msg.contains("non-empty"), "{msg}");
     }
 }

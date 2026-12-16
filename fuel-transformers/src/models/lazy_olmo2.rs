@@ -197,7 +197,9 @@ impl Olmo2Model {
         let cfg = &self.config;
         let weights = &self.weights;
         let seq = tokens.len();
-        assert!(seq > 0);
+        if seq == 0 {
+            fuel_ir::bail!("token sequence must be non-empty");
+        }
 
         let h = Tensor::embed_tokens(
             weights.token_embedding.clone(),
@@ -790,5 +792,29 @@ mod tests {
             max_diff < 1e-5,
             "OLMo2 forward_hidden vs forward_hidden_embeds must agree (max diff {max_diff})"
         );
+    }
+
+    /// GAP-308: an empty prompt is a typed `Err`, not a panic.
+    #[test]
+    fn an_empty_prompt_is_an_error_not_a_panic() {
+        let cfg = Olmo2Config {
+            vocab_size: 32,
+            hidden_size: 16,
+            intermediate_size: 32,
+            num_hidden_layers: 2,
+            num_attention_heads: 4,
+            num_key_value_heads: 4,
+            head_dim: 4,
+            rms_norm_eps: 1e-6,
+            rope_theta: 500_000.0,
+            max_position_embeddings: 64,
+            attention_bias: false,
+        };
+        let model = Olmo2Model {
+            weights: tiny_weights(&cfg),
+            config: cfg,
+        };
+        let msg = model.forward(&[], 0).expect_err("must decline").to_string();
+        assert!(msg.contains("non-empty"), "{msg}");
     }
 }

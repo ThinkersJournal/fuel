@@ -451,7 +451,9 @@ impl LFM2Model {
     fn run_backbone(&self, tokens: &[u32], start_pos: usize) -> Result<Tensor> {
         let cfg = &self.config;
         let seq = tokens.len();
-        assert!(seq > 0, "LFM2Model::forward: tokens must be non-empty");
+        if seq == 0 {
+            fuel_ir::bail!("LFM2Model::forward: tokens must be non-empty");
+        }
 
         let h = Tensor::embed_tokens(
             self.weights.token_embedding.clone(),
@@ -1230,5 +1232,17 @@ mod tests {
         // CONTROL: they agree in the real artifact, so the guard is not simply
         // rejecting everything.
         assert!(LFM2Config::from_hf_json_str(LFM2_HF_CONFIG_JSON).is_ok());
+    }
+
+    /// GAP-308: an empty prompt is a typed `Err`, not a panic.
+    #[test]
+    fn an_empty_prompt_is_an_error_not_a_panic() {
+        let cfg = tiny_cfg();
+        let model = LFM2Model {
+            weights: tiny_weights(&cfg),
+            config: cfg,
+        };
+        let msg = model.forward(&[], 0).expect_err("must decline").to_string();
+        assert!(msg.contains("non-empty"), "{msg}");
     }
 }

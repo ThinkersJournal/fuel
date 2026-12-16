@@ -258,7 +258,9 @@ impl Qwen3MoeModel {
         let cfg = &self.config;
         let weights = &self.weights;
         let seq = tokens.len();
-        assert!(seq > 0);
+        if seq == 0 {
+            fuel_ir::bail!("token sequence must be non-empty");
+        }
 
         let h = Tensor::embed_tokens(
             weights.token_embedding.clone(),
@@ -1477,5 +1479,36 @@ mod tests {
             1,
             "absent width must collapse to one dense variant"
         );
+    }
+
+    /// GAP-308: an empty prompt is a typed `Err`, not a panic.
+    #[test]
+    fn an_empty_prompt_is_an_error_not_a_panic() {
+        let cfg = Qwen3MoeConfig {
+            vocab_size: 24,
+            hidden_size: 8,
+            intermediate_size: 16,
+            num_hidden_layers: 2,
+            num_attention_heads: 4,
+            head_dim: 4,
+            attention_bias: false,
+            num_key_value_heads: 2,
+            max_position_embeddings: 32,
+            sliding_window: None,
+            max_window_layers: 0,
+            use_sliding_window: false,
+            rope_theta: 10_000.0,
+            rms_norm_eps: 1e-5,
+            decoder_sparse_step: 0,
+            moe_intermediate_size: 8,
+            num_experts: 1,
+            num_experts_per_tok: 1,
+        };
+        let model = Qwen3MoeModel {
+            weights: tiny_weights_decoupled_q_dim(&cfg),
+            config: cfg,
+        };
+        let msg = model.forward(&[], 0).expect_err("must decline").to_string();
+        assert!(msg.contains("non-empty"), "{msg}");
     }
 }

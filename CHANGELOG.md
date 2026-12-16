@@ -3,6 +3,10 @@ This documents the main changes to the `fuel` workspace.
 
 > **0.42.0 is not a `main` version.** It is reserved for a seam-only crates.io release (`fuel-kernel-seam-types` and `fuel-kernel-seam` on `unpopped-vocab` ^0.43.2) cut from the branch `seam-vocab-043`. Versions on `main` go 0.41.x, then 0.43.0 (the vocabulary bump); do not stamp 0.42.0 on `main`.
 
+## 0.97.1 — typed errors for an empty encoder input and for batch, sequence and layer-id guards
+
+- An empty input, and a batch, sequence length or layer-id list that does not fit, now return a typed error from the model encoder guards. Only inputs that previously ended in a panic change; valid inputs behave as before.
+
 ## v0.97.0 - 2026-12-15 (PM-allocated; written by pm-assist from the PR body)
 
 - **Breaking** (`fuel-graph`): two bundled scan builders return `Result<NodeHandle, fuel_ir::Error>` instead of `NodeHandle`, and return `Err` for a wrong dtype or shape (GAP-309).

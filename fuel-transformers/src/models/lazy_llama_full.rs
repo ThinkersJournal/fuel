@@ -537,7 +537,9 @@ impl Llama3Model {
         let cfg = &self.inner.config;
         let weights = &self.inner.weights;
         let seq = tokens.len();
-        assert!(seq > 0, "Llama3Model::forward: tokens must be non-empty");
+        if seq == 0 {
+            fuel_ir::bail!("Llama3Model::forward: tokens must be non-empty");
+        }
 
         let embed = Tensor::from_f32(
             weights.token_embedding.clone(),
@@ -1500,5 +1502,18 @@ mod tests {
             msg.contains("head_dim") && msg.contains('7'),
             "the decline must name the operand and its value, got: {msg}"
         );
+    }
+
+    /// GAP-308: an empty prompt is a typed `Err`, not a panic.
+    #[test]
+    fn an_empty_prompt_is_an_error_not_a_panic() {
+        let cfg = scaled_cfg();
+        let inner = LlamaModel {
+            weights: tiny_weights(&cfg),
+            config: cfg,
+        };
+        let model = Llama3Model::new(inner, None, None);
+        let msg = model.forward(&[], 0).expect_err("must decline").to_string();
+        assert!(msg.contains("non-empty"), "{msg}");
     }
 }

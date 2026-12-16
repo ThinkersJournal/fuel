@@ -165,7 +165,9 @@ impl MambaModel {
         let weights = &self.weights;
         let seq = tokens.len();
         let _batch = 1;
-        assert!(seq > 0, "MambaModel::forward: tokens must be non-empty");
+        if seq == 0 {
+            fuel_ir::bail!("MambaModel::forward: tokens must be non-empty");
+        }
         let vocab_padded = cfg.vocab_size();
 
         let mut h = Tensor::embed_tokens(
@@ -462,5 +464,23 @@ mod tests {
         for &v in &hidden.realize_f32() {
             assert!(v.is_finite(), "non-finite hidden: {v}");
         }
+    }
+
+    /// GAP-308: an empty prompt is a typed `Err`, not a panic.
+    #[test]
+    fn an_empty_prompt_is_an_error_not_a_panic() {
+        let cfg = MambaConfig {
+            d_model: 16,
+            n_layer: 2,
+            vocab_size: 24,
+            pad_vocab_size_multiple: 8,
+            rms_norm_eps: 1e-5,
+        };
+        let model = MambaModel {
+            weights: tiny_weights(&cfg),
+            config: cfg,
+        };
+        let msg = model.forward(&[]).expect_err("must decline").to_string();
+        assert!(msg.contains("non-empty"), "{msg}");
     }
 }

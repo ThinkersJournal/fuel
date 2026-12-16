@@ -159,7 +159,9 @@ impl Mamba2Model {
         let weights = &self.weights;
         let seq = tokens.len();
         let _batch = 1;
-        assert!(seq > 0, "Mamba2Model::forward: tokens must be non-empty");
+        if seq == 0 {
+            fuel_ir::bail!("Mamba2Model::forward: tokens must be non-empty");
+        }
         // GAP-308 (CONFIG_FIELD): a caller-supplied sequence length not aligned to
         // chunk_size is input to reject, not an invariant to assert.
         if !seq.is_multiple_of(cfg.chunk_size) {
@@ -583,5 +585,28 @@ mod tests {
             msg.contains("n_heads") && msg.contains("ngroups"),
             "the decline must name both operands, got: {msg}"
         );
+    }
+
+    /// GAP-308: an empty prompt is a typed `Err`, not a panic.
+    #[test]
+    fn an_empty_prompt_is_an_error_not_a_panic() {
+        let cfg = Mamba2Config {
+            d_model: 16,
+            n_layer: 2,
+            vocab_size: 32,
+            d_state: 8,
+            expand: 2,
+            head_dim: 4,
+            ngroups: 1,
+            pad_vocab_size_multiple: 8,
+            chunk_size: 4,
+            rms_norm_eps: 1e-5,
+        };
+        let model = Mamba2Model {
+            weights: tiny_weights(&cfg),
+            config: cfg,
+        };
+        let msg = model.forward(&[]).expect_err("must decline").to_string();
+        assert!(msg.contains("non-empty"), "{msg}");
     }
 }
