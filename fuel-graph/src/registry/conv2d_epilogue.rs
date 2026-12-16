@@ -229,9 +229,9 @@ fn is_conv(graph: &Graph, id: NodeId) -> bool {
 /// The most elementwise nodes an epilogue region may hold. [`extract_epilogue`] reads a region
 /// by recursion, once per elementwise node, and the pathfinder calls it on EVERY node of the
 /// graph, so an unbounded read walks a long elementwise chain (no conv in it at all) to its
-/// bottom from each node: a stack overflow on a 2 MiB thread at a few hundred stages, and a
-/// quadratic walk before that. A region over the bound is declined (the graph keeps its
-/// unfused ops); no model's conv epilogue is anywhere near it.
+/// bottom from each node, which costs depth and quadratic time. The bound caps both. A region
+/// over the bound is declined (the graph keeps its unfused ops); no model's conv epilogue is
+/// anywhere near it.
 pub const MAX_EPILOGUE_NODES: usize = 64;
 
 /// Read the elementwise region rooted at `root` that consumes exactly one `CONV2D`
@@ -430,7 +430,7 @@ mod tests {
             .spawn(move || extract_epilogue(&graph.read().unwrap(), id).is_some())
             .unwrap()
             .join()
-            .expect("a 4096-node chain overflowed a 512 KiB stack");
+            .expect("a 4096-node chain must be declined on a 512 KiB stack");
         assert!(
             !done,
             "a 4096-node region is past the bound and must be declined"
