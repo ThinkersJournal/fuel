@@ -9,7 +9,7 @@
 //!
 //! ```text
 //! pwsh scripts/gpu-run.ps1 -Project fuel -- cargo test -p fuel-tensor --features cuda \
-//!   --test cuda_pool_retention_live -- --ignored --nocapture --test-threads=1
+//!   --test cuda_pool_retention_live -- --nocapture --test-threads=1
 //! ```
 #![cfg(feature = "cuda")]
 
@@ -41,8 +41,8 @@ fn chain(len: usize, loc: DeviceLocation) -> Tensor {
 }
 
 #[test]
-#[ignore = "requires a live CUDA device"]
 fn the_pool_keeps_what_a_realize_freed() {
+    fuel_test_support::require_gpu_run_lock();
     let cuda = CudaDevice::new(0).expect("a CUDA device");
     let device = baracuda_driver::Device::get(0).unwrap();
     let pool = baracuda_driver::mempool::default_pool(cuda.context_ref(), &device).unwrap();
