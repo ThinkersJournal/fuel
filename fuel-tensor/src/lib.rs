@@ -55,6 +55,7 @@ pub mod factories;
 pub mod inference_context;
 pub mod judge;
 pub mod kv_block_pool_device;
+pub mod layer_devices;
 pub mod lazy;
 pub mod lazy_latent_cache;
 pub mod metal_backend;
