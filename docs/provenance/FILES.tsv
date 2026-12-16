@@ -1438,9 +1438,11 @@ fuel-tensor/tests/cuda_composed_bisect.rs	own		no lineage; 0 of 87 lines verbati
 fuel-tensor/tests/cuda_host_staged_const_live.rs	own		no lineage; 0 of 28 lines verbatim in candle (0%)
 fuel-tensor/tests/cuda_multidevice_realize_live.rs	own		no lineage; 0 of 103 lines verbatim in candle (0%)
 fuel-tensor/tests/cuda_oob_index_read_live.rs	own		no lineage; 0 of 33 lines verbatim in candle (0%)
+fuel-tensor/tests/cuda_pool_retention_live.rs	own		no lineage; 0 of 48 lines verbatim in candle (0%)
 fuel-tensor/tests/cuda_two_device_instances_live.rs	own		no lineage; 1 of 71 lines verbatim in candle (1%)
 fuel-tensor/tests/cuda_vulkan_multidevice_realize_live.rs	own		no lineage; 0 of 156 lines verbatim in candle (0%)
 fuel-tensor/tests/cuda_vulkan_overlap_bench_live.rs	own		no lineage; 0 of 544 lines verbatim in candle (0%)
+fuel-tensor/tests/deep_chain_realize.rs	own		no lineage; 0 of 21 lines verbatim in candle (0%)
 fuel-tensor/tests/epilogue_activation_recipes.rs	own		no lineage; 1 of 273 lines verbatim in candle (0%)
 fuel-tensor/tests/fixture_capture_roundtrip.rs	own		no lineage; 0 of 133 lines verbatim in candle (0%)
 fuel-tensor/tests/fixtures/bnb_double_quant/LICENSE-Qwen3-0.6B-Apache-2.0.txt	candle	LICENSE-APACHE	rename/copy 99%; 99% of 164 lines verbatim

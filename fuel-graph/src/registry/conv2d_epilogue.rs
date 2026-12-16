@@ -226,6 +226,14 @@ fn is_conv(graph: &Graph, id: NodeId) -> bool {
     )
 }
 
+/// The most elementwise nodes an epilogue region may hold. [`extract_epilogue`] reads a region
+/// by recursion, once per elementwise node, and the pathfinder calls it on EVERY node of the
+/// graph, so an unbounded read walks a long elementwise chain (no conv in it at all) to its
+/// bottom from each node, which costs depth and quadratic time. The bound caps both. A region
+/// over the bound is declined (the graph keeps its unfused ops); no model's conv epilogue is
+/// anywhere near it.
+pub const MAX_EPILOGUE_NODES: usize = 64;
+
 /// Read the elementwise region rooted at `root` that consumes exactly one `CONV2D`
 /// node. `None` when there is no conv under `root`, no elementwise op between them, or
 /// the conv's output is also consumed OUTSIDE the region (fusing would compute it twice).
@@ -238,7 +246,8 @@ pub fn extract_epilogue(graph: &Graph, root: NodeId) -> Option<Extracted> {
         in_region: HashMap<NodeId, usize>, // region node -> references made to it
         conv_refs: usize,
         elementwise: usize,
-        mixed: bool, // a second, different conv was reached
+        mixed: bool,   // a second, different conv was reached
+        too_big: bool, // the region passed MAX_EPILOGUE_NODES
     }
     impl Walk<'_> {
         fn visit(&mut self, id: NodeId) -> PatternNode {
@@ -253,6 +262,11 @@ pub fn extract_epilogue(graph: &Graph, root: NodeId) -> Option<Extracted> {
             }
             let node = self.graph.node(id);
             if let Some(tag) = epilogue_tag(&node.op) {
+                if self.elementwise >= MAX_EPILOGUE_NODES {
+                    // Stop descending: the region is declined, and the recursion stays bounded.
+                    self.too_big = true;
+                    return PatternNode::Bind { index: 0 };
+                }
                 self.elementwise += 1;
                 *self.in_region.entry(id).or_insert(0) += 1;
                 // Pre-order: this node's open scalar slots come before its children's.
@@ -288,8 +302,12 @@ pub fn extract_epilogue(graph: &Graph, root: NodeId) -> Option<Extracted> {
         conv_refs: 0,
         elementwise: 0,
         mixed: false,
+        too_big: false,
     };
     let recipe = w.visit(root);
+    if w.too_big {
+        return None;
+    }
     let conv = w.conv?;
     if w.mixed || w.elementwise == 0 || w.extras.len() >= usize::from(u8::MAX) {
         return None;
@@ -374,6 +392,49 @@ mod tests {
     }
     fn bind(i: u8) -> PatternNode {
         PatternNode::Bind { index: i }
+    }
+
+    /// A chain of `n` relus over the conv output.
+    fn relu_chain(n: usize) -> (Arc<RwLock<Graph>>, NodeHandle) {
+        let (graph, conv) = conv_graph();
+        let mut x = conv;
+        for _ in 0..n {
+            x = x.relu();
+        }
+        (graph, x)
+    }
+
+    /// A region at the bound is read (control); one node past it is declined; and a long chain
+    /// with NO conv under it is declined without walking to the bottom of the chain.
+    #[test]
+    fn a_region_past_the_node_bound_is_declined() {
+        let (graph, at) = relu_chain(MAX_EPILOGUE_NODES);
+        assert!(
+            extract_epilogue(&graph.read().unwrap(), at.id()).is_some(),
+            "control: a region of exactly the bound is read"
+        );
+        let (graph, over) = relu_chain(MAX_EPILOGUE_NODES + 1);
+        assert!(extract_epilogue(&graph.read().unwrap(), over.id()).is_none());
+
+        let (graph, _conv) = conv_graph();
+        let mut x = {
+            let g = graph.read().unwrap();
+            NodeHandle::from_existing(Arc::clone(&graph), NodeId(g.len() - 1))
+        };
+        for _ in 0..4096 {
+            x = x.relu();
+        }
+        let id = x.id();
+        let done = std::thread::Builder::new()
+            .stack_size(512 * 1024)
+            .spawn(move || extract_epilogue(&graph.read().unwrap(), id).is_some())
+            .unwrap()
+            .join()
+            .expect("a 4096-node chain must be declined on a 512 KiB stack");
+        assert!(
+            !done,
+            "a 4096-node region is past the bound and must be declined"
+        );
     }
 
     #[test]
