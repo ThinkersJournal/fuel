@@ -1619,6 +1619,86 @@ impl LlamaModel {
         self.forward_paged_prefill_inv_freq(tokens, pool, session, None)
     }
 
+    /// [`Self::forward_paged_prefill_inv_freq`] that also scores the run: returns
+    /// `(logprobs, last_logits)`. `logprobs[j]` is the log-probability the model gave the token
+    /// that follows `tokens[j]`, which is `tokens[j + 1]` for `j + 1 < tokens.len()` and `next` for
+    /// the last position. With `next == None` the last position has no successor and `logprobs`
+    /// holds `tokens.len() - 1` entries; otherwise `tokens.len()`. `last_logits` is the same
+    /// `[vocab_size]` row [`Self::forward_paged_prefill_inv_freq`] returns.
+    ///
+    /// The log-softmax and the pick of the chosen token run in the graph, so one `f32` per
+    /// position leaves the device, not `vocab_size` per position.
+    pub fn forward_paged_prefill_scored_inv_freq(
+        &self,
+        tokens: &[u32],
+        next: Option<u32>,
+        pool: &mut fuel_tensor::kv_block_pool_device::DeviceKvPool,
+        session: fuel_kv_pool::SessionHandle,
+        rope_inv_freq: Option<&[f64]>,
+    ) -> fuel_ir::error::Result<(Vec<f32>, Vec<f32>)> {
+        const WHO: &str = "forward_paged_prefill_scored";
+        let fail = |what: String| fuel_ir::Error::Msg(format!("{WHO}: {what}")).bt();
+        self.check_paged_rope(WHO, rope_inv_freq)?;
+        self.check_paged_pool(WHO, pool)?;
+        let n = tokens.len();
+        if n == 0 {
+            return Err(fail("no tokens".to_string()));
+        }
+        let cfg = &self.config;
+        let run = pool.reserve_run(WHO, session, n)?;
+        let (h, cache, dev) = self.paged_rows_hidden(
+            tokens,
+            &run.positions,
+            &run.writes,
+            &run.pt.last_row(),
+            pool,
+            rope_inv_freq,
+        )?;
+        let h_norm =
+            apply_affine_rms_norm(&h, &self.weights.final_norm_gain, cfg.dim, cfg.norm_eps);
+        let logits = self
+            .weights
+            .output
+            .apply_linear(&h_norm, cfg.dim, cfg.vocab_size)?
+            .to_dtype(DType::F32)?; // [n, 1, vocab]
+        let mut targets: Vec<u32> = tokens[1..].to_vec();
+        targets.push(next.unwrap_or(0));
+        let idx = h.const_u32_like(targets, Shape::from_dims(&[n, 1, 1]))?;
+        let chosen = logits
+            .log_softmax_last_dim()?
+            .gather(2, &idx)?
+            .reshape(Shape::from_dims(&[n]))?;
+        let last = logits
+            .slice(0, n - 1, 1)?
+            .reshape(Shape::from_dims(&[cfg.vocab_size]))?;
+        let out = chosen.concat(&last, 0)?;
+        let cache = fuel_tensor::inference_context::seed_resident_weights(
+            &dev,
+            out.graph_tensor().graph(),
+            cache,
+        )?;
+        let flat = fuel_tensor::pipelined_bridge::realize_one_as_with_initial::<f32>(
+            out.graph_tensor().graph(),
+            out.graph_tensor().id(),
+            &dev,
+            cache,
+        )?;
+        let (scores, last_logits) = flat.split_at(n);
+        let kept = if next.is_some() { n } else { n - 1 };
+        Ok((scores[..kept].to_vec(), last_logits.to_vec()))
+    }
+
+    /// [`Self::forward_paged_prefill_scored_inv_freq`] with default (unscaled) RoPE.
+    pub fn forward_paged_prefill_scored(
+        &self,
+        tokens: &[u32],
+        next: Option<u32>,
+        pool: &mut fuel_tensor::kv_block_pool_device::DeviceKvPool,
+        session: fuel_kv_pool::SessionHandle,
+    ) -> fuel_ir::error::Result<(Vec<f32>, Vec<f32>)> {
+        self.forward_paged_prefill_scored_inv_freq(tokens, next, pool, session, None)
+    }
+
     /// The pool's dtype and layer count must fit this model.
     fn check_paged_pool(
         &self,
@@ -1768,12 +1848,10 @@ impl LlamaModel {
         self.realize_paged_rows(tokens, &positions, &writes, &pt, pool, rope_inv_freq, 0)
     }
 
-    /// Build and realize one paged forward of `tokens.len()` batch rows, one new
-    /// token per row: row `i` sits at `positions[i]`, writes its K/V to
-    /// `writes[i]` and attends through row `i` of `pt`. The caller has already
-    /// advanced the pool. Returns the logits of rows `first_row..`.
+    /// The hidden states `[K, 1, dim]` after every layer of one paged forward of `tokens.len()`
+    /// batch rows (see [`Self::realize_paged_rows`]), with the pool buffers staged in the cache.
     #[allow(clippy::too_many_arguments)]
-    fn realize_paged_rows(
+    fn paged_rows_hidden(
         &self,
         tokens: &[u32],
         positions: &[usize],
@@ -1781,8 +1859,7 @@ impl LlamaModel {
         pt: &fuel_tensor::kv_block_pool_device::PageTableHost,
         pool: &fuel_tensor::kv_block_pool_device::DeviceKvPool,
         rope_inv_freq: Option<&[f64]>,
-        first_row: usize,
-    ) -> fuel_ir::error::Result<Vec<Vec<f32>>> {
+    ) -> fuel_ir::error::Result<(Tensor, fuel_dispatch::pipelined::StorageCache, Device)> {
         let cfg = &self.config;
         let weights = &self.weights;
         let k = tokens.len();
@@ -1846,6 +1923,29 @@ impl LlamaModel {
             )?;
         }
 
+        Ok((h, cache, dev))
+    }
+
+    /// Build and realize one paged forward of `tokens.len()` batch rows, one new
+    /// token per row: row `i` sits at `positions[i]`, writes its K/V to
+    /// `writes[i]` and attends through row `i` of `pt`. The caller has already
+    /// advanced the pool. Returns the logits of rows `first_row..`.
+    #[allow(clippy::too_many_arguments)]
+    fn realize_paged_rows(
+        &self,
+        tokens: &[u32],
+        positions: &[usize],
+        writes: &[(fuel_kv_pool::PhysBlockId, usize)],
+        pt: &fuel_tensor::kv_block_pool_device::PageTableHost,
+        pool: &fuel_tensor::kv_block_pool_device::DeviceKvPool,
+        rope_inv_freq: Option<&[f64]>,
+        first_row: usize,
+    ) -> fuel_ir::error::Result<Vec<Vec<f32>>> {
+        let cfg = &self.config;
+        let weights = &self.weights;
+        let k = tokens.len();
+        let (mut h, cache, dev) =
+            self.paged_rows_hidden(tokens, positions, writes, pt, pool, rope_inv_freq)?;
         // Only the rows asked for go through the output head.
         let rows = k - first_row;
         if first_row > 0 {
