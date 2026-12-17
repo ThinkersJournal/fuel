@@ -247,6 +247,23 @@ pub trait PagedDecodeModel: DecodeModel {
     ) -> Option<fuel::Result<Vec<f32>>> {
         None
     }
+
+    /// [`forward_paged_prefill`](Self::forward_paged_prefill) that also scores the run: on
+    /// `Some(Ok((logprobs, last_logits)))`, `logprobs[j]` is the log-probability the model gave the
+    /// token after `tokens[j]` (`tokens[j + 1]`, or `next` for the last position); with
+    /// `next == None` the last position has no successor and `logprobs` is one shorter.
+    /// `last_logits` is what [`forward_paged_prefill`](Self::forward_paged_prefill) returns. The
+    /// scoring runs on the device, so one `f32` per position leaves it. `None` (the default) means
+    /// the model has no scored prefill; it must then have left `pool` untouched.
+    fn forward_paged_prefill_scored(
+        &self,
+        _tokens: &[u32],
+        _next: Option<u32>,
+        _pool: &mut DeviceKvPool,
+        _session: SessionHandle,
+    ) -> Option<fuel::Result<(Vec<f32>, Vec<f32>)>> {
+        None
+    }
 }
 
 impl DecodeModel for LlamaModel {
@@ -452,6 +469,17 @@ impl PagedDecodeModel for LlamaModel {
             self, tokens, pool, session,
         ))
     }
+    fn forward_paged_prefill_scored(
+        &self,
+        tokens: &[u32],
+        next: Option<u32>,
+        pool: &mut DeviceKvPool,
+        session: SessionHandle,
+    ) -> Option<fuel::Result<(Vec<f32>, Vec<f32>)>> {
+        Some(LlamaModel::forward_paged_prefill_scored(
+            self, tokens, next, pool, session,
+        ))
+    }
     fn forward_paged_step(
         &self,
         token: u32,
@@ -505,6 +533,19 @@ impl PagedDecodeModel for fuel::lazy_llama_full::Llama3Model {
             self, tokens, pool, session,
         ))
     }
+    fn forward_paged_prefill_scored(
+        &self,
+        tokens: &[u32],
+        next: Option<u32>,
+        pool: &mut DeviceKvPool,
+        session: SessionHandle,
+    ) -> Option<fuel::Result<(Vec<f32>, Vec<f32>)>> {
+        Some(
+            fuel::lazy_llama_full::Llama3Model::forward_paged_prefill_scored(
+                self, tokens, next, pool, session,
+            ),
+        )
+    }
     fn forward_paged_step(
         &self,
         token: u32,
@@ -552,6 +593,15 @@ impl PagedDecodeModel for fuel::lazy_quantized_llama::QuantizedLlama3Model {
         session: SessionHandle,
     ) -> Option<fuel::Result<Vec<f32>>> {
         PagedDecodeModel::forward_paged_prefill(self.inner(), tokens, pool, session)
+    }
+    fn forward_paged_prefill_scored(
+        &self,
+        tokens: &[u32],
+        next: Option<u32>,
+        pool: &mut DeviceKvPool,
+        session: SessionHandle,
+    ) -> Option<fuel::Result<(Vec<f32>, Vec<f32>)>> {
+        PagedDecodeModel::forward_paged_prefill_scored(self.inner(), tokens, next, pool, session)
     }
     fn forward_paged_step(
         &self,
@@ -606,6 +656,17 @@ impl PagedDecodeModel for fuel::lazy_qwen3::Qwen3Model {
             self, tokens, pool, session,
         ))
     }
+    fn forward_paged_prefill_scored(
+        &self,
+        tokens: &[u32],
+        next: Option<u32>,
+        pool: &mut DeviceKvPool,
+        session: SessionHandle,
+    ) -> Option<fuel::Result<(Vec<f32>, Vec<f32>)>> {
+        Some(fuel::lazy_qwen3::Qwen3Model::forward_paged_prefill_scored(
+            self, tokens, next, pool, session,
+        ))
+    }
     fn forward_paged_step(
         &self,
         token: u32,
@@ -652,6 +713,15 @@ impl PagedDecodeModel for fuel::lazy_quantized_qwen3::QuantizedQwen3Model {
         session: SessionHandle,
     ) -> Option<fuel::Result<Vec<f32>>> {
         PagedDecodeModel::forward_paged_prefill(self.inner(), tokens, pool, session)
+    }
+    fn forward_paged_prefill_scored(
+        &self,
+        tokens: &[u32],
+        next: Option<u32>,
+        pool: &mut DeviceKvPool,
+        session: SessionHandle,
+    ) -> Option<fuel::Result<(Vec<f32>, Vec<f32>)>> {
+        PagedDecodeModel::forward_paged_prefill_scored(self.inner(), tokens, next, pool, session)
     }
     fn forward_paged_step(
         &self,
@@ -1887,6 +1957,18 @@ impl ReuseTag {
 /// [`PagedSessionScheduler::set_prefill_chunk`] says otherwise.
 pub const DEFAULT_PREFILL_CHUNK: usize = 32;
 
+/// `log p(target)` under the softmax of `logits`, in f64 and max-shifted; `None` if `target` is
+/// outside the vocabulary or any logit is NaN.
+fn log_prob_of(logits: &[f32], target: u32) -> Option<f32> {
+    let t = *logits.get(target as usize)? as f64;
+    if logits.iter().any(|l| l.is_nan()) {
+        return None;
+    }
+    let max = logits.iter().copied().fold(f32::NEG_INFINITY, f32::max) as f64;
+    let sum: f64 = logits.iter().map(|&l| (l as f64 - max).exp()).sum();
+    Some(((t - max) - sum.ln()) as f32)
+}
+
 /// Why [`PagedSessionScheduler::add_session_sharing_prefix_tagged`] refused. The pool is left as it was.
 #[derive(Debug)]
 pub enum PrefixAdmitError {
@@ -1977,6 +2059,10 @@ struct PagedSession<M> {
     /// mis-positioned prefix) hides under both greedy argmax and seeded
     /// multinomial, so a correctness test must compare logits, not tokens.
     captured_logits: Option<Vec<Vec<f32>>>,
+    /// Opt-in (see [`PagedSessionScheduler::capture_prompt_logprobs`]): when `Some`, the
+    /// prefill fills one entry per prompt token with the log-probability the model gave it.
+    /// `None` captures nothing and costs nothing.
+    prompt_logprobs: Option<Vec<Option<f32>>>,
     /// Opaque consumer-assigned priority, exposed through
     /// [`PagedSessionInfo`]. The scheduler orders by it only under
     /// [`PagedSchedulePolicy::Priority`].
@@ -2108,6 +2194,38 @@ impl<'m, M: PagedDecodeModel> PagedSessionScheduler<'m, M> {
             .iter_mut()
             .find(|s| s.id == id)
             .and_then(|s| s.captured_logits.take())
+    }
+
+    /// Opt `id` into per-token prompt logprobs, to be read with
+    /// [`take_prompt_logprobs`](Self::take_prompt_logprobs). Call it before the session's first
+    /// `step`; the prefill fills the buffer, so a call after the prompt is fed gets all-`None`
+    /// entries. A prompt of `n` tokens yields `n` entries: entry `t` is the log-probability the
+    /// model gave token `t` given tokens `0..t`. Entry 0 is always `None` (nothing precedes it),
+    /// as is every token of a prefix spliced in from another session (its KV was computed there).
+    /// On models with a scored batched prefill (Llama and Qwen3 families) the scoring runs on the
+    /// device in chunks; on any other model, or when the chunk is one token, the prompt goes one
+    /// token per pass and each logits row is scored on the host.
+    pub fn capture_prompt_logprobs(&mut self, id: SessionId) -> fuel::Result<()> {
+        let s = self
+            .sessions
+            .iter_mut()
+            .find(|s| s.id == id)
+            .ok_or_else(|| {
+                Error::Msg(format!("capture_prompt_logprobs: unknown session {id:?}")).bt()
+            })?;
+        if s.prompt_logprobs.is_none() {
+            s.prompt_logprobs = Some(vec![None; s.tokens.len()]);
+        }
+        Ok(())
+    }
+
+    /// Take the logprobs [`capture_prompt_logprobs`](Self::capture_prompt_logprobs) collected for
+    /// `id`'s prompt (`None` if the session is unknown or never opted in).
+    pub fn take_prompt_logprobs(&mut self, id: SessionId) -> Option<Vec<Option<f32>>> {
+        self.sessions
+            .iter_mut()
+            .find(|s| s.id == id)
+            .and_then(|s| s.prompt_logprobs.take())
     }
 
     /// Free pool blocks (C-1) — the consumer's optional conservative-admission
@@ -2336,6 +2454,7 @@ impl<'m, M: PagedDecodeModel> PagedSessionScheduler<'m, M> {
             max_blocks_cap,
             prefill_start: 0,
             captured_logits: None,
+            prompt_logprobs: None,
             priority: 0,
             tag: ReuseTag::default(),
             view: None,
@@ -2443,6 +2562,7 @@ impl<'m, M: PagedDecodeModel> PagedSessionScheduler<'m, M> {
             max_blocks_cap,
             prefill_start: position,
             captured_logits: None,
+            prompt_logprobs: None,
             priority: 0,
             tag: ReuseTag::default(),
             view: None,
@@ -2636,6 +2756,7 @@ impl<'m, M: PagedDecodeModel> PagedSessionScheduler<'m, M> {
             max_blocks_cap,
             prefill_start: shared_tokens,
             captured_logits: None,
+            prompt_logprobs: None,
             priority: 0,
             tag: tag.clone(),
             view,
@@ -2833,6 +2954,7 @@ impl<'m, M: PagedDecodeModel> PagedSessionScheduler<'m, M> {
             decode_session: None,
             prefill_start: filled,
             captured_logits: None,
+            prompt_logprobs: None,
             priority: from.priority,
             tag: from.tag.clone(),
             view: from.view.clone(),
@@ -2940,24 +3062,57 @@ impl<'m, M: PagedDecodeModel> PagedSessionScheduler<'m, M> {
             let plan = self.plan;
             let view = self.sessions[idx].view.clone();
             let model = view.as_deref().unwrap_or(self.model);
-            for chunk in prompt[start..].chunks(self.prefill_chunk.max(1)) {
-                let batched = (chunk.len() > 1)
-                    .then(|| model.forward_paged_prefill(chunk, &mut self.pool, handle))
+            // Opt-in prompt logprobs (`capture_prompt_logprobs`): entry `t` scores prompt token `t`
+            // from the logits at position `t - 1`, so a chunk also needs the token after it.
+            let mut scores: Option<Vec<Option<f32>>> = self.sessions[idx]
+                .prompt_logprobs
+                .as_ref()
+                .map(|v| vec![None; v.len()]);
+            let want = scores.is_some();
+            let chunk_len = self.prefill_chunk.max(1);
+            for (ci, chunk) in prompt[start..].chunks(chunk_len).enumerate() {
+                let first = start + ci * chunk_len;
+                let next = prompt.get(first + chunk.len()).copied();
+                let scored = (want && chunk.len() > 1)
+                    .then(|| {
+                        model.forward_paged_prefill_scored(chunk, next, &mut self.pool, handle)
+                    })
                     .flatten();
-                let fed = batched.unwrap_or_else(|| {
-                    let mut logits = Vec::new();
-                    for &tok in chunk {
-                        logits = model.forward_paged_step_persistent(
-                            tok,
-                            &mut self.pool,
-                            handle,
-                            cap,
-                            plan,
-                            &mut self.sessions[idx].decode_session,
-                        )?;
+                let fed = match scored {
+                    Some(Ok((lps, last))) => {
+                        if let Some(out) = scores.as_mut() {
+                            for (j, lp) in lps.into_iter().enumerate() {
+                                out[first + j + 1] = Some(lp);
+                            }
+                        }
+                        Ok(last)
                     }
-                    Ok(logits)
-                });
+                    Some(Err(e)) => Err(e),
+                    None => {
+                        let batched = (chunk.len() > 1 && !want)
+                            .then(|| model.forward_paged_prefill(chunk, &mut self.pool, handle))
+                            .flatten();
+                        batched.unwrap_or_else(|| {
+                            let mut logits = Vec::new();
+                            for (i, &tok) in chunk.iter().enumerate() {
+                                logits = model.forward_paged_step_persistent(
+                                    tok,
+                                    &mut self.pool,
+                                    handle,
+                                    cap,
+                                    plan,
+                                    &mut self.sessions[idx].decode_session,
+                                )?;
+                                if let (Some(out), Some(&target)) =
+                                    (scores.as_mut(), chunk.get(i + 1).or(next.as_ref()))
+                                {
+                                    out[first + i + 1] = log_prob_of(&logits, target);
+                                }
+                            }
+                            Ok(logits)
+                        })
+                    }
+                };
                 match fed {
                     Ok(l) => last_logits = Some(l),
                     Err(e) => {
@@ -2971,6 +3126,9 @@ impl<'m, M: PagedDecodeModel> PagedSessionScheduler<'m, M> {
                 None => {
                     self.sessions[idx].phase = SessionPhase::Decode;
                     self.sessions[idx].last_logits = last_logits;
+                    if scores.is_some() {
+                        self.sessions[idx].prompt_logprobs = scores;
+                    }
                     self.sample(idx, report);
                 }
             }
@@ -4350,6 +4508,124 @@ mod tests {
             "the default did not take the batched route"
         );
         assert!(held_plan(Some(0)), "chunk 0 must restore token by token");
+    }
+
+    // --- Row 186: per-token prompt logprobs ---------------------------------
+
+    /// The logprob of every prompt token, taken one position at a time through the plain
+    /// first-token-logits route: a fresh session fed `prompt[..=j]` has its pre-sample logits
+    /// (position `j`) captured, and `prompt[j + 1]` is scored on the host. No scored prefill is
+    /// involved, so this is the independent oracle for the scheduler hook.
+    fn prompt_logprobs_oracle<M: PagedDecodeModel>(model: &M, prompt: &[u32]) -> Vec<Option<f32>> {
+        let mut out = vec![None; prompt.len()];
+        for j in 0..prompt.len() - 1 {
+            let mut s =
+                PagedSessionScheduler::new(model, paged_budget(), DType::F32, &Device::cpu())
+                    .unwrap();
+            s.set_prefill_chunk(0);
+            let id = s
+                .add_session(&prompt[..=j], SamplingStrategy::Greedy, None, 1)
+                .unwrap();
+            s.capture_logits(id).unwrap();
+            s.step();
+            let logits = s.take_captured_logits(id).unwrap().remove(0);
+            out[j + 1] = log_prob_of(&logits, prompt[j + 1]);
+        }
+        out
+    }
+
+    fn prompt_logprobs_with<M: PagedDecodeModel>(
+        model: &M,
+        prompt: &[u32],
+        chunk: usize,
+    ) -> Vec<Option<f32>> {
+        let mut s =
+            PagedSessionScheduler::new(model, paged_budget(), DType::F32, &Device::cpu()).unwrap();
+        s.set_prefill_chunk(chunk);
+        let id = s
+            .add_session(prompt, SamplingStrategy::Greedy, None, 1)
+            .unwrap();
+        s.capture_prompt_logprobs(id).unwrap();
+        s.step();
+        s.take_prompt_logprobs(id).unwrap()
+    }
+
+    fn assert_prompt_logprobs_match<M: PagedDecodeModel>(model: &M, who: &str) {
+        let prompt: Vec<u32> = (1..=9).collect();
+        let want = prompt_logprobs_oracle(model, &prompt);
+        assert!(
+            want[0].is_none() && want[1..].iter().all(Option::is_some),
+            "{who} oracle"
+        );
+        // Positive control: the scores differ from token to token, so a shifted or constant
+        // answer cannot match.
+        let w: Vec<f32> = want[1..].iter().map(|x| x.unwrap()).collect();
+        assert!(
+            w.windows(2).any(|p| (p[0] - p[1]).abs() > 1e-3),
+            "{who}: the oracle scores are all equal, the comparison cannot tell a shift apart"
+        );
+        // 0 and 1: token by token (host scoring); 4 leaves a one-token remainder; 3 splits
+        // evenly; 16 takes the whole prompt in one scored pass (the device route).
+        for chunk in [0usize, 1, 3, 4, 16] {
+            let got = prompt_logprobs_with(model, &prompt, chunk);
+            assert_eq!(got.len(), prompt.len(), "{who} chunk {chunk}");
+            assert!(
+                got[0].is_none(),
+                "{who} chunk {chunk}: token 0 has no logprob"
+            );
+            for t in 1..prompt.len() {
+                let (g, e) = (got[t].unwrap_or(f32::NAN), want[t].unwrap());
+                assert!(
+                    (g - e).abs() < 1e-4,
+                    "{who} chunk {chunk} token {t}: got {g}, oracle {e}"
+                );
+            }
+            // Sabotage sibling: against the oracle shifted by one token the same output fails.
+            let shifted_matches = (1..prompt.len() - 1)
+                .all(|t| (got[t].unwrap() - want[t + 1].unwrap()).abs() < 1e-4);
+            assert!(
+                !shifted_matches,
+                "{who} chunk {chunk}: matches the shifted oracle too"
+            );
+        }
+    }
+
+    /// The Llama family: chunked (device-scored) and token-by-token (host-scored) prompt
+    /// logprobs agree with the one-position-at-a-time oracle.
+    #[test]
+    fn prompt_logprobs_match_the_oracle_on_llama() {
+        assert_prompt_logprobs_match(&tiny_model(4242), "llama");
+    }
+
+    /// The Qwen3 family, the same comparison.
+    #[test]
+    fn prompt_logprobs_match_the_oracle_on_qwen3() {
+        assert_prompt_logprobs_match(&qwen3_tiny_model(4242), "qwen3");
+    }
+
+    /// A session that never opted in captures nothing, and an unknown id is an error.
+    #[test]
+    fn prompt_logprobs_are_opt_in() {
+        let model = tiny_model(4242);
+        let mut s =
+            PagedSessionScheduler::new(&model, paged_budget(), DType::F32, &Device::cpu()).unwrap();
+        let id = s
+            .add_session(&[1, 2, 3], SamplingStrategy::Greedy, None, 1)
+            .unwrap();
+        s.step();
+        assert!(s.take_prompt_logprobs(id).is_none());
+        assert!(s.capture_prompt_logprobs(SessionId(9999)).is_err());
+    }
+
+    /// Host scoring: the max-shifted f64 log-softmax picks the right entry and refuses a target
+    /// outside the vocabulary and a NaN logit.
+    #[test]
+    fn log_prob_of_is_a_log_softmax_entry() {
+        let l = [1.0f32, 2.0, 3.0];
+        let z = (1.0f64.exp() + 2.0f64.exp() + 3.0f64.exp()).ln();
+        assert!((log_prob_of(&l, 2).unwrap() as f64 - (3.0 - z)).abs() < 1e-6);
+        assert!(log_prob_of(&l, 3).is_none());
+        assert!(log_prob_of(&[1.0, f32::NAN], 0).is_none());
     }
 
     /// Row 174(a): the Qwen3 family takes the batched route through the
