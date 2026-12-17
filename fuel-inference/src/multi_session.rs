@@ -1883,6 +1883,10 @@ impl ReuseTag {
     }
 }
 
+/// Prompt tokens a [`PagedSessionScheduler`] feeds per model pass unless
+/// [`PagedSessionScheduler::set_prefill_chunk`] says otherwise.
+pub const DEFAULT_PREFILL_CHUNK: usize = 32;
+
 /// Why [`PagedSessionScheduler::add_session_sharing_prefix_tagged`] refused. The pool is left as it was.
 #[derive(Debug)]
 pub enum PrefixAdmitError {
@@ -2018,7 +2022,7 @@ impl<'m, M: PagedDecodeModel> PagedSessionScheduler<'m, M> {
             adapters: HashMap::new(),
             record_only: HashSet::new(),
             plan: PagedDecodePlan::PlanOnce,
-            prefill_chunk: 0,
+            prefill_chunk: DEFAULT_PREFILL_CHUNK,
             counters: PagedCounters::default(),
             policy: PagedSchedulePolicy::default(),
         })
@@ -2056,10 +2060,11 @@ impl<'m, M: PagedDecodeModel> PagedSessionScheduler<'m, M> {
 
     /// Feed prompts `tokens` at a time in one model pass each, on models with a
     /// batched prefill ([`PagedDecodeModel::forward_paged_prefill`]: the Llama and
-    /// Qwen3 families); others keep
-    /// one token per pass. Off by default (0 or 1): its speed has been measured on
-    /// one CUDA card and model only (`docs/gaps.md` GAP-427).
-    /// Each batched pass builds and optimizes its own graph.
+    /// Qwen3 families); others keep one token per pass. The default is
+    /// [`DEFAULT_PREFILL_CHUNK`]; `0` or `1` feeds one token per pass. Measured on
+    /// one CUDA card and one model (ROADMAP row 174): a 104-token prompt's first
+    /// step took 13.2 s token by token and 1.5 s at chunk 32, with identical greedy
+    /// output. Each batched pass builds and optimizes its own graph.
     pub fn set_prefill_chunk(&mut self, tokens: usize) {
         self.prefill_chunk = tokens;
     }
@@ -4312,6 +4317,39 @@ mod tests {
         }
         assert!(run(0, 1).1, "token-by-token prefill holds a plan");
         assert!(!run(16, 1).1, "the batched route was not taken");
+    }
+
+    /// Row 174: a scheduler that was never told a chunk size prefills in runs, and
+    /// `set_prefill_chunk(0)` still gives token by token. The held decode plan tells
+    /// the two routes apart (see the test above).
+    #[test]
+    fn default_prefill_is_batched_and_zero_restores_token_by_token() {
+        let model = tiny_model(4242);
+        let prompt: Vec<u32> = (1..=9).collect();
+        let held_plan = |chunk: Option<usize>| {
+            let mut s =
+                PagedSessionScheduler::new(&model, paged_budget(), DType::F32, &Device::cpu())
+                    .unwrap();
+            if let Some(c) = chunk {
+                s.set_prefill_chunk(c);
+            }
+            let id = s
+                .add_session(&prompt, SamplingStrategy::Greedy, None, 1)
+                .unwrap();
+            s.step();
+            s.session_realize_count(id).is_some()
+        };
+        const {
+            assert!(
+                DEFAULT_PREFILL_CHUNK >= 9,
+                "the 9-token prompt fits one default run"
+            )
+        };
+        assert!(
+            !held_plan(None),
+            "the default did not take the batched route"
+        );
+        assert!(held_plan(Some(0)), "chunk 0 must restore token by token");
     }
 
     /// Row 174(a): the Qwen3 family takes the batched route through the

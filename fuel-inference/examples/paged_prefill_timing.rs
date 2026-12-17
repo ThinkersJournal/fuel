@@ -15,6 +15,11 @@
 //! every arm gets the same count and the same box conditions. The sampled token must be identical
 //! across every arm and rep, or the run reports a mismatch and exits non-zero.
 //!
+//! `equal` mode (`-- equal [max_new=128] [chunks=16,32,104]`): for prompts of 3, 17, 33, 64, 104,
+//! 105 and 150 tokens, greedy-decode `max_new` tokens with chunking off and with each chunk, on
+//! the same binary and device, and require the full token sequences to be equal. Exits non-zero on
+//! the first difference.
+//!
 //! Needs the Hugging Face cache (or network) for the Qwen3-0.6B Q4_K_M GGUF, as
 //! `qwen3_yardstick_tool` does. A program, not an `#[ignore]` test.
 
@@ -44,8 +49,67 @@ fn median(v: &mut [f64]) -> f64 {
     v[v.len() / 2]
 }
 
+fn equal_mode(max_new: usize, chunks: &[usize]) {
+    let (model, _tokenizer, _cfg) = load_model().expect("load Qwen3-0.6B GGUF");
+    let device = new_device();
+    let mut different = 0usize;
+    let mut compared = 0usize;
+    for &len in &[3usize, 17, 33, 64, 104, 105, 150] {
+        let prompt: Vec<u32> = (0..len as u32).map(|i| 1000 + (i * 7) % 5000).collect();
+        let budget = KvBudget {
+            block_size: 16,
+            num_blocks: (len + max_new).div_ceil(16) + 8,
+        };
+        let run = |chunk: usize| -> Vec<u32> {
+            let mut s =
+                PagedSessionScheduler::new(&model, budget, DType::F32, &device).expect("scheduler");
+            s.set_prefill_chunk(chunk);
+            s.add_session(&prompt, SamplingStrategy::Greedy, None, max_new)
+                .expect("admit");
+            let out = s.run_to_completion();
+            let all = out.into_iter().next().map(|(_, t)| t).unwrap_or_default();
+            all[len.min(all.len())..].to_vec()
+        };
+        let base = run(0);
+        println!("prompt {len:>3}: off -> {} new tokens", base.len());
+        for &c in chunks {
+            let got = run(c);
+            compared += 1;
+            let same = got == base;
+            if !same {
+                different += 1;
+                let at = got.iter().zip(&base).position(|(a, b)| a != b);
+                println!(
+                    "prompt {len:>3}: chunk {c:>3} DIFFERS (len {} vs {}, first at {at:?})",
+                    got.len(),
+                    base.len()
+                );
+            } else {
+                println!(
+                    "prompt {len:>3}: chunk {c:>3} equal over {} tokens",
+                    got.len()
+                );
+            }
+        }
+    }
+    println!("{compared} comparisons, {different} different");
+    if different > 0 || compared == 0 {
+        std::process::exit(1);
+    }
+}
+
 fn main() {
-    let mut args = std::env::args().skip(1);
+    let mut args = std::env::args().skip(1).peekable();
+    if args.peek().map(String::as_str) == Some("equal") {
+        args.next();
+        let max_new: usize = args.next().map_or(128, |a| a.parse().expect("max_new"));
+        let chunks: Vec<usize> = args.next().map_or_else(
+            || vec![16, 32, 104],
+            |a| a.split(',').map(|c| c.parse().expect("chunk")).collect(),
+        );
+        equal_mode(max_new, &chunks);
+        return;
+    }
     let prompt_tokens: usize = args
         .next()
         .map_or(104, |a| a.parse().expect("prompt_tokens"));
