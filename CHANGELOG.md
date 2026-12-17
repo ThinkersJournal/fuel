@@ -3,6 +3,10 @@ This documents the main changes to the `fuel` workspace.
 
 > **0.42.0 is not a `main` version.** It is reserved for a seam-only crates.io release (`fuel-kernel-seam-types` and `fuel-kernel-seam` on `unpopped-vocab` ^0.43.2) cut from the branch `seam-vocab-043`. Versions on `main` go 0.41.x, then 0.43.0 (the vocabulary bump); do not stamp 0.42.0 on `main`.
 
+## 0.99.1 — CI: cargo-deny jobs on the repinned composite action
+
+CI: the two cargo-deny jobs use the composite action repinned to coderipper 0.52.7 (the `--all-features` default, the Docker action's argument order); arguments, commands, job names and deny.toml are unchanged.
+
 ## 0.99.0 — shared-memory limit check (breaking)
 
 - **Breaking** (`fuel-vulkan-backend`): `KernelUnavailable` gains a `shared_memory` field and `OptionalFeatureSupport` gains `max_compute_shared_memory_size`; a kernel whose shared memory exceeds the device limit is declined by name.
