@@ -295,6 +295,14 @@ try {
     }
     $env:BARACUDA_FORGE_THREADS = "$ForgeThreads"
 
+    # nvcc 13.3 with MSVC 14.52/14.53: cudafe++ dies 0xC0000005 unless this
+    # define is passed (CireSnave board 682 D). NVCC_APPEND_FLAGS is read by
+    # every nvcc the forge starts; append, never replace what a caller set.
+    $nvccDefine = '-D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH'
+    if (-not ("$($env:NVCC_APPEND_FLAGS)".Split(' ') -contains $nvccDefine)) {
+        $env:NVCC_APPEND_FLAGS = ("$($env:NVCC_APPEND_FLAGS) $nvccDefine").Trim()
+    }
+
     $meta = [ordered]@{
         v       = 1
         sv      = $CudaBuildVersion
