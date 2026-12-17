@@ -412,6 +412,9 @@ pub struct OptionalFeatureSupport {
     pub shader_int16: bool,
     pub vulkan_memory_model: bool,
     pub vulkan_memory_model_device_scope: bool,
+    /// `VkPhysicalDeviceLimits::maxComputeSharedMemorySize`, in bytes. A kernel whose
+    /// summed `Workgroup` variables exceed it is declined, not created.
+    pub max_compute_shared_memory_size: u32,
 }
 
 /// Query [`OptionalFeatureSupport`] through `vkGetPhysicalDeviceFeatures2`. The
@@ -428,6 +431,7 @@ pub fn probe_optional_features(physical: &PhysicalDevice) -> OptionalFeatureSupp
     let shader_int16 = physical.supported_features().shaderInt16 != 0;
     let mut out = OptionalFeatureSupport {
         shader_int16,
+        max_compute_shared_memory_size: physical.properties().max_compute_shared_memory_size(),
         ..Default::default()
     };
     let Some(get2) = physical.instance().vkGetPhysicalDeviceFeatures2 else {
@@ -6643,7 +6647,10 @@ impl VulkanBackend {
     ) -> fuel_ir::Result<()> {
         self.flash_attn_backward_bytes_impl(
             "flash_attn_backward_q_f32_bytes",
-            &self.pipelines.flash_attn_backward_q_f32_pipeline,
+            self.pipelines.pipeline(
+                &self.pipelines.flash_attn_backward_q_f32_pipeline,
+                "flash_attn_backward_q_f32",
+            )?,
             &self.pipelines.flash_attn_backward_q_f32_layout,
             "flash_attn_backward_q_f32",
             FaBackwardDispatch::Q,
@@ -6685,7 +6692,10 @@ impl VulkanBackend {
     ) -> fuel_ir::Result<()> {
         self.flash_attn_backward_bytes_impl(
             "flash_attn_backward_k_f32_bytes",
-            &self.pipelines.flash_attn_backward_k_f32_pipeline,
+            self.pipelines.pipeline(
+                &self.pipelines.flash_attn_backward_k_f32_pipeline,
+                "flash_attn_backward_k_f32",
+            )?,
             &self.pipelines.flash_attn_backward_k_f32_layout,
             "flash_attn_backward_k_f32",
             FaBackwardDispatch::K,
@@ -6727,7 +6737,10 @@ impl VulkanBackend {
     ) -> fuel_ir::Result<()> {
         self.flash_attn_backward_bytes_impl(
             "flash_attn_backward_v_f32_bytes",
-            &self.pipelines.flash_attn_backward_v_f32_pipeline,
+            self.pipelines.pipeline(
+                &self.pipelines.flash_attn_backward_v_f32_pipeline,
+                "flash_attn_backward_v_f32",
+            )?,
             &self.pipelines.flash_attn_backward_v_f32_layout,
             "flash_attn_backward_v_f32",
             FaBackwardDispatch::V,
@@ -6983,7 +6996,8 @@ impl VulkanBackend {
     ) -> fuel_ir::Result<()> {
         self.flash_attn_bytes_impl(
             "flash_attn_f32_bytes",
-            &self.pipelines.flash_attn_f32_pipeline,
+            self.pipelines
+                .pipeline(&self.pipelines.flash_attn_f32_pipeline, "flash_attn_f32")?,
             &self.pipelines.flash_attn_f32_layout,
             "flash_attn_f32",
             q,
@@ -7438,7 +7452,8 @@ impl VulkanBackend {
     ) -> fuel_ir::Result<()> {
         self.flash_attn_bytes_impl(
             "flash_attn_f16_bytes",
-            &self.pipelines.flash_attn_f16_pipeline,
+            self.pipelines
+                .pipeline(&self.pipelines.flash_attn_f16_pipeline, "flash_attn_f16")?,
             &self.pipelines.flash_attn_f16_layout,
             "flash_attn_f16",
             q,

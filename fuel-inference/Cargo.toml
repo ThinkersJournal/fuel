@@ -35,6 +35,8 @@
     half             = { workspace = true }
     # prefix_reuse_chain_vs_whole compares PrefixCache with the block index.
     fuel-kv-pool     = { path = "../fuel-kv-pool" }
+    # t5_gpu_batched_flash_equals_serial_bf16 takes the machine-wide GPU lock.
+    fuel-test-support = { path = "../fuel-test-support" }
 
 [features]
     accelerate = ["fuel-transformers/accelerate", "fuel/accelerate"]

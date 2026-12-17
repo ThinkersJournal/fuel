@@ -23,7 +23,7 @@ use std::process::Command;
 
 /// Total count of lines starting `#[ignore` across tracked `.rs` files,
 /// measured at origin/main e4e143e8 + the retirement PRs. Only ever lowered.
-const IGNORE_CEILING: usize = 500;
+const IGNORE_CEILING: usize = 499;
 
 /// `(path, count, reason)`. Each entry is a finding, not an exemption: the
 /// reason names what blocks removal, and the entry goes when that does.

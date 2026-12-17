@@ -292,6 +292,41 @@ fn vulkan_flash_attn_nan_row_contract() {
             VulkanBackend::with_selection(DeviceSelection::Index(*idx))
                 .unwrap_or_else(|e| panic!("open adapter {name:?}: {e:?}")),
         );
+        // The shared-memory gate (row 184): what this adapter declined, by name, and why. The
+        // flash kernels this test dispatches (flash_attn_{f32,f16,bf16}, 18444 bytes) must NOT be
+        // among them; the three kernels over 32768 bytes must be declined exactly when the
+        // adapter's maxComputeSharedMemorySize is below their summed Workgroup bytes (summed
+        // from spirv-dis: flash_attention 33920, flash_attn_backward_{k,q}_f32 35852).
+        let limit = be.physical.properties().max_compute_shared_memory_size();
+        let declined: Vec<(&str, Option<(u32, u32)>)> = be
+            .pipelines
+            .unavailable
+            .iter()
+            .filter(|u| u.shared_memory.is_some())
+            .map(|u| {
+                let s = u.shared_memory.unwrap();
+                (u.kernel, Some((s.needed_bytes, s.limit_bytes)))
+            })
+            .collect();
+        println!("GATE {name} | maxComputeSharedMemorySize={limit} declined={declined:?}");
+        for (kernel, need) in [
+            ("flash_attention", 33920),
+            ("flash_attn_backward_k_f32", 35852),
+            ("flash_attn_backward_q_f32", 35852),
+        ] {
+            let is_declined = declined.iter().any(|(k, _)| *k == kernel);
+            assert_eq!(
+                is_declined,
+                need > limit,
+                "{name}: {kernel} needs {need} bytes, the adapter offers {limit}; declined={is_declined}"
+            );
+        }
+        for (kernel, _) in &declined {
+            assert!(
+                !kernel.starts_with("flash_attn_f") && !kernel.starts_with("flash_attn_bf"),
+                "{name}: {kernel} is dispatched by this test and must not be declined"
+            );
+        }
         let (mut unexpected_div, mut unexpected_agree) = (Vec::new(), Vec::new());
         for dt in DTYPES {
             // f16/bf16 narrow the inputs and the result: a looser tolerance, still far below the

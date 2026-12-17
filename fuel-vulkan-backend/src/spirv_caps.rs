@@ -104,16 +104,130 @@ impl OptionalFeatureSupport {
     }
 }
 
+/// The shared (`Workgroup`) memory a module's variables sum to, in bytes: the figure Vulkan
+/// checks against `maxComputeSharedMemorySize` (VUID-RuntimeSpirv-Workgroup-06530). Read
+/// from the module's own type table, so no hand-kept table can drift. An unknown type
+/// counts as 0 and a non-SPIR-V input is 0, so the result is a floor, never an over-count.
+pub fn workgroup_shared_bytes(spirv: &[u8]) -> u32 {
+    use std::collections::HashMap;
+    const OP_TYPE_BOOL: u32 = 20;
+    const OP_TYPE_INT: u32 = 21;
+    const OP_TYPE_FLOAT: u32 = 22;
+    const OP_TYPE_VECTOR: u32 = 23;
+    const OP_TYPE_MATRIX: u32 = 24;
+    const OP_TYPE_ARRAY: u32 = 28;
+    const OP_TYPE_STRUCT: u32 = 30;
+    const OP_TYPE_POINTER: u32 = 32;
+    const OP_CONSTANT: u32 = 43;
+    const OP_SPEC_CONSTANT: u32 = 50;
+    const OP_VARIABLE: u32 = 59;
+    const STORAGE_WORKGROUP: u32 = 4;
+
+    /// Size in bytes of type `id`, or 0 for a type this reader does not know.
+    fn size_of(id: u32, types: &HashMap<u32, Vec<u32>>, consts: &HashMap<u32, u32>) -> u64 {
+        let Some(t) = types.get(&id) else { return 0 };
+        match t[0] {
+            OP_TYPE_BOOL => 4,
+            OP_TYPE_INT | OP_TYPE_FLOAT => u64::from(t.get(1).copied().unwrap_or(0)) / 8,
+            OP_TYPE_VECTOR => size_of(t[1], types, consts) * u64::from(t[2]),
+            OP_TYPE_MATRIX => size_of(t[1], types, consts) * u64::from(t[2]),
+            OP_TYPE_ARRAY => {
+                size_of(t[1], types, consts) * u64::from(consts.get(&t[2]).copied().unwrap_or(0))
+            }
+            OP_TYPE_STRUCT => t[1..].iter().map(|m| size_of(*m, types, consts)).sum(),
+            _ => 0,
+        }
+    }
+
+    let words: Vec<u32> = spirv
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .map(|c| u32::from_le_bytes(*c))
+        .collect();
+    if words.first() != Some(&0x0723_0203) {
+        return 0;
+    }
+    // Pass one: the type table (id -> [opcode, operands...]), the 32-bit constants, the pointer
+    // types (id -> pointee) and the Workgroup variables (their pointer type ids).
+    let mut types: HashMap<u32, Vec<u32>> = HashMap::new();
+    let mut consts: HashMap<u32, u32> = HashMap::new();
+    let mut pointee: HashMap<u32, (u32, u32)> = HashMap::new();
+    let mut workgroup_vars: Vec<u32> = Vec::new();
+    let mut i = 5;
+    while i < words.len() {
+        let wc = (words[i] >> 16) as usize;
+        let op = words[i] & 0xFFFF;
+        if wc == 0 || i + wc > words.len() {
+            break;
+        }
+        let w = &words[i..i + wc];
+        match op {
+            OP_TYPE_BOOL if wc >= 2 => {
+                types.insert(w[1], vec![op]);
+            }
+            OP_TYPE_INT | OP_TYPE_FLOAT if wc >= 3 => {
+                types.insert(w[1], vec![op, w[2]]);
+            }
+            OP_TYPE_VECTOR | OP_TYPE_MATRIX if wc >= 4 => {
+                types.insert(w[1], vec![op, w[2], w[3]]);
+            }
+            OP_TYPE_ARRAY if wc >= 4 => {
+                types.insert(w[1], vec![op, w[2], w[3]]);
+            }
+            OP_TYPE_STRUCT if wc >= 2 => {
+                let mut t = vec![op];
+                t.extend_from_slice(&w[2..]);
+                types.insert(w[1], t);
+            }
+            OP_TYPE_POINTER if wc >= 4 => {
+                pointee.insert(w[1], (w[2], w[3]));
+            }
+            OP_CONSTANT | OP_SPEC_CONSTANT if wc >= 4 => {
+                consts.insert(w[2], w[3]);
+            }
+            OP_VARIABLE if wc >= 4 && w[3] == STORAGE_WORKGROUP => {
+                workgroup_vars.push(w[1]);
+            }
+            _ => {}
+        }
+        i += wc;
+    }
+    let total: u64 = workgroup_vars
+        .iter()
+        .filter_map(|ptr_ty| pointee.get(ptr_ty))
+        .map(|(_, ty)| size_of(*ty, &types, &consts))
+        .sum();
+    u32::try_from(total).unwrap_or(u32::MAX)
+}
+
+/// What a kernel needed of the device's shared memory and what the device offers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SharedMemoryShortfall {
+    pub needed_bytes: u32,
+    pub limit_bytes: u32,
+}
+
 /// Typed reason a Vulkan kernel is not offered on this device: its shader needs a
-/// device feature the device does not report.
+/// device feature the device does not report, or more shared memory than the device offers
+/// (`shared_memory` is then `Some` and `missing_feature` is `maxComputeSharedMemorySize`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct KernelUnavailable {
     pub kernel: &'static str,
     pub missing_feature: &'static str,
+    pub shared_memory: Option<SharedMemoryShortfall>,
 }
 
 impl std::fmt::Display for KernelUnavailable {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        if let Some(s) = self.shared_memory {
+            return write!(
+                f,
+                "vulkan kernel `{}` is unavailable on this device: it needs {} bytes of \
+                 shared memory and the device's maxComputeSharedMemorySize is {}",
+                self.kernel, s.needed_bytes, s.limit_bytes
+            );
+        }
         write!(
             f,
             "vulkan kernel `{}` is unavailable on this device: it needs the `{}` feature, \
@@ -138,16 +252,38 @@ pub fn unavailable_for<'a>(
 ) -> Vec<KernelUnavailable> {
     modules
         .into_iter()
-        .filter_map(|(name, spv)| {
-            support
-                .first_missing(&required_features(spv))
-                .map(|missing_feature| KernelUnavailable {
-                    kernel: name,
-                    missing_feature,
-                })
-        })
+        .filter_map(|(name, spv)| unavailable_reason(support, name, spv))
         .collect()
 }
+
+/// Why `kernel` (SPIR-V `spirv`) cannot run on a device with `support`: a missing optional
+/// feature first, else more shared memory than the device's `maxComputeSharedMemorySize`.
+pub fn unavailable_reason(
+    support: OptionalFeatureSupport,
+    kernel: &'static str,
+    spirv: &[u8],
+) -> Option<KernelUnavailable> {
+    if let Some(missing_feature) = support.first_missing(&required_features(spirv)) {
+        return Some(KernelUnavailable {
+            kernel,
+            missing_feature,
+            shared_memory: None,
+        });
+    }
+    let needed_bytes = workgroup_shared_bytes(spirv);
+    (needed_bytes > support.max_compute_shared_memory_size).then_some(KernelUnavailable {
+        kernel,
+        missing_feature: "maxComputeSharedMemorySize",
+        shared_memory: Some(SharedMemoryShortfall {
+            needed_bytes,
+            limit_bytes: support.max_compute_shared_memory_size,
+        }),
+    })
+}
+
+/// The shared memory Vulkan guarantees every device (`maxComputeSharedMemorySize` is at least
+/// this). A module over it needs a device check, so it must be a gated row of the pipeline table.
+pub const GUARANTEED_SHARED_MEMORY_BYTES: u32 = 16384;
 
 #[cfg(test)]
 mod tests {
@@ -160,6 +296,7 @@ mod tests {
             shader_int16: true,
             vulkan_memory_model: true,
             vulkan_memory_model_device_scope: true,
+            max_compute_shared_memory_size: u32::MAX,
         }
     }
 
@@ -185,6 +322,29 @@ mod tests {
         assert_eq!(count_requiring(|r| r.shader_int16), 30);
         assert_eq!(count_requiring(|r| r.shader_buffer_int64_atomics), 4);
         assert_eq!(count_requiring(|r| r.vulkan_memory_model), 5);
+    }
+
+    /// The summed `Workgroup` bytes of the two backward kernels and the forward kernel that the
+    /// validation layer flagged on a 32768-byte device (35852, 35852, 33920), and a small control.
+    /// The expected figures were summed from `spirv-dis` output, a different reader.
+    #[test]
+    fn workgroup_bytes_match_the_validation_layers_figures() {
+        let bytes = |name: &str| {
+            let (_, spv) = fuel_vulkan_kernels::EMBEDDED
+                .iter()
+                .find(|(n, _)| *n == name)
+                .unwrap_or_else(|| panic!("no embedded kernel {name}"));
+            workgroup_shared_bytes(spv)
+        };
+        assert_eq!(bytes("flash_attn_backward_k_f32"), 35852);
+        assert_eq!(bytes("flash_attn_backward_q_f32"), 35852);
+        assert_eq!(bytes("flash_attention"), 33920);
+        // Control: a kernel with shared memory that is far smaller (a_tile 256 halves + b_tile 1024 halves).
+        assert_eq!(bytes("matmul_coop"), 2 * 256 + 2 * 1024);
+        // Control: a kernel with none.
+        assert_eq!(bytes("unary"), 0);
+        // Not SPIR-V: nothing.
+        assert_eq!(workgroup_shared_bytes(b"not a module"), 0);
     }
 
     #[test]
@@ -249,9 +409,59 @@ mod tests {
         }
     }
 
-    /// Every module needing a feature must be a `gated` or `coop` row of the `pipelines!`
-    /// table (its pipeline field is an `Option`); a new such shader as a `required` row
-    /// would fail device creation on a device lacking the feature.
+    /// A device that offers 32768 bytes declines exactly the kernels that need more, naming
+    /// the bytes and the limit; the boundary neighbours and the roomy device decline fewer.
+    #[test]
+    fn a_kernel_over_the_shared_memory_limit_is_declined_by_name() {
+        let declined = |limit: u32| {
+            let mut s = all_present();
+            s.max_compute_shared_memory_size = limit;
+            let mut v = unavailable_for(s, fuel_vulkan_kernels::EMBEDDED);
+            v.sort_by_key(|u| u.kernel);
+            v
+        };
+        let small = declined(32768);
+        assert_eq!(
+            names(&small),
+            [
+                "flash_attention",
+                "flash_attn_backward_k_f32",
+                "flash_attn_backward_q_f32"
+            ]
+        );
+        let k = small
+            .iter()
+            .find(|u| u.kernel == "flash_attn_backward_k_f32")
+            .unwrap();
+        assert_eq!(
+            k.shared_memory,
+            Some(SharedMemoryShortfall {
+                needed_bytes: 35852,
+                limit_bytes: 32768
+            })
+        );
+        let msg = fuel_ir::Error::from(k.clone()).to_string();
+        assert!(
+            msg.contains("flash_attn_backward_k_f32")
+                && msg.contains("35852")
+                && msg.contains("32768"),
+            "{msg}"
+        );
+        // Sabotage siblings: the NVIDIA card's 49152 declines none; the limit at exactly the
+        // forward kernel's 33920 keeps it, one byte under declines it too.
+        assert!(declined(49152).is_empty());
+        assert_eq!(names(&declined(35852)), Vec::<&str>::new());
+        assert_eq!(
+            names(&declined(35851)),
+            ["flash_attn_backward_k_f32", "flash_attn_backward_q_f32"]
+        );
+        assert_eq!(names(&declined(33920)).len(), 2);
+        assert_eq!(names(&declined(33919)).len(), 3);
+    }
+
+    /// Every module needing a feature, or more than the guaranteed shared memory, must be a
+    /// `gated` or `coop` row of the `pipelines!` table (its pipeline field is an `Option`); a new
+    /// such shader as a `required` row would fail device creation on a device lacking the feature.
     #[test]
     fn every_module_needing_a_feature_is_loaded_through_the_gate() {
         // rustfmt may wrap table rows, so compare with all whitespace removed.
@@ -260,10 +470,16 @@ mod tests {
             .filter(|c| !c.is_whitespace())
             .collect();
         let gated_rows = src.matches(",gated;").count() + src.matches(",coop;").count();
+        let needing_the_gate = fuel_vulkan_kernels::EMBEDDED
+            .iter()
+            .filter(|(_, spv)| {
+                required_features(spv).any()
+                    || workgroup_shared_bytes(spv) > GUARANTEED_SHARED_MEMORY_BYTES
+            })
+            .count();
         assert_eq!(
-            gated_rows,
-            count_requiring(RequiredFeatures::any),
-            "modules needing an optional feature vs gated/coop rows of the pipelines! table"
+            gated_rows, needing_the_gate,
+            "modules needing an optional feature or over the guaranteed shared memory vs gated/coop rows of the pipelines! table"
         );
     }
 
@@ -272,6 +488,7 @@ mod tests {
         let e = KernelUnavailable {
             kernel: "cast_f32_to_f16",
             missing_feature: "shaderInt16",
+            shared_memory: None,
         };
         let msg = fuel_ir::Error::from(e).to_string();
         assert!(
