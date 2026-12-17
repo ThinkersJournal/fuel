@@ -11404,6 +11404,7 @@ fn vulkan_dispatch_flash_attn_backward_f32_causal() {
         softcap: None,
     };
 
+    let mut declined = 0usize;
     for (kind, expected, expected_size, name) in [
         (OpKind::FlashAttnBackwardQ, &dq_ref, q_n, "dQ"),
         (OpKind::FlashAttnBackwardK, &dk_ref, kv_n, "dK"),
@@ -11425,7 +11426,7 @@ fn vulkan_dispatch_flash_attn_backward_f32_causal() {
         } else {
             k_layout.clone()
         };
-        kernel(
+        let dispatched = kernel(
             &[
                 Arc::clone(&q_arc),
                 Arc::clone(&k_arc),
@@ -11441,8 +11442,29 @@ fn vulkan_dispatch_flash_attn_backward_f32_causal() {
                 out_layout,
             ],
             &op_params,
-        )
-        .unwrap_or_else(|e| panic!("vulkan {name} dispatch: {e}"));
+        );
+        if let Err(e) = &dispatched {
+            // A device whose shared-memory limit is below the kernel's need must decline it by
+            // name (ROADMAP row 184); that is the expected answer there, so the numeric
+            // comparison is replaced by an assertion on the decline. dV needs 18440 bytes and
+            // must always run, so a decline for it is a failure.
+            let msg = e.to_string();
+            let kernel_name = match name {
+                "dQ" => "flash_attn_backward_q_f32",
+                "dK" => "flash_attn_backward_k_f32",
+                _ => "flash_attn_backward_v_f32",
+            };
+            assert!(
+                name != "dV"
+                    && msg.contains(kernel_name)
+                    && msg.contains("maxComputeSharedMemorySize")
+                    && msg.contains("35852"),
+                "vulkan {name} dispatch: {e}"
+            );
+            eprintln!("flash_attn_backward_{name}: declined by name: {msg}");
+            declined += 1;
+            continue;
+        }
         let got = download_f32(&backend, &out_arc.read().unwrap());
         let mut max_abs = 0.0_f32;
         for (i, (g, r)) in got.iter().zip(expected.iter()).enumerate() {
@@ -11457,6 +11479,8 @@ fn vulkan_dispatch_flash_attn_backward_f32_causal() {
         }
         eprintln!("flash_attn_backward_{name}: max abs err = {max_abs:e}");
     }
+    // dV (18440 bytes) is compared on every device, so at most dQ and dK are declined.
+    assert!(declined <= 2, "declined {declined} of 3 backward kernels");
 }
 
 // ===========================================================================
