@@ -1024,6 +1024,7 @@ fuel-inference/LICENSE-APACHE	copy		byte-identical packaged copy of the root LIC
 fuel-inference/LICENSE-MIT	copy		byte-identical packaged copy of the root LICENSE-MIT
 fuel-inference/README.md	own		no lineage; 0 of 1 lines verbatim in candle (0%)
 fuel-inference/THIRD-PARTY-NOTICES.md	copy		byte-identical packaged copy of the root THIRD-PARTY-NOTICES.md
+fuel-inference/examples/paged_prefill_timing.rs	own		no lineage; 1 of 87 lines verbatim in candle (1%)
 fuel-inference/src/chunked_prefill.rs	own		no lineage; 2 of 180 lines verbatim in candle (1%)
 fuel-inference/src/context_compress.rs	own		no lineage; 3 of 184 lines verbatim in candle (2%)
 fuel-inference/src/decode_state_spec.rs	own		no lineage; 5 of 302 lines verbatim in candle (2%)
