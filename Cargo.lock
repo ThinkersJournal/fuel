@@ -38,7 +38,6 @@ checksum = "df3ca8d1551af9c10613a1d38022524dc2ea76206f87b36e9d273bbe8e3e8d05"
 dependencies = [
  "cfg-if",
  "const-random",
- "getrandom 0.3.4",
  "getrandom 0.4.4",
  "once_cell",
  "serde",
@@ -2033,7 +2032,7 @@ dependencies = [
  "fuel-test-support",
  "fuel-vulkan-backend",
  "half",
- "kiss-ops-vocab",
+ "kiss-ops-vocab 0.6.2",
  "kiss-ref-core",
  "serde",
  "serde_json",
@@ -2194,8 +2193,8 @@ dependencies = [
  "fireline-grammar",
  "fuel-ir",
  "half",
- "kiss-classify-vocab",
- "kiss-ops-vocab",
+ "kiss-classify-vocab 0.6.2",
+ "kiss-ops-vocab 0.6.2",
  "kiss-ref-core",
 ]
 
@@ -3521,20 +3520,32 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "23cb57f9f3e471333ce18ea38ba6c69f2a17b36af17acb867e21d9e43da23c1d"
 
 [[package]]
+name = "kiss-classify-vocab"
+version = "0.8.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d7f7624e73f30e3a3743118dd2046730b997aba7fdc33ce0485fbd40584323aa"
+
+[[package]]
 name = "kiss-ops-vocab"
 version = "0.6.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "6e38d5d83511cb1abf4fd4e3ae77c1b18ac00b685a1cd1abec080bb6b25b7537"
 
 [[package]]
-name = "kiss-ref-core"
-version = "0.6.2"
+name = "kiss-ops-vocab"
+version = "0.8.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ea4c8d77eccffcdd0af59573a1c02aa6d6e65fc18b2b8d02b9cc3353df597982"
+checksum = "b5f2b35d8a3b32b24bf2f3a1255dd4f55645f09ca0977c829d0b1f2e244b639e"
+
+[[package]]
+name = "kiss-ref-core"
+version = "0.8.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "070223736353f9554d7bf771192896d41f73a74d9e029e7f8db8cf30cd5e0b3b"
 dependencies = [
  "half",
- "kiss-classify-vocab",
- "kiss-ops-vocab",
+ "kiss-classify-vocab 0.8.0",
+ "kiss-ops-vocab 0.8.0",
  "libm",
 ]
 
@@ -5824,7 +5835,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "32497e9a4c7b38532efcdebeef879707aa9f794296a4f0244f6f69e9bc8574bd"
 dependencies = [
  "fastrand",
- "getrandom 0.3.4",
+ "getrandom 0.4.4",
  "once_cell",
  "rustix",
  "windows-sys 0.61.2",
