@@ -28,9 +28,12 @@
 //!   — those callers fall back to standard attention in model code).
 //! - All inputs must be contiguous (executor handles materialization).
 //!
-//! Staged module: `launch` is not yet wired into `Op::FlashAttn`
-//! dispatch (the executor currently routes FlashAttn elsewhere), so
-//! the whole module is dead today — hence the module-level allow.
+//! Unused module: nothing calls `launch`, so the whole module is dead
+//! code today — hence the module-level allow. It is not the CUDA path
+//! `Op::FlashAttn` takes. The registered CUDA arm is the FlashDecoding
+//! decode arm (`seq_q == 1`, capacity-K, f16 / bf16, no ALiBi, window or
+//! softcap) in `fuel-cuda-dispatch/src/baracuda_dispatch.rs`, imported
+//! from its FKC contract.
 
 #![allow(dead_code)]
 
