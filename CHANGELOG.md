@@ -5,7 +5,7 @@ This documents the main changes to the `fuel` workspace.
 
 ## 0.100.2 — per-token prompt logprobs from a paged prefill
 
-- **Added** (): per-token prompt logprobs from a paged prefill (ROADMAP row 186).  passes the nvcc host-compiler define. Additive; no behaviour change for existing callers.
+- **Added** (`fuel-inference`): per-token prompt logprobs from a paged prefill (ROADMAP row 186). `scripts/cuda-build.ps1` passes the nvcc host-compiler define. Additive; no behaviour change for existing callers.
 
 ## 0.100.1 — bf16 conversion rounding aligned with the CPU path
 
