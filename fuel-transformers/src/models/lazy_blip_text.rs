@@ -175,7 +175,9 @@ impl BlipTextModel {
         let cfg = &self.config;
         let w = &self.weights;
         let t = input_ids.len();
-        assert!(t > 0, "input_ids must be non-empty");
+        if t == 0 {
+            fuel_ir::bail!("BlipTextModel::forward: input_ids must be non-empty");
+        }
         let h = cfg.hidden_size;
 
         let anchor = encoder_hidden_states;
@@ -636,6 +638,27 @@ mod tests {
             lm_head: ws(h * cfg.vocab_size, &mut nb),
             lm_head_bias: vec_of(cfg.vocab_size, &mut nb),
         }
+    }
+
+    /// Empty `input_ids` are a typed decline (it was an `assert!`); one token beside them is the
+    /// control.
+    #[test]
+    fn forward_declines_empty_input_ids() {
+        let cfg = tiny_config();
+        let weights = tiny_weights(&cfg);
+        let model = BlipTextModel {
+            config: cfg.clone(),
+            weights,
+        };
+        let enc = Tensor::from_f32(
+            vec![0.1_f32; 5 * cfg.encoder_hidden_size],
+            Shape::from_dims(&[1, 5, cfg.encoder_hidden_size]),
+            &Device::cpu(),
+        )
+        .unwrap();
+        assert!(model.forward(&[1_u32], &enc, 0).is_ok(), "control");
+        let err = model.forward(&[], &enc, 0).unwrap_err().to_string();
+        assert!(err.contains("input_ids must be non-empty"), "{err}");
     }
 
     #[test]
