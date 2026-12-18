@@ -3515,21 +3515,21 @@ dependencies = [
 
 [[package]]
 name = "kiss-classify-vocab"
-version = "0.6.2"
+version = "0.9.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "23cb57f9f3e471333ce18ea38ba6c69f2a17b36af17acb867e21d9e43da23c1d"
+checksum = "acf42466c3dac2ad7d2e378f2f3b1a3968739240e60142b73c95596d259ce61d"
 
 [[package]]
 name = "kiss-ops-vocab"
-version = "0.6.2"
+version = "0.9.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6e38d5d83511cb1abf4fd4e3ae77c1b18ac00b685a1cd1abec080bb6b25b7537"
+checksum = "5c9c061c75a28df214bfbedccca59b0e57bfd5584ab3e6a9c2e5975dc132f162"
 
 [[package]]
 name = "kiss-ref-core"
-version = "0.6.2"
+version = "0.9.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ea4c8d77eccffcdd0af59573a1c02aa6d6e65fc18b2b8d02b9cc3353df597982"
+checksum = "2478751a62e461be58374defcd762f4b4d206640b2029b263af5c5ba72b1aeea"
 dependencies = [
  "half",
  "kiss-classify-vocab",
