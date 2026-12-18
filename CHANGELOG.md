@@ -3,6 +3,10 @@ This documents the main changes to the `fuel` workspace.
 
 > **0.42.0 is not a `main` version.** It is reserved for a seam-only crates.io release (`fuel-kernel-seam-types` and `fuel-kernel-seam` on `unpopped-vocab` ^0.43.2) cut from the branch `seam-vocab-043`. Versions on `main` go 0.41.x, then 0.43.0 (the vocabulary bump); do not stamp 0.42.0 on `main`.
 
+## 0.100.0 — the paged scheduler prefills in chunks of 32 by default (breaking)
+
+- **Breaking (behaviour)** (`fuel-inference`): `PagedSessionScheduler` prefills `DEFAULT_PREFILL_CHUNK` = 32 tokens per pass on the Llama and Qwen3 families; `set_prefill_chunk(0)` restores token by token. A 104-token first step went from 13.2 s to 1.5 s on one CUDA card with identical greedy output (21/21 CUDA and 7/7 CPU greedy equal). This supersedes the 0.95.0 line saying batched CUDA prefill is still slower than token by token (GAP-427).
+
 ## 0.99.1 — CI: cargo-deny jobs on the repinned composite action
 
 CI: the two cargo-deny jobs use the composite action repinned to coderipper 0.52.7 (the `--all-features` default, the Docker action's argument order); arguments, commands, job names and deny.toml are unchanged.
