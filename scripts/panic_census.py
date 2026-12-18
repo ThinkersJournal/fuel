@@ -31,6 +31,8 @@ CENSUS RULES (stated so the census is auditable)
     - population: the macros assert! / assert_eq! / assert_ne! / debug_assert(_eq|_ne)!
       / panic! / unreachable! / todo! / unimplemented! in *.rs under
       fuel-transformers/src/models/
+    - comment text is not code: a macro after `//` on its line (a `//!` doc example, a
+      trailing note) is skipped; block comments are not masked.
     - production only: `#[cfg(test)]` blocks are brace-matched and masked. This
       over-counts a panic in a non-cfg-gated helper that is only called from tests
       (safe direction) and cannot see a custom or aliased assert macro (under-count).
@@ -138,6 +140,26 @@ def _skip_literal(src, j):
     return _skip_char_literal(src, j)
 
 
+def in_line_comment(src, pos):
+    """Is `pos` after a `//` on its own line (a comment, a `//!` doc example included)?
+
+    A `//` inside a string literal before `pos` does not count: the prefix is scanned with the
+    same quote rule the argument parser uses. Block comments are not masked (none of the
+    models carry a macro in one), so a macro inside `/* */` would still be counted.
+    """
+    start = src.rfind("\n", 0, pos) + 1
+    prefix = src[start:pos]
+    j = 0
+    while j < len(prefix):
+        if prefix[j] == '"':
+            j = _skip_string_literal(prefix, j)
+            continue
+        if prefix.startswith("//", j):
+            return True
+        j += 1
+    return False
+
+
 def parse_args(src, open_idx):
     """Args of a macro call, string-literal aware. `open_idx` points at the '('.
 
@@ -228,7 +250,7 @@ def census(files=None):
         spans = cfg_test_spans(src)
         base = os.path.basename(path)
         for m in MACRO.finditer(src):
-            if in_test(m.start(), spans):
+            if in_test(m.start(), spans) or in_line_comment(src, m.start()):
                 continue
             name = m.group(1)
             args = parse_args(src, m.end() - 1)
@@ -310,8 +332,10 @@ def print_report():
 
 # The buffer-length asserts the census was born to reproduce (the architect's
 # hand-list). Named by FILE, not line: line numbers rot, file membership does not.
+# The architect's list named lazy_bert.rs:40 too; that line is a `//!` doc example, not a
+# production assert, so it is no control (the census skips comment text).
 CONTROL_FILES = [
-    "lazy_bert.rs", "lazy_csm.rs", "lazy_mimi_seanet.rs", "lazy_snac.rs",
+    "lazy_csm.rs", "lazy_mimi_seanet.rs", "lazy_snac.rs",
     "lazy_t5.rs", "lazy_voxtral.rs", "lazy_whisper.rs", "lazy_yolov8.rs",
 ]
 
@@ -328,8 +352,32 @@ def _arm_b():
     sites = census()
     buf_files = {s[0] for s in sites if s[4]}
     missing = [f for f in CONTROL_FILES if f not in buf_files]
-    ok = not missing and len([s for s in sites if s[4]]) >= 8
+    ok = not missing and len([s for s in sites if s[4]]) >= 7
     return ok, missing
+
+
+def _arm_c():
+    """A macro named in a `//` comment is not a site; the same macro on a code line is.
+
+    Controls: a `//!` doc example and a `//` trailing note are skipped, a `//` inside a string
+    literal does not hide the macro after it, and the census at large no longer lists
+    lazy_sam.rs:74 (a doc sentence about `todo!()`) while still listing real code sites.
+    """
+    probes = [
+        ("//! assert_eq!(a, b);", False),
+        ("    // assert!(x);", False),
+        ("    assert_eq!(a, b); // assert!(note)", True),
+        ('    let u = "http://x"; assert!(a);', True),
+    ]
+    got = []
+    for text, counted in probes:
+        pos = text.index("assert")
+        got.append((text, counted, not in_line_comment(text, pos)))
+    probes_ok = all(c == g for _, c, g in got)
+    sites = census()
+    doc_sentence_gone = ("lazy_sam.rs", 74) not in {(s[0], s[1]) for s in sites}
+    code_sites_remain = len(sites) >= 150
+    return probes_ok and doc_sentence_gone and code_sites_remain, got, doc_sentence_gone
 
 
 def self_test():
@@ -339,9 +387,12 @@ def self_test():
     print("  ARM A (string-aware parse survives ';' and '(' in a message): %s  got=%r"
           % ("PASS" if arm_a else "FAIL", a_args))
     arm_b, missing = _arm_b()
-    print("  ARM B (>=8 buffer-length sites, all control files present):        %s%s"
+    print("  ARM B (>=7 buffer-length sites, all control files present):        %s%s"
           % ("PASS" if arm_b else "FAIL", "" if not missing else "  missing=%r" % missing))
-    ok = arm_a and arm_b
+    arm_c, c_got, c_gone = _arm_c()
+    print("  ARM C (a macro in a // comment is not a site, in a string it is): %s  sam:74 gone=%s"
+          % ("PASS" if arm_c else "FAIL", c_gone))
+    ok = arm_a and arm_b and arm_c
     print("SELF-TEST: %s" % ("PASS" if ok else "FAIL"))
     return 0 if ok else 1
 
