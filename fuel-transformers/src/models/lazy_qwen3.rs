@@ -1547,6 +1547,73 @@ impl Qwen3Model {
             .ok_or_else(|| fuel_ir::error::Error::Msg(format!("{WHO}: no logits row")).bt())
     }
 
+    /// [`Self::forward_paged_prefill`] that also scores the run: returns `(logprobs, last_logits)`.
+    /// `logprobs[j]` is the log-probability the model gave the token that follows `tokens[j]`:
+    /// `tokens[j + 1]`, or `next` for the last position. With `next == None` the last position has
+    /// no successor and `logprobs` holds `tokens.len() - 1` entries, otherwise `tokens.len()`.
+    /// `last_logits` is the row [`Self::forward_paged_prefill`] returns.
+    ///
+    /// The log-softmax and the pick of the chosen token run in the graph, so one `f32` per
+    /// position leaves the device, not `vocab_size` per position.
+    pub fn forward_paged_prefill_scored(
+        &self,
+        tokens: &[u32],
+        next: Option<u32>,
+        pool: &mut fuel_tensor::kv_block_pool_device::DeviceKvPool,
+        session: fuel_kv_pool::SessionHandle,
+    ) -> Result<(Vec<f32>, Vec<f32>)> {
+        const WHO: &str = "Qwen3Model::forward_paged_prefill_scored";
+        let n = tokens.len();
+        if n == 0 {
+            return Err(fuel_ir::error::Error::Msg(format!("{WHO}: no tokens")).bt());
+        }
+        self.check_paged_step(WHO, tokens, pool)?;
+        let cfg = &self.config;
+        let dev = pool.device().clone();
+        let run = pool.reserve_run(WHO, session, n)?;
+        let h = self.embed_paged_tokens(tokens, &dev, pool.dtype())?;
+        let step = self.build_paged_step(
+            &h,
+            PagedReservation {
+                positions: run.positions,
+                writes: run.writes,
+                pt: run.pt.last_row(),
+            },
+        )?;
+        let (h, cache) = self.run_paged_layers(WHO, h, pool, &step)?;
+        let h_norm =
+            h.rms_norm_affine(Arc::clone(&self.weights.final_norm_gain), cfg.rms_norm_eps)?;
+        // One [1, n, hidden] head matmul, the standard prefill shape; see the Llama twin for why
+        // an [n, 1, hidden] batch of one-row matmuls runs out of memory on a device at 32 rows.
+        let h_norm = h_norm.reshape(Shape::from_dims(&[1, n, cfg.hidden_size]))?;
+        let logits = self.apply_lm_head(&h_norm)?.to_dtype(DType::F32)?; // [1, n, vocab]
+        let mut targets: Vec<u32> = tokens[1..].to_vec();
+        targets.push(next.unwrap_or(0));
+        let idx = h.const_u32_like(targets, Shape::from_dims(&[1, n, 1]))?;
+        let chosen = logits
+            .log_softmax_last_dim()?
+            .gather(2, &idx)?
+            .reshape(Shape::from_dims(&[n]))?;
+        let last = logits
+            .slice(1, n - 1, 1)?
+            .reshape(Shape::from_dims(&[cfg.vocab_size]))?;
+        let out = chosen.concat(&last, 0)?;
+        let cache = fuel_tensor::inference_context::seed_resident_weights(
+            &dev,
+            out.graph_tensor().graph(),
+            cache,
+        )?;
+        let flat = fuel_tensor::pipelined_bridge::realize_one_as_with_initial::<f32>(
+            out.graph_tensor().graph(),
+            out.graph_tensor().id(),
+            &dev,
+            cache,
+        )?;
+        let (scores, last_logits) = flat.split_at(n);
+        let kept = if next.is_some() { n } else { n - 1 };
+        Ok((scores[..kept].to_vec(), last_logits.to_vec()))
+    }
+
     /// The step-wide bindings: per-row RoPE tables, page table, write targets.
     fn build_paged_step(&self, h: &Tensor, rsv: PagedReservation) -> Result<Qwen3PagedStep> {
         let cfg = &self.config;

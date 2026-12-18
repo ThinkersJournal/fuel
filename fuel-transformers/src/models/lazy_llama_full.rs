@@ -509,6 +509,20 @@ impl Llama3Model {
             .forward_paged_prefill_inv_freq(tokens, pool, session, Some(&inv))
     }
 
+    /// Scored batched prefill with this model's RoPE frequencies
+    /// ([`LlamaModel::forward_paged_prefill_scored_inv_freq`]).
+    pub fn forward_paged_prefill_scored(
+        &self,
+        tokens: &[u32],
+        next: Option<u32>,
+        pool: &mut fuel_tensor::kv_block_pool_device::DeviceKvPool,
+        session: fuel_kv_pool::SessionHandle,
+    ) -> Result<(Vec<f32>, Vec<f32>)> {
+        let inv = self.rope_inv_freq();
+        self.inner
+            .forward_paged_prefill_scored_inv_freq(tokens, next, pool, session, Some(&inv))
+    }
+
     /// Plan-once paged forward with this model's RoPE frequencies
     /// ([`LlamaModel::forward_paged_step_persistent_inv_freq`]).
     pub fn forward_paged_step_persistent(
