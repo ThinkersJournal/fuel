@@ -214,6 +214,17 @@ pub trait PagedDecodeModel: DecodeModel {
         sessions: &[SessionHandle],
     ) -> fuel::Result<Vec<Vec<f32>>>;
 
+    /// Is [`forward_paged_step_batched`](Self::forward_paged_step_batched) cheaper than stepping
+    /// the same sessions one at a time with
+    /// [`forward_paged_step_persistent`](Self::forward_paged_step_persistent)? Defaults to `true`.
+    /// A model whose batched step runs its rows one after another, each on a graph it builds
+    /// afresh, returns `false`: [`PagedSessionScheduler::step_batched`] then steps each session
+    /// on its held graph and reports `used_batched_arm == false`. The output is the same either
+    /// way; only the cost differs.
+    fn supports_batched_paged_step(&self) -> bool {
+        true
+    }
+
     /// Plan-once sibling of [`forward_paged_step`](Self::forward_paged_step): the
     /// paged driver holds one [`PagedDecodeSession`] per session and, under
     /// `plan == PagedDecodePlan::PlanOnce`, builds + optimizes the decode graph
@@ -803,6 +814,11 @@ impl PagedDecodeModel for fuel::lazy_laguna::LagunaModel {
         sessions: &[SessionHandle],
     ) -> fuel::Result<Vec<Vec<f32>>> {
         fuel::lazy_laguna::LagunaModel::forward_paged_step_batched(self, tokens, pool, sessions)
+    }
+    /// The batched step runs its rows one after another, each on a graph built afresh (GAP-426);
+    /// the held per-session graph is cheaper.
+    fn supports_batched_paged_step(&self) -> bool {
+        false
     }
     fn forward_paged_step_persistent(
         &self,
@@ -3017,8 +3033,15 @@ impl<'m, M: PagedDecodeModel> PagedSessionScheduler<'m, M> {
             groups.sort_by_key(|g| std::cmp::Reverse(self.sessions[g[0]].priority));
         }
         for group in groups {
+            // One view per group, so one answer: a model whose batched step is no cheaper than
+            // stepping each session on its held graph is stepped that way.
+            let view = self.sessions[group[0]].view.clone();
+            let batches = view
+                .as_deref()
+                .unwrap_or(self.model)
+                .supports_batched_paged_step();
             for chunk in group.chunks(max_batch.max(1)) {
-                if chunk.len() < 2 {
+                if chunk.len() < 2 || !batches {
                     for &idx in chunk {
                         self.decode_one(idx, &mut report);
                     }
@@ -6112,6 +6135,121 @@ mod tests {
             Some(3 + 4),
             "A resumed and finished (prompt 3 + 4 generated)"
         );
+    }
+
+    /// `LlamaModel` with `supports_batched_paged_step` false, counting calls to its batched step.
+    struct SerialOnly<'a> {
+        inner: &'a LlamaModel,
+        batched_calls: std::cell::Cell<usize>,
+    }
+
+    impl DecodeModel for SerialOnly<'_> {
+        fn n_layers(&self) -> usize {
+            DecodeModel::n_layers(self.inner)
+        }
+        fn layer_state_specs(&self) -> Vec<LayerStateSpec> {
+            DecodeModel::layer_state_specs(self.inner)
+        }
+        fn forward_with_kv_context_persistent(
+            &self,
+            tokens: &[u32],
+            cache: &mut KvCache,
+            ctx: &mut InferenceContext,
+            session: &mut Option<DecodeSession>,
+        ) -> fuel::Result<Vec<f32>> {
+            DecodeModel::forward_with_kv_context_persistent(self.inner, tokens, cache, ctx, session)
+        }
+    }
+
+    impl PagedDecodeModel for SerialOnly<'_> {
+        fn forward_paged_step(
+            &self,
+            token: u32,
+            pool: &mut DeviceKvPool,
+            session: SessionHandle,
+        ) -> fuel::Result<Vec<f32>> {
+            PagedDecodeModel::forward_paged_step(self.inner, token, pool, session)
+        }
+        fn forward_paged_step_batched(
+            &self,
+            tokens: &[u32],
+            pool: &mut DeviceKvPool,
+            sessions: &[SessionHandle],
+        ) -> fuel::Result<Vec<Vec<f32>>> {
+            self.batched_calls.set(self.batched_calls.get() + 1);
+            PagedDecodeModel::forward_paged_step_batched(self.inner, tokens, pool, sessions)
+        }
+        fn forward_paged_step_persistent(
+            &self,
+            token: u32,
+            pool: &mut DeviceKvPool,
+            session: SessionHandle,
+            max_blocks_cap: usize,
+            plan: PagedDecodePlan,
+            decode_session: &mut Option<PagedDecodeSession>,
+        ) -> fuel::Result<Vec<f32>> {
+            PagedDecodeModel::forward_paged_step_persistent(
+                self.inner,
+                token,
+                pool,
+                session,
+                max_blocks_cap,
+                plan,
+                decode_session,
+            )
+        }
+        fn supports_batched_paged_step(&self) -> bool {
+            false
+        }
+    }
+
+    /// A model that says its batched step is no cheaper than stepping serially is stepped
+    /// serially by `step_batched`: its batched step is never called, the report does not claim
+    /// the batched arm, and the tokens are the ones the batched arm gives.
+    #[test]
+    fn step_batched_steps_serially_when_the_model_says_batching_is_no_cheaper() {
+        let model = tiny_model(9999);
+        let (a, b) = ([1u32, 2, 3], [4u32, 5, 6]);
+        fn run<M: PagedDecodeModel>(m: &M, a: &[u32], b: &[u32]) -> (Vec<u32>, Vec<u32>, bool) {
+            let mut s =
+                PagedSessionScheduler::new(m, paged_budget(), DType::F32, &Device::cpu()).unwrap();
+            let ida = s.add_session(a, SamplingStrategy::Greedy, None, 5).unwrap();
+            let idb = s.add_session(b, SamplingStrategy::Greedy, None, 5).unwrap();
+            let mut fired = false;
+            while s.sessions.iter().any(|x| x.phase != SessionPhase::Finished) {
+                fired |= s.step_batched(8).used_batched_arm;
+            }
+            let toks = |id| {
+                s.sessions
+                    .iter()
+                    .find(|x| x.id == id)
+                    .unwrap()
+                    .tokens
+                    .clone()
+            };
+            (toks(ida), toks(idb), fired)
+        }
+        let (ba, bb, batched_fired) = run(&model, &a, &b);
+        assert!(
+            batched_fired,
+            "control: a model that batches does use the batched arm"
+        );
+
+        let serial = SerialOnly {
+            inner: &model,
+            batched_calls: std::cell::Cell::new(0),
+        };
+        let (sa, sb, fired) = run(&serial, &a, &b);
+        assert_eq!(
+            serial.batched_calls.get(),
+            0,
+            "the batched step was never called"
+        );
+        assert!(
+            !fired,
+            "the report does not claim a batched arm that did not run"
+        );
+        assert_eq!((sa, sb), (ba, bb), "the same tokens either way");
     }
 
     /// PS4a scheduler arm: `step_batched` (batches same-position ready sessions
