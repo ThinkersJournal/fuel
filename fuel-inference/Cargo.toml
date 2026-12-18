@@ -43,4 +43,9 @@
     cuda       = ["fuel-transformers/cuda", "fuel/cuda"]
     cudnn      = ["fuel-transformers/cudnn", "fuel/cudnn"]
     default    = []
+    dev-tools  = ["fuel-transformers/dev-tools"]
     metal      = ["fuel-transformers/metal", "fuel/metal"]
+
+[[example]]
+name = "paged_prefill_timing"
+required-features = ["dev-tools"]
