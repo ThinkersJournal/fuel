@@ -1943,7 +1943,10 @@ fn vulkan_dispatch_cast_f32_to_bf16_matches_the_cpu_path_bit_for_bit() {
         0xFFC1_2345,
         0x7FFF_FFFF,
     ];
-    assert!(patterns.len() % 2 == 0, "the half cast packs two per word");
+    assert!(
+        patterns.len().is_multiple_of(2),
+        "the half cast packs two per word"
+    );
     let host_f32: Vec<f32> = patterns.iter().map(|&b| f32::from_bits(b)).collect();
     let n = host_f32.len();
 
