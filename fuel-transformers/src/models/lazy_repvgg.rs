@@ -58,7 +58,7 @@
 //! the same way without going through `fuse_repvgg_block`.
 
 use fuel_ir::Shape;
-use fuel_ir::error::Result;
+use fuel_ir::error::{Error, Result};
 #[cfg(test)]
 use fuel_tensor::Device;
 use fuel_tensor::{lazy::Tensor, lazy::WeightStorage, lazy::load_tensor_as_f32};
@@ -302,8 +302,17 @@ pub struct RepVggBn {
 /// share input/output channel shapes can be a single 3×3
 /// (with the 1×1 zero-padded and the identity expanded into
 /// a per-channel delta kernel).
-pub fn fuse_repvgg_block(b: &RepVggRawBlock) -> (Vec<f32>, Vec<f32>) {
+///
+/// A block whose `groups` is zero or does not divide `c_in`, or whose vectors are not the
+/// lengths its channel counts imply, is an `Err` naming the vector.
+pub fn fuse_repvgg_block(b: &RepVggRawBlock) -> Result<(Vec<f32>, Vec<f32>)> {
     let c_out = b.c_out;
+    if b.groups == 0 || b.c_in == 0 || !b.c_in.is_multiple_of(b.groups) {
+        return Err(Error::Msg(format!(
+            "RepVGG: groups {} must be positive and divide a positive c_in {}",
+            b.groups, b.c_in
+        )));
+    }
     let c_in_per_group = b.c_in / b.groups;
     let kernel_3x3 = 3 * 3;
 
@@ -318,7 +327,7 @@ pub fn fuse_repvgg_block(b: &RepVggRawBlock) -> (Vec<f32>, Vec<f32>) {
         c_out,
         c_in_per_group,
         kernel_3x3,
-    );
+    )?;
 
     // Fuse 1×1 conv + BN, then zero-pad to 3×3 (center holds value).
     let (w1, b1) = fuse_conv_bn_kernel(
@@ -331,7 +340,7 @@ pub fn fuse_repvgg_block(b: &RepVggRawBlock) -> (Vec<f32>, Vec<f32>) {
         c_out,
         c_in_per_group,
         1,
-    );
+    )?;
     let mut w1_3x3 = vec![0.0_f32; c_out * c_in_per_group * 9];
     for o in 0..c_out {
         for i in 0..c_in_per_group {
@@ -365,7 +374,7 @@ pub fn fuse_repvgg_block(b: &RepVggRawBlock) -> (Vec<f32>, Vec<f32>) {
                 c_out,
                 c_in_per_group,
                 kernel_3x3,
-            );
+            )?;
             (w, b)
         }
     };
@@ -380,7 +389,7 @@ pub fn fuse_repvgg_block(b: &RepVggRawBlock) -> (Vec<f32>, Vec<f32>) {
     for c in 0..c_out {
         fused_b[c] = b3[c] + b1[c] + bid[c];
     }
-    (fused_w, fused_b)
+    Ok((fused_w, fused_b))
 }
 
 /// Common conv-BN fusion: `W' = W * (gamma / sqrt(var + eps))`
@@ -395,12 +404,24 @@ fn fuse_conv_bn_kernel(
     c_out: usize,
     c_in_per_group: usize,
     kernel_elems: usize,
-) -> (Vec<f32>, Vec<f32>) {
-    assert_eq!(w.len(), c_out * c_in_per_group * kernel_elems);
-    assert_eq!(gain.len(), c_out);
-    assert_eq!(bias.len(), c_out);
-    assert_eq!(mean.len(), c_out);
-    assert_eq!(var.len(), c_out);
+) -> Result<(Vec<f32>, Vec<f32>)> {
+    const WHO: &str = "RepVGG";
+    let expected = [
+        ("weight", w.len(), c_out * c_in_per_group * kernel_elems),
+        ("gain", gain.len(), c_out),
+        ("bias", bias.len(), c_out),
+        ("mean", mean.len(), c_out),
+        ("var", var.len(), c_out),
+    ];
+    for (what, got, want) in expected {
+        if got != want {
+            return Err(Error::Msg(format!(
+                "{WHO}: conv-BN fusion expects {want} elements in `{what}` (c_out {c_out}, \
+                 {c_in_per_group} input channels per group, {kernel_elems} kernel elements), \
+                 got {got}"
+            )));
+        }
+    }
     let mut w_out = vec![0.0_f32; w.len()];
     let mut b_out = vec![0.0_f32; c_out];
     for o in 0..c_out {
@@ -414,7 +435,7 @@ fn fuse_conv_bn_kernel(
         }
         b_out[o] = bias[o] - mean[o] * scale;
     }
-    (w_out, b_out)
+    Ok((w_out, b_out))
 }
 
 // ---- HuggingFace safetensors loading ---------------------------------------
@@ -561,7 +582,7 @@ fn repvgg_load_layer(
         stride,
         groups,
     };
-    let (fused_w, fused_b) = fuse_repvgg_block(&raw);
+    let (fused_w, fused_b) = fuse_repvgg_block(&raw)?;
     Ok(RepVggLayerWeights {
         conv_w: WeightStorage::F32(Arc::from(fused_w)),
         conv_b: Arc::from(fused_b),
@@ -797,7 +818,8 @@ mod tests {
             c_out,
             c_in_per_group,
             9,
-        );
+        )
+        .unwrap();
         // Delta * (1/sqrt(1)) = delta unchanged; bias = 0 - 0 = 0.
         for i in 0..delta.len() {
             assert!(
@@ -845,7 +867,7 @@ mod tests {
             stride: 1,
             groups: 1,
         };
-        let (w, b) = fuse_repvgg_block(&raw);
+        let (w, b) = fuse_repvgg_block(&raw).unwrap();
         // 3×3 contributes 0, 1×1 contributes 0; identity contributes
         // its delta kernel scaled by 1/sqrt(var + eps) ≈ 1 - eps/2 for
         // small eps. So tolerance must absorb the BN epsilon.
@@ -1127,5 +1149,64 @@ mod tests {
         let model = RepVggModel::from_hub_with_config("timm/repvgg_a0.rvgg_in1k", cfg)
             .expect("from_hub_with_config");
         assert!(model.weights.head.is_some());
+    }
+
+    fn block(c_in: usize, c_out: usize, groups: usize) -> RepVggRawBlock {
+        let per = c_in.max(1) / groups.max(1);
+        RepVggRawBlock {
+            conv_3x3_w: vec![0.0; c_out * per * 9],
+            bn_3x3_gain: vec![1.0; c_out],
+            bn_3x3_bias: vec![0.0; c_out],
+            bn_3x3_mean: vec![0.0; c_out],
+            bn_3x3_var: vec![1.0; c_out],
+            conv_1x1_w: vec![0.0; c_out * per],
+            bn_1x1_gain: vec![1.0; c_out],
+            bn_1x1_bias: vec![0.0; c_out],
+            bn_1x1_mean: vec![0.0; c_out],
+            bn_1x1_var: vec![1.0; c_out],
+            identity_bn: None,
+            eps: 1e-5,
+            c_in,
+            c_out,
+            stride: 1,
+            groups,
+        }
+    }
+
+    /// A vector that is not the length the channel counts imply is a typed decline that names
+    /// the vector, not a panic. The well-formed block beside it is the control.
+    #[test]
+    fn a_block_with_a_wrong_length_vector_is_declined() {
+        assert!(
+            fuse_repvgg_block(&block(4, 4, 1)).is_ok(),
+            "control: a well-formed block fuses"
+        );
+        let mut short_var = block(4, 4, 1);
+        short_var.bn_1x1_var.pop();
+        let err = fuse_repvgg_block(&short_var).unwrap_err().to_string();
+        assert!(
+            err.contains("`var`") && err.contains("expects 4") && err.contains("got 3"),
+            "{err}"
+        );
+        let mut long_w = block(4, 4, 1);
+        long_w.conv_3x3_w.push(0.0);
+        let err = fuse_repvgg_block(&long_w).unwrap_err().to_string();
+        assert!(err.contains("`weight`"), "{err}");
+    }
+
+    /// `groups` of zero, or one that does not divide `c_in`, is declined before any division.
+    #[test]
+    fn a_block_with_unusable_groups_is_declined() {
+        let mut zero = block(4, 4, 1);
+        zero.groups = 0;
+        assert!(
+            fuse_repvgg_block(&zero)
+                .unwrap_err()
+                .to_string()
+                .contains("groups 0")
+        );
+        let mut odd = block(4, 4, 1);
+        odd.groups = 3;
+        assert!(fuse_repvgg_block(&odd).is_err());
     }
 }
