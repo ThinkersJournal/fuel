@@ -14,7 +14,7 @@ use std::sync::{Arc, Mutex, MutexGuard, OnceLock, RwLock};
 use fuel_dispatch::kernel::{KernelBindingTable, MatmulM, OpParams};
 use fuel_ir::{DType, Layout, Shape, dispatch::OpKind, probe::BackendId};
 use fuel_memory::{BackendStorage, Storage, alloc_cpu_zeroed};
-use fuel_vulkan_backend::VulkanBackend;
+use fuel_vulkan_backend::{DeviceSelection, VulkanBackend};
 use fuel_vulkan_dispatch::vulkan_dispatch::register_vulkan_kernels;
 
 /// A serialized handle to the shared Vulkan backend for one live test.
@@ -1871,8 +1871,7 @@ fn vulkan_dispatch_cast_f32_to_bf16() {
     let got: Vec<bf16> = bytemuck::cast_slice::<u8, bf16>(&raw).to_vec();
     for (i, (g, src)) in got.iter().zip(host_f32.iter()).enumerate() {
         let expected = bf16::from_f32(*src);
-        // The kernel uses truncation (bits >> 16), not round-to-nearest;
-        // bf16::from_f32 also truncates. Should be bit-identical.
+        // The kernel must match the CPU path (`half::bf16::from_f32`) bit for bit.
         assert_eq!(
             g.to_bits(),
             expected.to_bits(),
@@ -1881,6 +1880,127 @@ fn vulkan_dispatch_cast_f32_to_bf16() {
             expected.to_bits()
         );
     }
+}
+
+/// The f32 -> bf16 cast must equal the CPU path (`half::bf16::from_f32`, which the CPU backend
+/// uses) bit for bit on the inputs where conversions disagree: exact ties (to even, both
+/// directions), values just either side of a tie, f32 subnormals, infinities and signed zeros,
+/// values that round up to infinity, and NaNs with different payloads and signs.
+///
+/// Not `#[ignore]`d: it skips without a device (`FUEL_REQUIRE_VULKAN=1` makes that a failure) and
+/// runs on every adapter the box has, so it covers each device the same way.
+#[test]
+fn vulkan_dispatch_cast_f32_to_bf16_matches_the_cpu_path_bit_for_bit() {
+    use half::bf16;
+
+    // The shared backend only supplies the serialisation lock and the skip; each adapter on
+    // the box is then opened by index.
+    let Some(_gpu) = backend_or_skip() else {
+        return;
+    };
+    let mut table = KernelBindingTable::new();
+    register_vulkan_kernels(&mut table);
+
+    let patterns: Vec<u32> = vec![
+        // ties: low 16 bits exactly 0x8000, result must go to the even neighbour
+        0x3F80_8000, // 1.0 + half ulp: even is 0x3F80, stays down
+        0x3F81_8000, // odd mantissa: rounds up to 0x3F82
+        0xBF80_8000,
+        0xBF81_8000,
+        0x7F7F_8000, // largest-finite tie: rounds to even (0x7F80 = inf)
+        // either side of a tie
+        0x3F80_7FFF,
+        0x3F80_8001,
+        0x3F81_7FFF,
+        0x3F81_8001,
+        // finite values that round up into the next binade or into infinity
+        0x3FFF_FFFF,
+        0x7F7F_FFFF,
+        0xFF7F_FFFF,
+        // f32 subnormals, including a tie and the smallest
+        0x0000_0001,
+        0x0000_8000,
+        0x0000_8001,
+        0x0001_8000,
+        0x007F_FFFF,
+        0x8000_0001,
+        0x807F_FFFF,
+        // smallest normal and zeros
+        0x0080_0000,
+        0x0000_0000,
+        0x8000_0000,
+        // infinities
+        0x7F80_0000,
+        0xFF80_0000,
+        // NaNs: payload only in the low bits, quiet, signalling, negative, full payload
+        0x7F80_0001,
+        0x7F80_FFFF,
+        0x7FC0_0000,
+        0x7FC0_0001,
+        0x7FBF_FFFF,
+        0xFF80_0001,
+        0xFFC1_2345,
+        0x7FFF_FFFF,
+    ];
+    assert!(patterns.len() % 2 == 0, "the half cast packs two per word");
+    let host_f32: Vec<f32> = patterns.iter().map(|&b| f32::from_bits(b)).collect();
+    let n = host_f32.len();
+
+    let mut adapters_checked = 0usize;
+    for idx in 0.. {
+        let Ok(backend) = VulkanBackend::with_selection(DeviceSelection::Index(idx)) else {
+            break;
+        };
+        let backend = Arc::new(backend);
+        let in_storage = upload_f32(&backend, &host_f32);
+        let out_bytes_h = backend.alloc_bytes_handle(n * 2).expect("alloc bf16 out");
+        let out_storage = Storage::new(BackendStorage::Vulkan(out_bytes_h), DType::BF16);
+        let in_arc = Arc::new(RwLock::new(in_storage));
+        let out_arc = Arc::new(RwLock::new(out_storage));
+
+        let kernel =
+            table.lookup_alternatives(OpKind::Cast, &[DType::F32, DType::BF16], BackendId::Vulkan)
+                [0]
+            .kernel;
+        let layouts = vec![
+            Layout::contiguous(Shape::from_dims(&[n])),
+            Layout::contiguous(Shape::from_dims(&[n])),
+        ];
+        kernel(
+            &[Arc::clone(&in_arc)],
+            &mut [Arc::clone(&out_arc)],
+            &layouts,
+            &OpParams::None,
+        )
+        .expect("cast f32→bf16 dispatch");
+
+        let raw = match &out_arc.read().unwrap().inner {
+            BackendStorage::Vulkan(v) => backend.download_bytes(v).expect("d2h"),
+            _ => panic!("not on Vulkan"),
+        };
+        let got: Vec<bf16> = bytemuck::cast_slice::<u8, bf16>(&raw).to_vec();
+        let mut mismatches = Vec::new();
+        for (i, g) in got.iter().enumerate() {
+            let expected = bf16::from_f32(host_f32[i]);
+            if g.to_bits() != expected.to_bits() {
+                mismatches.push(format!(
+                    "f32 bits {:#010x}: got bf16 {:#06x}, CPU path {:#06x}",
+                    patterns[i],
+                    g.to_bits(),
+                    expected.to_bits()
+                ));
+            }
+        }
+        assert!(
+            mismatches.is_empty(),
+            "adapter {idx}: {} of {n} f32 -> bf16 casts differ from the CPU path:\n{}",
+            mismatches.len(),
+            mismatches.join("\n")
+        );
+        adapters_checked += 1;
+        eprintln!("adapter {idx}: {n} f32 -> bf16 casts equal the CPU path");
+    }
+    assert!(adapters_checked > 0, "no adapter could be opened by index");
 }
 
 #[test]
