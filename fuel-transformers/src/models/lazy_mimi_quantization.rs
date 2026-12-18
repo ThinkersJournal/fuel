@@ -36,7 +36,7 @@
 //! v1 scope: F32, batch == 1, forward-only inference.
 
 use fuel_ir::Shape;
-use fuel_ir::error::Result;
+use fuel_ir::error::{Error, Result};
 use fuel_tensor::lazy::Tensor;
 use std::sync::Arc;
 
@@ -96,7 +96,12 @@ fn codebook_encode(x: &Tensor, cb: &EuclideanCodebookWeights) -> Result<Tensor> 
     let dims = x.shape();
     let dims = dims.dims();
     let m = dims[0];
-    debug_assert_eq!(dims[1], cb.codebook_dim);
+    if dims[1] != cb.codebook_dim {
+        return Err(Error::Msg(format!(
+            "Mimi codebook_encode: the input has {} features, the codebook takes {}",
+            dims[1], cb.codebook_dim
+        )));
+    }
     let embedding = x.const_f32_like(
         Arc::clone(&cb.embedding),
         Shape::from_dims(&[cb.codebook_size, cb.codebook_dim]),
@@ -177,7 +182,12 @@ fn vq_encode(xs: &Tensor, w: &VectorQuantizationWeights) -> Result<Tensor> {
     let b = dims[0];
     let d = dims[1];
     let t = dims[2];
-    debug_assert_eq!(d, w.dim);
+    if d != w.dim {
+        return Err(Error::Msg(format!(
+            "Mimi vq_encode: the input has {d} channels, the quantizer takes {}",
+            w.dim
+        )));
+    }
     // (B, D, T) → (B, T, D)
     let xs = xs.permute([0, 2, 1_usize])?;
     let projected = apply_linear_opt(
@@ -243,16 +253,18 @@ fn rvq_encode(xs: &Tensor, w: &ResidualVectorQuantizationWeights) -> Result<Tens
 /// `ResidualVectorQuantization::decode` — input codes `(n_q, B, T)`
 /// → quantized features `(B, D, T)`. Sums per-layer reconstructions.
 fn rvq_decode(codes: &Tensor, w: &ResidualVectorQuantizationWeights) -> Result<Tensor> {
-    assert!(!w.layers.is_empty(), "rvq_decode: empty layers");
+    if w.layers.is_empty() {
+        return Err(Error::Msg("Mimi rvq_decode: no layers".into()));
+    }
     let dims = codes.shape();
     let dims = dims.dims();
-    assert_eq!(
-        dims[0],
-        w.layers.len(),
-        "rvq_decode: n_q dim mismatch {} vs {}",
-        dims[0],
-        w.layers.len()
-    );
+    if dims[0] != w.layers.len() {
+        return Err(Error::Msg(format!(
+            "Mimi rvq_decode: {} codebooks of codes for {} layers",
+            dims[0],
+            w.layers.len()
+        )));
+    }
     let mut accum: Option<Tensor> = None;
     for (i, layer) in w.layers.iter().enumerate() {
         // Slice (1, B, T) and drop the leading dim.
@@ -308,7 +320,12 @@ pub fn split_rvq_decode(codes: &Tensor, w: &SplitResidualVectorQuantizerWeights)
     let b = dims[0];
     let total_nq = dims[1];
     let t = dims[2];
-    assert_eq!(total_nq, w.n_q, "split_rvq_decode: total n_q mismatch");
+    if total_nq != w.n_q {
+        return Err(Error::Msg(format!(
+            "Mimi split_rvq_decode: {total_nq} codebooks of codes, the quantizer expects {}",
+            w.n_q
+        )));
+    }
     let semantic_codes = codes.narrow(1_usize, 0, 1)?;
     let semantic_q = rvq_quantizer_decode(&semantic_codes, &w.rvq_first)?;
     if w.n_q > 1 {
@@ -703,5 +720,37 @@ mod tests {
         for &v in &recon.realize_f32() {
             assert!(v.is_finite());
         }
+    }
+
+    /// Codes with one codebook layer fewer than the quantizer has are a typed decline naming
+    /// both counts, not a panic; the full codes beside them are the control.
+    #[test]
+    fn split_rvq_decode_declines_a_wrong_codebook_count() {
+        let mut nb = rng_seed(2026);
+        let (dim, cs, n_q, b, t) = (4, 6, 4, 1, 5);
+        let w_split = SplitResidualVectorQuantizerWeights {
+            rvq_first: tiny_quantizer(1, dim, cs, &mut nb),
+            rvq_rest: tiny_quantizer(n_q - 1, dim, cs, &mut nb),
+            n_q,
+        };
+        let xs = Tensor::from_f32(
+            (0..(b * dim * t))
+                .map(|i| (i as f32) * 0.01)
+                .collect::<Vec<_>>(),
+            Shape::from_dims(&[b, dim, t]),
+            &Device::cpu(),
+        )
+        .unwrap();
+        let codes = split_rvq_encode(&xs, &w_split).unwrap();
+        assert!(
+            split_rvq_decode(&codes, &w_split).is_ok(),
+            "control: all codebooks decode"
+        );
+        let short = codes.narrow(1_usize, 0, n_q - 1).unwrap();
+        let err = split_rvq_decode(&short, &w_split).unwrap_err().to_string();
+        assert!(
+            err.contains("3 codebooks") && err.contains("expects 4"),
+            "{err}"
+        );
     }
 }
