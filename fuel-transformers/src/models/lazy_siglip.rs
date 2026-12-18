@@ -423,10 +423,9 @@ impl SiglipVisionModel {
             }
         }
         let depth = weights.layers.len();
-        assert!(
-            *layer_ids.last().unwrap() < depth,
-            "layer_ids must all be in [0, num_hidden_layers = {depth})",
-        );
+        if *layer_ids.last().unwrap() >= depth {
+            fuel_ir::bail!("layer_ids must all be in [0, num_hidden_layers = {depth})");
+        }
 
         let conv_w = pixel_values.const_f32_like(
             Arc::clone(&weights.patch_proj),
@@ -1289,6 +1288,13 @@ mod tests {
         declines(
             vision.forward_intermediate_layers(&img, &[1, 0]),
             "strictly increasing",
+        );
+        // An id past the last layer is a decline too (it was an `assert!`); the control is the
+        // same call with layer 0, which runs.
+        assert!(vision.forward_intermediate_layers(&img, &[0]).is_ok());
+        declines(
+            vision.forward_intermediate_layers(&img, &[999]),
+            "layer_ids must all be in",
         );
     }
 }

@@ -203,10 +203,9 @@ impl DistilBertModel {
             }
         }
         let depth = weights.layers.len();
-        assert!(
-            *layer_ids.last().unwrap() < depth,
-            "layer_ids must all be in [0, n_layers = {depth})",
-        );
+        if *layer_ids.last().unwrap() >= depth {
+            fuel_ir::bail!("layer_ids must all be in [0, n_layers = {depth})");
+        }
 
         // Same embedding setup as `forward`.
         let word_emb_t = Tensor::from_f32(
@@ -697,6 +696,13 @@ mod tests {
         declines(
             model.forward_intermediate_layers(&[1], &[1, 0], None),
             "strictly increasing",
+        );
+        // An id past the last layer is a decline too (it was an `assert!`); the control is the
+        // same call with layer 0, which runs.
+        assert!(model.forward_intermediate_layers(&[1], &[0], None).is_ok());
+        declines(
+            model.forward_intermediate_layers(&[1], &[999], None),
+            "layer_ids must all be in",
         );
     }
 }

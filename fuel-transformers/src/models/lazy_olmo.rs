@@ -343,7 +343,12 @@ impl OlmoModel {
 /// `y = ((x - mean) / sqrt(var + eps)) * gain`. Same as
 /// [`fuel_tensor::lazy::apply_affine_layer_norm`] minus the additive bias.
 fn apply_layer_norm_no_bias(x: &Tensor, gain: &Arc<[f32]>, dim: usize, eps: f64) -> Result<Tensor> {
-    assert_eq!(gain.len(), dim);
+    if gain.len() != dim {
+        fuel_ir::bail!(
+            "OLMo layer norm: the gain has {} elements, the layer width is {dim}",
+            gain.len()
+        );
+    }
     let normalized = x.layer_norm_last_dim(eps)?;
     let gain_t = x.const_f32_like(Arc::clone(gain), Shape::from_dims(&[dim]))?;
     normalized.broadcast_mul(&gain_t)
@@ -787,5 +792,26 @@ mod tests {
         };
         let msg = model.forward(&[], 0).expect_err("must decline").to_string();
         assert!(msg.contains("non-empty"), "{msg}");
+    }
+
+    /// A gain vector whose length is not the layer width is a typed decline naming both, not a
+    /// panic; the right length beside it is the control.
+    #[test]
+    fn apply_layer_norm_no_bias_declines_a_wrong_length_gain() {
+        let dev = fuel_tensor::Device::cpu();
+        let x = Tensor::from_f32(vec![0.5_f32; 4], Shape::from_dims(&[1, 4]), &dev).unwrap();
+        let ok: Arc<[f32]> = Arc::from(vec![1.0_f32; 4]);
+        assert!(
+            apply_layer_norm_no_bias(&x, &ok, 4, 1e-5).is_ok(),
+            "control"
+        );
+        let short: Arc<[f32]> = Arc::from(vec![1.0_f32; 3]);
+        let err = apply_layer_norm_no_bias(&x, &short, 4, 1e-5)
+            .unwrap_err()
+            .to_string();
+        assert!(
+            err.contains("3 elements") && err.contains("width is 4"),
+            "{err}"
+        );
     }
 }
