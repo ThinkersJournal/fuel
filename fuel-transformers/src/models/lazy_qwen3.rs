@@ -1583,16 +1583,19 @@ impl Qwen3Model {
         let (h, cache) = self.run_paged_layers(WHO, h, pool, &step)?;
         let h_norm =
             h.rms_norm_affine(Arc::clone(&self.weights.final_norm_gain), cfg.rms_norm_eps)?;
-        let logits = self.apply_lm_head(&h_norm)?.to_dtype(DType::F32)?; // [n, 1, vocab]
+        // One [1, n, hidden] head matmul, the standard prefill shape; see the Llama twin for why
+        // an [n, 1, hidden] batch of one-row matmuls runs out of memory on a device at 32 rows.
+        let h_norm = h_norm.reshape(Shape::from_dims(&[1, n, cfg.hidden_size]))?;
+        let logits = self.apply_lm_head(&h_norm)?.to_dtype(DType::F32)?; // [1, n, vocab]
         let mut targets: Vec<u32> = tokens[1..].to_vec();
         targets.push(next.unwrap_or(0));
-        let idx = h.const_u32_like(targets, Shape::from_dims(&[n, 1, 1]))?;
+        let idx = h.const_u32_like(targets, Shape::from_dims(&[1, n, 1]))?;
         let chosen = logits
             .log_softmax_last_dim()?
             .gather(2, &idx)?
             .reshape(Shape::from_dims(&[n]))?;
         let last = logits
-            .slice(0, n - 1, 1)?
+            .slice(1, n - 1, 1)?
             .reshape(Shape::from_dims(&[cfg.vocab_size]))?;
         let out = chosen.concat(&last, 0)?;
         let cache = fuel_tensor::inference_context::seed_resident_weights(

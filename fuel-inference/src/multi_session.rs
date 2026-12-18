@@ -4527,7 +4527,12 @@ mod tests {
                 .add_session(&prompt[..=j], SamplingStrategy::Greedy, None, 1)
                 .unwrap();
             s.capture_logits(id).unwrap();
-            s.step();
+            let report = s.step();
+            assert!(
+                report.errored.is_empty(),
+                "oracle position {j}: {:?}",
+                report.errored
+            );
             let logits = s.take_captured_logits(id).unwrap().remove(0);
             out[j + 1] = log_prob_of(&logits, prompt[j + 1]);
         }
@@ -4551,7 +4556,17 @@ mod tests {
     }
 
     fn assert_prompt_logprobs_match<M: PagedDecodeModel>(model: &M, who: &str) {
-        let prompt: Vec<u32> = (1..=9).collect();
+        assert_prompt_logprobs_match_for(model, who, 9, &[0, 1, 3, 4, 16]);
+    }
+
+    fn assert_prompt_logprobs_match_for<M: PagedDecodeModel>(
+        model: &M,
+        who: &str,
+        prompt_len: u32,
+        chunks: &[usize],
+    ) {
+        // The tiny models have a 16-token vocabulary: ids 1..=15, repeating for a longer prompt.
+        let prompt: Vec<u32> = (0..prompt_len).map(|i| i % 15 + 1).collect();
         let want = prompt_logprobs_oracle(model, &prompt);
         assert!(
             want[0].is_none() && want[1..].iter().all(Option::is_some),
@@ -4566,7 +4581,7 @@ mod tests {
         );
         // 0 and 1: token by token (host scoring); 4 leaves a one-token remainder; 3 splits
         // evenly; 16 takes the whole prompt in one scored pass (the device route).
-        for chunk in [0usize, 1, 3, 4, 16] {
+        for &chunk in chunks {
             let got = prompt_logprobs_with(model, &prompt, chunk);
             assert_eq!(got.len(), prompt.len(), "{who} chunk {chunk}");
             assert!(
@@ -4601,6 +4616,15 @@ mod tests {
     #[test]
     fn prompt_logprobs_match_the_oracle_on_qwen3() {
         assert_prompt_logprobs_match(&qwen3_tiny_model(4242), "qwen3");
+    }
+
+    /// A prompt longer than one scored pass: 40 tokens in chunks of 16 (two full passes and a
+    /// remainder), 32 (one pass and an 8-token remainder), 39 (a one-token remainder) and 64
+    /// (the whole prompt in one pass).
+    #[test]
+    fn prompt_logprobs_match_the_oracle_on_a_prompt_longer_than_a_chunk() {
+        assert_prompt_logprobs_match_for(&tiny_model(4242), "llama", 40, &[16, 32, 39, 64]);
+        assert_prompt_logprobs_match_for(&qwen3_tiny_model(4242), "qwen3", 40, &[16, 32, 39, 64]);
     }
 
     /// A session that never opted in captures nothing, and an unknown id is an error.

@@ -1656,20 +1656,24 @@ impl LlamaModel {
         )?;
         let h_norm =
             apply_affine_rms_norm(&h, &self.weights.final_norm_gain, cfg.dim, cfg.norm_eps);
+        // The head takes the n rows as ONE [1, n, dim] matmul, the standard prefill shape. Left as
+        // [n, 1, dim] it is a batch of n one-row matmuls and the weight is broadcast per row: at 32
+        // rows that is a [32, 1024, 151936] f32 copy (about 20 GB) and the card runs out of memory.
+        let h_norm = h_norm.reshape(Shape::from_dims(&[1, n, cfg.dim]))?;
         let logits = self
             .weights
             .output
             .apply_linear(&h_norm, cfg.dim, cfg.vocab_size)?
-            .to_dtype(DType::F32)?; // [n, 1, vocab]
+            .to_dtype(DType::F32)?; // [1, n, vocab]
         let mut targets: Vec<u32> = tokens[1..].to_vec();
         targets.push(next.unwrap_or(0));
-        let idx = h.const_u32_like(targets, Shape::from_dims(&[n, 1, 1]))?;
+        let idx = h.const_u32_like(targets, Shape::from_dims(&[1, n, 1]))?;
         let chosen = logits
             .log_softmax_last_dim()?
             .gather(2, &idx)?
             .reshape(Shape::from_dims(&[n]))?;
         let last = logits
-            .slice(0, n - 1, 1)?
+            .slice(1, n - 1, 1)?
             .reshape(Shape::from_dims(&[cfg.vocab_size]))?;
         let out = chosen.concat(&last, 0)?;
         let cache = fuel_tensor::inference_context::seed_resident_weights(
