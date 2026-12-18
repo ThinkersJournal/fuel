@@ -29,5 +29,5 @@ half = { workspace = true }
 # direction — being blocked on an unreleased kiss-ref change is a signal to cut
 # a release, not to track a rev.
 kiss-ref-core       = "0.6"
-kiss-ops-vocab      = "0.6"
+kiss-ops-vocab      = "0.8"
 kiss-classify-vocab = "0.6"

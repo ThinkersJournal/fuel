@@ -65,7 +65,7 @@ fireline-synth = { workspace = true, optional = true }
 # "0.4" matches `fuel-kiss-ref-backend/Cargo.toml`, so the two are now in
 # lockstep via a PUBLIC registry rather than a private rev — same intent as
 # before, minus the ability to break every build for anyone outside the org.
-kiss-ops-vocab = { version = "0.6", optional = true }
+kiss-ops-vocab = { version = "0.8", optional = true }
 bytemuck = { workspace = true }
 half = { workspace = true }
 smallvec = { workspace = true }
