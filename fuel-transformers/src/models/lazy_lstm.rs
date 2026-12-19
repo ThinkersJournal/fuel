@@ -85,12 +85,15 @@ fn lstm_layer_forward(x: &Tensor, w: &LstmCellWeights) -> Result<Tensor> {
     let b = dims[0];
     let t = dims[1];
     let d_in = dims[2];
-    assert_eq!(
-        d_in, w.input_dim,
-        "input dim mismatch: got {d_in}, expected {}",
-        w.input_dim
-    );
-    assert!(t > 0, "LSTM requires non-empty time axis");
+    if d_in != w.input_dim {
+        fuel_ir::bail!(
+            "lstm::lstm_layer_forward: input dim mismatch: got {d_in}, expected {}",
+            w.input_dim
+        );
+    }
+    if t == 0 {
+        fuel_ir::bail!("lstm::lstm_layer_forward: LSTM requires non-empty time axis");
+    }
     let h_dim = w.hidden_dim;
     let four_h = 4 * h_dim;
 
@@ -272,6 +275,46 @@ mod tests {
     }
     fn tanh(x: f32) -> f32 {
         x.tanh()
+    }
+
+    /// GAP-308: an input width other than `input_dim`, and an empty time
+    /// axis, are declined with a typed error naming the function.
+    #[test]
+    fn a_mismatched_input_width_or_empty_time_axis_declines() {
+        let (d_in, d_h) = (2, 2);
+        let stack = LstmStack {
+            layers: vec![LstmCellWeights {
+                w_ih: Arc::from(vec![0.0_f32; 4 * d_h * d_in]),
+                w_hh: Arc::from(vec![0.0_f32; 4 * d_h * d_h]),
+                b_ih: Arc::from(vec![0.0_f32; 4 * d_h]),
+                b_hh: Arc::from(vec![0.0_f32; 4 * d_h]),
+                input_dim: d_in,
+                hidden_dim: d_h,
+            }],
+        };
+        let tensor = |dims: &[usize]| {
+            let count = dims.iter().product();
+            Tensor::from_f32(
+                Arc::from(vec![0.0_f32; count]),
+                Shape::from_dims(dims),
+                &Device::cpu(),
+            )
+            .unwrap()
+        };
+        stack
+            .forward(&tensor(&[1, 3, d_in]))
+            .expect("a matching input must build");
+        let text = stack
+            .forward(&tensor(&[1, 3, d_in + 1]))
+            .expect_err("a wrong input width must be declined")
+            .to_string();
+        assert!(text.contains("lstm::lstm_layer_forward"), "{text}");
+        assert!(text.contains("input dim"), "{text}");
+        let text = stack
+            .forward(&tensor(&[1, 0, d_in]))
+            .expect_err("an empty time axis must be declined")
+            .to_string();
+        assert!(text.contains("non-empty time axis"), "{text}");
     }
 
     #[test]
