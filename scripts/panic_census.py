@@ -330,14 +330,10 @@ def print_report():
     print("  .expect(   %d" % expect)
 
 
-# The buffer-length asserts the census was born to reproduce (the architect's
-# hand-list). Named by FILE, not line: line numbers rot, file membership does not.
-# The architect's list named lazy_bert.rs:40 too; that line is a `//!` doc example, not a
-# production assert, so it is no control (the census skips comment text).
-CONTROL_FILES = [
-    "lazy_csm.rs", "lazy_mimi_seanet.rs", "lazy_snac.rs",
-    "lazy_t5.rs", "lazy_voxtral.rs", "lazy_whisper.rs", "lazy_yolov8.rs",
-]
+# History: the census was born to reproduce an architect's hand-list of buffer-length asserts
+# (lazy_csm, lazy_mimi_seanet, lazy_snac, lazy_t5, lazy_voxtral, lazy_whisper, lazy_yolov8; the
+# list's lazy_bert.rs:40 is a `//!` doc example, not a production assert). ARM B no longer reads
+# those live files: converting them away turned the self-test red.
 
 
 def _arm_a():
@@ -348,11 +344,32 @@ def _arm_a():
 
 
 def _arm_b():
-    """The census sees the corpus: the buffer-length control class is present."""
-    sites = census()
-    buf_files = {s[0] for s in sites if s[4]}
-    missing = [f for f in CONTROL_FILES if f not in buf_files]
-    ok = not missing and len([s for s in sites if s[4]]) >= 7
+    """The census sees buffer-length sites: a constructed fixture, never live model files.
+
+    A control sourced from the files this work converts away goes red as the work lands
+    (it did: lazy_snac.rs and lazy_t5.rs). Seven fixture files each carry one production
+    `assert_eq!(buf.len(), a * b, ..)`; the eighth fixture carries the same assert only inside
+    `#[cfg(test)]`, so the census must NOT count it (the negative case).
+    """
+    import tempfile
+
+    prod = 'fn f(buf: &[f32], a: usize, b: usize) { assert_eq!(buf.len(), a * b, "len"); }\n'
+    only_test = "#[cfg(test)]\nmod tests { fn g(buf: &[f32]) { assert_eq!(buf.len(), 2 * 3); } }\n"
+    with tempfile.TemporaryDirectory() as d:
+        paths = []
+        for k in range(7):
+            q = os.path.join(d, "fx_prod_%d.rs" % k)
+            with open(q, "w", encoding="utf-8") as fh:
+                fh.write(prod)
+            paths.append(q)
+        q = os.path.join(d, "fx_test_only.rs")
+        with open(q, "w", encoding="utf-8") as fh:
+            fh.write(only_test)
+        paths.append(q)
+        sites = census(paths)
+    buf = [s for s in sites if s[4]]
+    missing = ["fx_test_only.rs counted"] if any(s[0] == "fx_test_only.rs" for s in sites) else []
+    ok = not missing and len(buf) == 7
     return ok, missing
 
 
@@ -376,7 +393,9 @@ def _arm_c():
     probes_ok = all(c == g for _, c, g in got)
     sites = census()
     doc_sentence_gone = ("lazy_sam.rs", 74) not in {(s[0], s[1]) for s in sites}
-    code_sites_remain = len(sites) >= 150
+    # Non-vacuity only: the census must still list code sites, or `doc_sentence_gone` is
+    # satisfied by an empty census. Not a count floor: every GAP-308 conversion lowers the count.
+    code_sites_remain = len(sites) > 0
     return probes_ok and doc_sentence_gone and code_sites_remain, got, doc_sentence_gone
 
 
@@ -387,7 +406,7 @@ def self_test():
     print("  ARM A (string-aware parse survives ';' and '(' in a message): %s  got=%r"
           % ("PASS" if arm_a else "FAIL", a_args))
     arm_b, missing = _arm_b()
-    print("  ARM B (>=7 buffer-length sites, all control files present):        %s%s"
+    print("  ARM B (7 fixture buffer-length sites counted, test-only one not):  %s%s"
           % ("PASS" if arm_b else "FAIL", "" if not missing else "  missing=%r" % missing))
     arm_c, c_got, c_gone = _arm_c()
     print("  ARM C (a macro in a // comment is not a site, in a string it is): %s  sam:74 gone=%s"

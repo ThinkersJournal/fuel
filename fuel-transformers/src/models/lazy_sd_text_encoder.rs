@@ -329,11 +329,12 @@ impl SdTextEncoder {
         } else {
             until_layer
         };
-        assert!(
-            until >= 0 && (until as usize) < self.weights.layers.len(),
-            "until_layer {until_layer} resolves to {until} out of range [0, {})",
-            self.weights.layers.len(),
-        );
+        if until < 0 || (until as usize) >= self.weights.layers.len() {
+            fuel_ir::bail!(
+                "until_layer {until_layer} resolves to {until} out of range [0, {})",
+                self.weights.layers.len()
+            );
+        }
         let until_idx = until as usize;
 
         let input_ids = token_emb.const_u32_like(tokens.to_vec(), Shape::from_dims(&[seq]))?;
@@ -1033,5 +1034,27 @@ mod tests {
             msg.contains("hidden_size") && msg.contains("num_attention_heads"),
             "the decline must name both operands, got: {msg}"
         );
+    }
+
+    /// GAP-308: an `until_layer` outside the encoder is a typed `Err`, not a panic.
+    #[test]
+    fn forward_until_declines_a_layer_out_of_range() {
+        let cfg = tiny_cfg(ClipTextActivation::QuickGelu, 4);
+        let model = SdTextEncoder {
+            config: cfg.clone(),
+            weights: tiny_weights(&cfg, 11),
+        };
+        let tokens: Vec<u32> = (0..cfg.max_position_embeddings as u32).collect();
+        assert!(
+            model.forward_until_encoder_layer(&tokens, -1).is_ok(),
+            "control: -1 must run"
+        );
+        for bad in [4isize, 99, -5, -99] {
+            let msg = model
+                .forward_until_encoder_layer(&tokens, bad)
+                .expect_err("must decline")
+                .to_string();
+            assert!(msg.contains("until_layer"), "{bad}: {msg}");
+        }
     }
 }

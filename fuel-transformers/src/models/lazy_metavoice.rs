@@ -122,7 +122,9 @@ impl MetaVoiceModel {
         let cfg = &self.config;
         let weights = &self.weights;
         let seq = tokens.len();
-        assert!(seq > 0, "MetaVoiceModel::forward: tokens must be non-empty");
+        if seq == 0 {
+            fuel_ir::bail!("MetaVoiceModel::forward: tokens must be non-empty");
+        }
 
         let h = Tensor::embed_tokens(
             weights.token_embedding.clone(),
@@ -804,5 +806,20 @@ mod tests {
             msg.contains("num_key_value_heads"),
             "the decline must name the relation it rejected, got: {msg}"
         );
+    }
+
+    /// GAP-308: empty tokens are a typed `Err`, not a panic.
+    #[test]
+    fn forward_declines_empty_tokens() {
+        let model = tiny_model();
+        let spk = speaker_vec(&model.config, 0.1);
+        model
+            .forward(&[1, 2, 3, 4], &spk, 0)
+            .expect("control: a non-empty prompt must run");
+        let msg = model
+            .forward(&[], &spk, 0)
+            .expect_err("must decline")
+            .to_string();
+        assert!(msg.contains("non-empty"), "{msg}");
     }
 }

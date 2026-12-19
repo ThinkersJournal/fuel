@@ -203,7 +203,9 @@ impl Qwen2MoeModel {
         let cfg = &self.config;
         let h = cfg.hidden_size;
         let seq = tokens.len();
-        assert!(seq > 0);
+        if seq == 0 {
+            fuel_ir::bail!("Qwen2MoeModel: tokens must be non-empty");
+        }
 
         let embed = Tensor::from_f32(
             self.weights.token_embedding.clone(),
@@ -701,6 +703,10 @@ mod tests {
         let flat = logits.realize_f32();
         assert_eq!(flat.len(), 1 * tokens.len() * cfg.vocab_size);
         assert!(flat.iter().all(|v| v.is_finite()));
+
+        // GAP-308: empty tokens are a typed `Err`, not a panic (the call above is the control).
+        let msg = model.forward(&[]).expect_err("must decline").to_string();
+        assert!(msg.contains("non-empty"), "{msg}");
 
         // Phase 6a oracle gate.
         let flat_ref = logits.realize_f32();
