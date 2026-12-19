@@ -235,11 +235,12 @@ impl NomicBertModel {
             )?;
             let tt_ids: Vec<u32> = match token_type_ids {
                 Some(ids) => {
-                    assert_eq!(
-                        ids.len(),
-                        seq,
-                        "token_type_ids length must match tokens length"
-                    );
+                    if ids.len() != seq {
+                        fuel_ir::bail!(
+                            "token_type_ids length {} must match tokens length {seq}",
+                            ids.len()
+                        );
+                    }
                     ids.to_vec()
                 }
                 None => vec![0; seq],
@@ -411,10 +412,9 @@ impl NomicBertModel {
             }
         }
         let depth = weights.layers.len();
-        assert!(
-            *layer_ids.last().unwrap() < depth,
-            "layer_ids must all be in [0, n_layer = {depth})",
-        );
+        if *layer_ids.last().unwrap() >= depth {
+            fuel_ir::bail!("layer_ids must all be in [0, n_layer = {depth})");
+        }
 
         let word_emb_t = Tensor::from_f32(
             weights.word_embedding.clone(),
@@ -432,11 +432,12 @@ impl NomicBertModel {
             )?;
             let tt_ids: Vec<u32> = match token_type_ids {
                 Some(ids) => {
-                    assert_eq!(
-                        ids.len(),
-                        seq,
-                        "token_type_ids length must match tokens length"
-                    );
+                    if ids.len() != seq {
+                        fuel_ir::bail!(
+                            "token_type_ids length {} must match tokens length {seq}",
+                            ids.len()
+                        );
+                    }
                     ids.to_vec()
                 }
                 None => vec![0; seq],
@@ -1404,6 +1405,24 @@ mod tests {
         declines(
             model.forward_intermediate_layers(&[1], &[1, 0], None, None),
             "strictly increasing",
+        );
+        model
+            .forward_intermediate_layers(&[1], &[0], None, None)
+            .expect("control: layer 0 is in range");
+        declines(
+            model.forward_intermediate_layers(&[1], &[999], None, None),
+            "layer_ids must all be in",
+        );
+        model
+            .forward(&[1, 2], Some(&[0, 0]), None)
+            .expect("control: matching token_type_ids");
+        declines(
+            model.forward(&[1, 2], Some(&[0]), None),
+            "token_type_ids length",
+        );
+        declines(
+            model.forward_intermediate_layers(&[1, 2], &[0], Some(&[0]), None),
+            "token_type_ids length",
         );
     }
 }

@@ -316,10 +316,9 @@ impl ClipTextModel {
             }
         }
         let depth = weights.layers.len();
-        assert!(
-            *layer_ids.last().unwrap() < depth,
-            "layer_ids must all be in [0, num_hidden_layers = {depth})",
-        );
+        if *layer_ids.last().unwrap() >= depth {
+            fuel_ir::bail!("layer_ids must all be in [0, num_hidden_layers = {depth})");
+        }
 
         let token_embeds = Tensor::embed_tokens(
             weights.token_embedding.clone(),
@@ -511,10 +510,9 @@ impl ClipVisionModel {
             }
         }
         let depth = weights.layers.len();
-        assert!(
-            *layer_ids.last().unwrap() < depth,
-            "layer_ids must all be in [0, num_hidden_layers = {depth})",
-        );
+        if *layer_ids.last().unwrap() >= depth {
+            fuel_ir::bail!("layer_ids must all be in [0, num_hidden_layers = {depth})");
+        }
 
         // Same prep as forward().
         let conv_w = pixel_values.const_f32_like(
@@ -1301,6 +1299,13 @@ mod tests {
             model.forward_intermediate_layers(&[1], &[1, 0]),
             "strictly increasing",
         );
+        model
+            .forward_intermediate_layers(&[1], &[0])
+            .expect("control: layer 0 is in range");
+        declines(
+            model.forward_intermediate_layers(&[1], &[999]),
+            "layer_ids must all be in",
+        );
         let cfg = tiny_vision_cfg();
         let side = cfg.image_size;
         let vision = ClipVisionModel {
@@ -1320,6 +1325,13 @@ mod tests {
         declines(
             vision.forward_intermediate_layers(&img, &[1, 0]),
             "strictly increasing",
+        );
+        vision
+            .forward_intermediate_layers(&img, &[0])
+            .expect("control: layer 0 is in range");
+        declines(
+            vision.forward_intermediate_layers(&img, &[999]),
+            "layer_ids must all be in",
         );
     }
 }
