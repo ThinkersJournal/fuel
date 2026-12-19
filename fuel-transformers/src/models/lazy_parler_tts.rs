@@ -168,7 +168,12 @@ impl ParlerDecoderModel {
             .shape()
             .dims3()
             .map_err(|e| e.context("ParlerDecoderModel::forward: input_ids"))?;
-        assert_eq!(dims[0], 1, "v1 supports batch == 1");
+        if dims[0] != 1 {
+            fuel_ir::bail!(
+                "ParlerDecoderModel::forward: v1 supports batch == 1, got {}",
+                dims[0]
+            );
+        }
         if dims[1] != cfg.num_codebooks {
             return Err(fuel_ir::error::Error::Msg(format!(
                 "parler_tts: expected {} codebooks (the model's codebook count), got {} on the \
@@ -1020,5 +1025,43 @@ mod tests {
             msg.contains("kv_heads") || msg.contains("multiple"),
             "the decline must name the relation it rejected, got: {msg}"
         );
+    }
+
+    /// GAP-308: a batch other than 1 is a typed `Err`, not a panic.
+    #[test]
+    fn forward_declines_a_batch_of_two() {
+        let cfg = tiny_config();
+        let model = ParlerDecoderModel {
+            config: cfg.clone(),
+            weights: tiny_weights(&cfg),
+        };
+        let dev = Device::cpu();
+        let anchor = Tensor::from_f32(vec![0.0_f32; 1], Shape::from_dims(&[1]), &dev).unwrap();
+        let ids = |b: usize| {
+            anchor
+                .const_u32_like(
+                    vec![1_u32; b * cfg.num_codebooks * 3],
+                    Shape::from_dims(&[b, cfg.num_codebooks, 3]),
+                )
+                .unwrap()
+        };
+        let encoder_states = anchor
+            .const_f32_like(
+                Arc::<[f32]>::from(
+                    (0..(5 * cfg.hidden_size))
+                        .map(|i| (i as f32) * 0.01)
+                        .collect::<Vec<_>>(),
+                ),
+                Shape::from_dims(&[1, 5, cfg.hidden_size]),
+            )
+            .unwrap();
+        model
+            .forward(&ids(1), None, &encoder_states, 0)
+            .expect("control: batch 1 must run");
+        let msg = model
+            .forward(&ids(2), None, &encoder_states, 0)
+            .expect_err("must decline")
+            .to_string();
+        assert!(msg.contains("batch"), "{msg}");
     }
 }

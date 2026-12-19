@@ -81,7 +81,9 @@ impl SpeakerEncoderModel {
         let b = dims[0];
         let t = dims[1];
         let d = dims[2];
-        assert_eq!(b, 1, "v1 supports batch == 1");
+        if b != 1 {
+            fuel_ir::bail!("SpeakerEncoderModel::forward: v1 supports batch == 1, got {b}");
+        }
         if d != cfg.mel_n_channels {
             return Err(fuel_ir::error::Error::Msg(format!(
                 "MetaVoice speaker-encoder: input feature dim {} must equal mel_n_channels {}; \
@@ -377,5 +379,26 @@ mod tests {
         assert_eq!(p.model_hidden_size, 256);
         assert_eq!(p.model_embedding_size, 256);
         assert_eq!(p.mel_n_channels, 40);
+    }
+
+    /// GAP-308: a batch other than 1 is a typed `Err`, not a panic.
+    #[test]
+    fn forward_declines_a_batch_of_two() {
+        let model = tiny_model();
+        let mel = model.config.mel_n_channels;
+        let t = 5;
+        let mk = |b: usize| {
+            Tensor::from_f32(
+                (0..(b * t * mel))
+                    .map(|i| (i as f32) * 0.01)
+                    .collect::<Vec<_>>(),
+                Shape::from_dims(&[b, t, mel]),
+                &Device::cpu(),
+            )
+            .unwrap()
+        };
+        model.forward(&mk(1)).expect("control: batch 1 must run");
+        let msg = model.forward(&mk(2)).expect_err("must decline").to_string();
+        assert!(msg.contains("batch"), "{msg}");
     }
 }
