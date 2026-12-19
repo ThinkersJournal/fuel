@@ -167,11 +167,12 @@ impl VggModel {
             )));
         }
         let flat_dim = c * h * w;
-        assert_eq!(
-            flat_dim, self.weights.fc1.in_features,
-            "VGG fc1.in_features mismatch: flattened {flat_dim} vs weight {}",
-            self.weights.fc1.in_features
-        );
+        if flat_dim != self.weights.fc1.in_features {
+            fuel_ir::bail!(
+                "VGG fc1.in_features mismatch: flattened {flat_dim} vs weight {}",
+                self.weights.fc1.in_features
+            );
+        }
         let flat = x.reshape(Shape::from_dims(&[n, flat_dim]))?;
 
         let h1 = self.apply_fc(&flat, &self.weights.fc1)?.relu();
@@ -193,12 +194,19 @@ impl VggModel {
         let dims = image.shape();
         let dims = dims.dims();
         crate::models::input_guard::image_nchw(image, 3, "VggModel::run_backbone: image")?;
-        assert_eq!(dims[2], dims[3], "VGG expects square inputs");
-        assert!(
-            dims[2].is_multiple_of(32),
-            "VGG input H must be divisible by 32 (5 stride-2 pools), got {}",
-            dims[2],
-        );
+        if dims[2] != dims[3] {
+            fuel_ir::bail!(
+                "VggModel::run_backbone: VGG expects square inputs, got {}x{}",
+                dims[2],
+                dims[3]
+            );
+        }
+        if !dims[2].is_multiple_of(32) {
+            fuel_ir::bail!(
+                "VggModel::run_backbone: VGG input H must be divisible by 32 (5 stride-2 pools), got {}",
+                dims[2]
+            );
+        }
 
         let mut x = image.clone();
         for block in &self.weights.blocks {
@@ -430,6 +438,48 @@ mod tests {
             msg.contains("head_spatial"),
             "expected a head_spatial decline, got: {msg}"
         );
+    }
+
+    fn rect_image(h: usize, w: usize) -> Tensor {
+        let data: Arc<[f32]> = Arc::from(vec![0.5_f32; 3 * h * w]);
+        Tensor::from_f32(data, Shape::from_dims(&[1, 3, h, w]), &Device::cpu()).unwrap()
+    }
+
+    /// GAP-308: a non-square image, an extent not divisible by 32, and a
+    /// first FC layer whose width disagrees with the flattened features are
+    /// declined with typed errors.
+    #[test]
+    fn square_extent_and_fc1_width_are_declined_not_asserted() {
+        let cfg = tiny_cfg(VggVariant::Vgg13);
+        let weights = build_weights(&cfg, 11);
+        let model = VggModel {
+            config: cfg.clone(),
+            weights: weights.clone(),
+        };
+        model
+            .forward(&rect_image(32, 32))
+            .expect("canonical input must build");
+        let text = model
+            .forward(&rect_image(32, 64))
+            .expect_err("a non-square input must be declined")
+            .to_string();
+        assert!(text.contains("square"), "{text}");
+        let text = model
+            .forward(&rect_image(33, 33))
+            .expect_err("an extent not divisible by 32 must be declined")
+            .to_string();
+        assert!(text.contains("divisible by 32"), "{text}");
+        let mut bad = weights;
+        bad.fc1.in_features += 1;
+        let model = VggModel {
+            config: cfg,
+            weights: bad,
+        };
+        let text = model
+            .forward(&rect_image(32, 32))
+            .expect_err("a wrong fc1 width must be declined")
+            .to_string();
+        assert!(text.contains("fc1.in_features"), "{text}");
     }
 
     #[test]
