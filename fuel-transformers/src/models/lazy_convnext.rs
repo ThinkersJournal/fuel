@@ -312,12 +312,12 @@ impl ConvNextModel {
         let cfg = &self.config;
         let cin = cfg.in_channels;
         let s = cfg.image_size;
-        assert_eq!(
-            image.len(),
-            cin * s * s,
-            "forward: image has {} elements, expected {cin}×{s}×{s}",
-            image.len()
-        );
+        if image.len() != cin * s * s {
+            fuel_ir::bail!(
+                "forward: image has {} elements, expected {cin}×{s}×{s}",
+                image.len()
+            );
+        }
         let x = Tensor::from_f32(
             image.to_vec(),
             Shape::from_dims(&[1, cin, s, s]),
@@ -325,10 +325,9 @@ impl ConvNextModel {
         )?;
 
         let p = cfg.stem_patch;
-        assert!(
-            s.is_multiple_of(p),
-            "image_size {s} must be divisible by stem_patch {p}"
-        );
+        if !s.is_multiple_of(p) {
+            fuel_ir::bail!("image_size {s} must be divisible by stem_patch {p}");
+        }
         let h1 = s / p;
         let d0 = cfg.dims[0];
         let x = conv2d_stride_eq_kernel(
@@ -550,14 +549,12 @@ fn conv2d_stride_eq_kernel(
     h: usize,
     w_sz: usize,
 ) -> fuel_ir::error::Result<Tensor> {
-    assert!(
-        h.is_multiple_of(k),
-        "conv2d_stride_eq_kernel: H={h} % k={k} != 0"
-    );
-    assert!(
-        w_sz.is_multiple_of(k),
-        "conv2d_stride_eq_kernel: W={w_sz} % k={k} != 0"
-    );
+    if !h.is_multiple_of(k) {
+        fuel_ir::bail!("conv2d_stride_eq_kernel: H={h} % k={k} != 0");
+    }
+    if !w_sz.is_multiple_of(k) {
+        fuel_ir::bail!("conv2d_stride_eq_kernel: W={w_sz} % k={k} != 0");
+    }
     let h_out = h / k;
     let w_out = w_sz / k;
     // Reshape [1, Cin, H, W] → [1, Cin, H/k, k, W/k, k]. Logical-only;
@@ -931,6 +928,57 @@ mod tests {
 
     // tiny_cfg + zero_weights are now public helpers at module top
     // level; tests below import them via `use super::*;`.
+
+    /// GAP-308: an image buffer of the wrong length, an `image_size` that the stem
+    /// patch does not divide and a feature map the downsample kernel does not divide
+    /// are typed errors, not panics.
+    #[test]
+    fn inputs_and_configs_it_cannot_run_decline() {
+        let cfg = tiny_cfg();
+        let model = ConvNextModel {
+            weights: zero_weights(&cfg),
+            config: cfg.clone(),
+        };
+        let n = cfg.in_channels * cfg.image_size * cfg.image_size;
+        model
+            .forward(&vec![0.0_f32; n])
+            .expect("control: a conforming image must run");
+        let t = model
+            .forward(&vec![0.0_f32; n - 1])
+            .expect_err("short image")
+            .to_string();
+        assert!(t.contains("image has"), "{t}");
+        let mut odd = cfg.clone();
+        odd.image_size = cfg.stem_patch * 2 + 1;
+        let m = ConvNextModel {
+            weights: zero_weights(&odd),
+            config: odd.clone(),
+        };
+        let t = m
+            .forward(&vec![
+                0.0_f32;
+                odd.in_channels * odd.image_size * odd.image_size
+            ])
+            .expect_err("image_size not divisible by stem_patch")
+            .to_string();
+        assert!(t.contains("divisible by stem_patch"), "{t}");
+        let mut odd_map = cfg.clone();
+        odd_map.image_size = cfg.stem_patch * 5;
+        let m = ConvNextModel {
+            weights: zero_weights(&odd_map),
+            config: odd_map.clone(),
+        };
+        let t = m
+            .forward(&vec![
+                0.0_f32;
+                odd_map.in_channels
+                    * odd_map.image_size
+                    * odd_map.image_size
+            ])
+            .expect_err("odd feature map at the downsample")
+            .to_string();
+        assert!(t.contains("conv2d_stride_eq_kernel"), "{t}");
+    }
 
     #[test]
     fn forward_shape_and_finite_tiny() {
