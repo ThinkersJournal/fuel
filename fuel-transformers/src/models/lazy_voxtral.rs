@@ -754,16 +754,15 @@ fn substitute_audio_embeds(
     let seq = tokens.len();
     let a_dims = audio_embeds.shape();
     let a_dims = a_dims.dims();
-    assert_eq!(
-        a_dims.len(),
-        2,
-        "substitute_audio_embeds: audio_embeds must be rank-2 [n, hidden]"
-    );
-    assert_eq!(
-        a_dims[1], hidden,
-        "substitute_audio_embeds: audio_embeds last dim {} != text hidden {}",
-        a_dims[1], hidden
-    );
+    if a_dims.len() != 2 {
+        fuel_ir::bail!("substitute_audio_embeds: audio_embeds must be rank-2 [n, hidden]");
+    }
+    if a_dims[1] != hidden {
+        fuel_ir::bail!(
+            "substitute_audio_embeds: audio_embeds last dim {} != text hidden {hidden}",
+            a_dims[1]
+        );
+    }
 
     let audio_positions: Vec<usize> = tokens
         .iter()
@@ -776,13 +775,13 @@ fn substitute_audio_embeds(
         return Ok(text_embeds.clone());
     }
 
-    assert_eq!(
-        audio_positions.len(),
-        a_dims[0],
-        "substitute_audio_embeds: {} audio tokens vs {} audio embeddings",
-        audio_positions.len(),
-        a_dims[0]
-    );
+    if audio_positions.len() != a_dims[0] {
+        fuel_ir::bail!(
+            "substitute_audio_embeds: {} audio tokens vs {} audio embeddings",
+            audio_positions.len(),
+            a_dims[0]
+        );
+    }
 
     // Build the scatter index `(seq,)`:
     //   for audio-token positions, the index into `audio_embeds`'s rows
@@ -1526,5 +1525,42 @@ mod tests {
         for (a, b) in v.iter().zip(want.iter()) {
             assert!((a - b).abs() < 1e-6);
         }
+    }
+
+    /// GAP-308: audio embeddings of the wrong rank or width, and a count that disagrees
+    /// with the audio tokens, are typed errors, not panics.
+    #[test]
+    fn substitute_audio_embeds_declines_a_bad_audio_input() {
+        let hidden = 3;
+        let tokens = vec![10_u32, 99, 20, 99];
+        let mk = |dims: &[usize]| {
+            let n: usize = dims.iter().product();
+            Tensor::from_f32(vec![1.0_f32; n], Shape::from_dims(dims), &Device::cpu()).unwrap()
+        };
+        let text = |a: &Tensor| {
+            a.const_f32_like(
+                Arc::<[f32]>::from(vec![1.0_f32; 4 * hidden]),
+                Shape::from_dims(&[1, 4, hidden]),
+            )
+            .unwrap()
+        };
+        let ok = mk(&[2, hidden]);
+        substitute_audio_embeds(&text(&ok), &ok, &tokens, 99, hidden)
+            .expect("control: matching audio must run");
+        let r3 = mk(&[1, 2, hidden]);
+        let t = substitute_audio_embeds(&text(&r3), &r3, &tokens, 99, hidden)
+            .expect_err("rank 3")
+            .to_string();
+        assert!(t.contains("rank-2"), "{t}");
+        let wide = mk(&[2, hidden + 1]);
+        let t = substitute_audio_embeds(&text(&wide), &wide, &tokens, 99, hidden)
+            .expect_err("width")
+            .to_string();
+        assert!(t.contains("last dim"), "{t}");
+        let three = mk(&[3, hidden]);
+        let t = substitute_audio_embeds(&text(&three), &three, &tokens, 99, hidden)
+            .expect_err("count")
+            .to_string();
+        assert!(t.contains("audio tokens vs"), "{t}");
     }
 }

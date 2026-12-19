@@ -996,17 +996,19 @@ impl PaddleOcrVlNaVitModel {
             .shape()
             .dims4()
             .map_err(|e| e.context("PaddleOcrVlNaVitModel::forward: pixel_values"))?;
-        assert_eq!(
-            dims[0], 1,
-            "PaddleOcrVlNaVitModel::forward: only batch=1 is supported (v1); got batch={}",
-            dims[0],
-        );
+        if dims[0] != 1 {
+            fuel_ir::bail!(
+                "PaddleOcrVlNaVitModel::forward: only batch=1 is supported (v1); got batch={}",
+                dims[0]
+            );
+        }
         let h = dims[2];
         let w = dims[3];
-        assert!(
-            h > 0 && w > 0,
-            "PaddleOcrVlNaVitModel::forward: H and W must be positive, got ({h}, {w})",
-        );
+        if h == 0 || w == 0 {
+            fuel_ir::bail!(
+                "PaddleOcrVlNaVitModel::forward: H and W must be positive, got ({h}, {w})"
+            );
+        }
         // A caller error, so a typed decline rather than a panic (GAP-328). It must
         // NOT simply be deleted: the patch conv2d (stride = kernel, pad 0) floors
         // exactly as `h / patch_size` does below, so without this check a
@@ -1033,7 +1035,11 @@ impl PaddleOcrVlNaVitModel {
         let w_patches = w / cfg.patch_size;
         let num_patches = h_patches * w_patches;
         let merge = cfg.spatial_merge_size;
-        assert!(merge >= 1, "spatial_merge_size must be >= 1, got {merge}");
+        if merge < 1 {
+            fuel_ir::bail!(
+                "PaddleOcrVlNaVitModel::forward: spatial_merge_size must be >= 1, got {merge}"
+            );
+        }
         // No check here that the patch grid divides by `merge` (GAP-328). The
         // projector reshape to `[h/m, m, w/m, m, hidden]` rejects every such grid
         // with a typed build error, and it does so COMPLETELY:
@@ -1042,7 +1048,11 @@ impl PaddleOcrVlNaVitModel {
         // turned that typed error into a crash.
 
         let head_dim = cfg.head_dim();
-        assert_eq!(head_dim % 2, 0, "head_dim must be even for split-half RoPE");
+        if !head_dim.is_multiple_of(2) {
+            fuel_ir::bail!(
+                "PaddleOcrVlNaVitModel::forward: head_dim must be even for split-half RoPE, got {head_dim}"
+            );
+        }
 
         // 2D RoPE tables for this specific grid.
         let (cos_data, sin_data) =
@@ -2075,6 +2085,46 @@ mod tests {
                 &Device::cpu(),
             )
             .unwrap()
+        }
+
+        /// GAP-308: a batch other than 1, a merge size of zero and an odd head
+        /// dimension are typed errors on the NaViT forward, not panics.
+        #[test]
+        fn navit_forward_declines_a_batch_merge_and_head_dim_it_cannot_use() {
+            let cfg = navit_cfg();
+            let text_hidden = 24;
+            let model_for = |c: &PaddleOcrVlNaVitConfig| {
+                PaddleOcrVlNaVitModel::new(c.clone(), text_hidden, navit_weights(&cfg, text_hidden))
+            };
+            let px = navit_pixels(&cfg, cfg.base_image_size, cfg.base_image_size);
+            model_for(&cfg)
+                .forward(&px)
+                .expect("control: a conforming call must run");
+            let two = Tensor::from_f32(
+                Arc::from(vec![0.1_f32; 2 * cfg.num_channels * 8 * 8]),
+                Shape::from_dims(&[2, cfg.num_channels, 8, 8]),
+                &Device::cpu(),
+            )
+            .unwrap();
+            let t = model_for(&cfg)
+                .forward(&two)
+                .expect_err("batch")
+                .to_string();
+            assert!(t.contains("only batch=1"), "{t}");
+            let mut zero_merge = cfg.clone();
+            zero_merge.spatial_merge_size = 0;
+            let t = model_for(&zero_merge)
+                .forward(&px)
+                .expect_err("merge")
+                .to_string();
+            assert!(t.contains("spatial_merge_size"), "{t}");
+            let mut odd_head = cfg.clone();
+            odd_head.hidden_size = 12;
+            let t = model_for(&odd_head)
+                .forward(&px)
+                .expect_err("head dim")
+                .to_string();
+            assert!(t.contains("head_dim must be even"), "{t}");
         }
 
         fn navit_model(text_hidden: usize) -> PaddleOcrVlNaVitModel {
