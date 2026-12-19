@@ -38,7 +38,6 @@ checksum = "df3ca8d1551af9c10613a1d38022524dc2ea76206f87b36e9d273bbe8e3e8d05"
 dependencies = [
  "cfg-if",
  "const-random",
- "getrandom 0.3.4",
  "getrandom 0.4.4",
  "once_cell",
  "serde",
@@ -1853,7 +1852,7 @@ checksum = "42703706b716c37f96a77aea830392ad231f44c9e9a67872fa5548707e11b11c"
 
 [[package]]
 name = "fuel"
-version = "0.100.2"
+version = "0.101.0"
 dependencies = [
  "fuel-backend-contract",
  "fuel-cpu-backend",
@@ -1868,7 +1867,7 @@ dependencies = [
 
 [[package]]
 name = "fuel-aocl-cpu-backend"
-version = "0.100.2"
+version = "0.101.0"
 dependencies = [
  "aocl-blas",
  "aocl-types",
@@ -1882,7 +1881,7 @@ dependencies = [
 
 [[package]]
 name = "fuel-backend-contract"
-version = "0.100.2"
+version = "0.101.0"
 dependencies = [
  "fuel-ir",
  "half",
@@ -1890,14 +1889,14 @@ dependencies = [
 
 [[package]]
 name = "fuel-conv"
-version = "0.100.2"
+version = "0.101.0"
 dependencies = [
  "num-traits",
 ]
 
 [[package]]
 name = "fuel-correctness-fixtures"
-version = "0.100.2"
+version = "0.101.0"
 dependencies = [
  "bytemuck",
  "fuel-ir",
@@ -1907,7 +1906,7 @@ dependencies = [
 
 [[package]]
 name = "fuel-cpu-backend"
-version = "0.100.2"
+version = "0.101.0"
 dependencies = [
  "accelerate-src",
  "bytemuck",
@@ -1933,7 +1932,7 @@ dependencies = [
 
 [[package]]
 name = "fuel-cpu-kernels"
-version = "0.100.2"
+version = "0.101.0"
 dependencies = [
  "float8",
  "half",
@@ -1943,7 +1942,7 @@ dependencies = [
 
 [[package]]
 name = "fuel-cuda-backend"
-version = "0.100.2"
+version = "0.101.0"
 dependencies = [
  "baracuda-core",
  "baracuda-cublas",
@@ -1977,7 +1976,7 @@ dependencies = [
 
 [[package]]
 name = "fuel-cuda-dispatch"
-version = "0.100.2"
+version = "0.101.0"
 dependencies = [
  "baracuda-cuda-seam",
  "baracuda-nvrtc",
@@ -1997,7 +1996,7 @@ dependencies = [
 
 [[package]]
 name = "fuel-datasets"
-version = "0.100.2"
+version = "0.101.0"
 dependencies = [
  "byteorder",
  "fuel-hub",
@@ -2013,7 +2012,7 @@ dependencies = [
 
 [[package]]
 name = "fuel-dispatch"
-version = "0.100.2"
+version = "0.101.0"
 dependencies = [
  "baracuda-kernels-types",
  "bytemuck",
@@ -2047,7 +2046,7 @@ dependencies = [
 
 [[package]]
 name = "fuel-examples"
-version = "0.100.2"
+version = "0.101.0"
 dependencies = [
  "ab_glyph",
  "accelerate-src",
@@ -2093,7 +2092,7 @@ dependencies = [
 
 [[package]]
 name = "fuel-formats"
-version = "0.100.2"
+version = "0.101.0"
 dependencies = [
  "bytemuck",
  "byteorder",
@@ -2113,7 +2112,7 @@ dependencies = [
 
 [[package]]
 name = "fuel-graph"
-version = "0.100.2"
+version = "0.101.0"
 dependencies = [
  "fireline-grammar",
  "float8",
@@ -2125,7 +2124,7 @@ dependencies = [
 
 [[package]]
 name = "fuel-hardware"
-version = "0.100.2"
+version = "0.101.0"
 dependencies = [
  "fuel-cpu-backend",
  "fuel-cuda-backend",
@@ -2138,14 +2137,14 @@ dependencies = [
 
 [[package]]
 name = "fuel-hub"
-version = "0.100.2"
+version = "0.101.0"
 dependencies = [
  "hf-hub",
 ]
 
 [[package]]
 name = "fuel-inference"
-version = "0.100.2"
+version = "0.101.0"
 dependencies = [
  "fuel",
  "fuel-backend-contract",
@@ -2165,7 +2164,7 @@ dependencies = [
 
 [[package]]
 name = "fuel-ir"
-version = "0.100.2"
+version = "0.101.0"
 dependencies = [
  "float8",
  "half",
@@ -2181,7 +2180,7 @@ dependencies = [
 
 [[package]]
 name = "fuel-kernels-source"
-version = "0.100.2"
+version = "0.101.0"
 dependencies = [
  "fuel-quantized",
  "vulkane-kernels-source",
@@ -2189,7 +2188,7 @@ dependencies = [
 
 [[package]]
 name = "fuel-kiss-ref-backend"
-version = "0.100.2"
+version = "0.101.0"
 dependencies = [
  "fireline-grammar",
  "fuel-ir",
@@ -2201,11 +2200,11 @@ dependencies = [
 
 [[package]]
 name = "fuel-kv-pool"
-version = "0.100.2"
+version = "0.101.0"
 
 [[package]]
 name = "fuel-lazy-examples"
-version = "0.100.2"
+version = "0.101.0"
 dependencies = [
  "fuel",
  "fuel-backend-contract",
@@ -2225,7 +2224,7 @@ dependencies = [
 
 [[package]]
 name = "fuel-loaders"
-version = "0.100.2"
+version = "0.101.0"
 dependencies = [
  "bytemuck",
  "byteorder",
@@ -2248,7 +2247,7 @@ dependencies = [
 
 [[package]]
 name = "fuel-memory"
-version = "0.100.2"
+version = "0.101.0"
 dependencies = [
  "bytemuck",
  "fuel-cpu-backend",
@@ -2264,7 +2263,7 @@ dependencies = [
 
 [[package]]
 name = "fuel-metal-backend"
-version = "0.100.2"
+version = "0.101.0"
 dependencies = [
  "fuel-backend-contract",
  "fuel-cpu-backend",
@@ -2281,7 +2280,7 @@ dependencies = [
 
 [[package]]
 name = "fuel-metal-kernels"
-version = "0.100.2"
+version = "0.101.0"
 dependencies = [
  "anyhow",
  "clap",
@@ -2299,7 +2298,7 @@ dependencies = [
 
 [[package]]
 name = "fuel-mkl-cpu-backend"
-version = "0.100.2"
+version = "0.101.0"
 dependencies = [
  "fuel-conv",
  "fuel-cpu-backend",
@@ -2312,7 +2311,7 @@ dependencies = [
 
 [[package]]
 name = "fuel-model-core"
-version = "0.100.2"
+version = "0.101.0"
 dependencies = [
  "fuel-model-fixture",
  "fuel-model-umbrella-fixture",
@@ -2324,7 +2323,7 @@ dependencies = [
 
 [[package]]
 name = "fuel-model-fixture"
-version = "0.100.2"
+version = "0.101.0"
 dependencies = [
  "fuel-model-core",
  "inventory",
@@ -2332,7 +2331,7 @@ dependencies = [
 
 [[package]]
 name = "fuel-model-llama"
-version = "0.100.2"
+version = "0.101.0"
 dependencies = [
  "fuel-cuda-backend",
  "fuel-dispatch",
@@ -2356,7 +2355,7 @@ dependencies = [
 
 [[package]]
 name = "fuel-model-phi"
-version = "0.100.2"
+version = "0.101.0"
 dependencies = [
  "fuel-cuda-backend",
  "fuel-dispatch",
@@ -2375,7 +2374,7 @@ dependencies = [
 
 [[package]]
 name = "fuel-model-umbrella-fixture"
-version = "0.100.2"
+version = "0.101.0"
 dependencies = [
  "fuel-model-core",
  "fuel-model-fixture",
@@ -2384,7 +2383,7 @@ dependencies = [
 
 [[package]]
 name = "fuel-nn"
-version = "0.100.2"
+version = "0.101.0"
 dependencies = [
  "fuel-formats",
  "fuel-graph",
@@ -2400,7 +2399,7 @@ dependencies = [
 
 [[package]]
 name = "fuel-onnx"
-version = "0.100.2"
+version = "0.101.0"
 dependencies = [
  "anyhow",
  "clap",
@@ -2412,7 +2411,7 @@ dependencies = [
 
 [[package]]
 name = "fuel-parallel"
-version = "0.100.2"
+version = "0.101.0"
 dependencies = [
  "fuel",
  "fuel-cuda-backend",
@@ -2423,7 +2422,7 @@ dependencies = [
 
 [[package]]
 name = "fuel-posttrain"
-version = "0.100.2"
+version = "0.101.0"
 dependencies = [
  "fuel-ir",
  "fuel-tensor",
@@ -2431,7 +2430,7 @@ dependencies = [
 
 [[package]]
 name = "fuel-quantized"
-version = "0.100.2"
+version = "0.101.0"
 dependencies = [
  "bytemuck",
  "byteorder",
@@ -2444,7 +2443,7 @@ dependencies = [
 
 [[package]]
 name = "fuel-tensor"
-version = "0.100.2"
+version = "0.101.0"
 dependencies = [
  "accelerate-src",
  "anyhow",
@@ -2508,7 +2507,7 @@ dependencies = [
 
 [[package]]
 name = "fuel-tensor-tools"
-version = "0.100.2"
+version = "0.101.0"
 dependencies = [
  "anyhow",
  "byteorder",
@@ -2522,11 +2521,11 @@ dependencies = [
 
 [[package]]
 name = "fuel-test-support"
-version = "0.100.2"
+version = "0.101.0"
 
 [[package]]
 name = "fuel-training"
-version = "0.100.2"
+version = "0.101.0"
 dependencies = [
  "fuel",
  "fuel-dispatch",
@@ -2541,7 +2540,7 @@ dependencies = [
 
 [[package]]
 name = "fuel-transformers"
-version = "0.100.2"
+version = "0.101.0"
 dependencies = [
  "accelerate-src",
  "anyhow",
@@ -2581,7 +2580,7 @@ dependencies = [
 
 [[package]]
 name = "fuel-vulkan-backend"
-version = "0.100.2"
+version = "0.101.0"
 dependencies = [
  "bytemuck",
  "fuel-backend-contract",
@@ -2600,7 +2599,7 @@ dependencies = [
 
 [[package]]
 name = "fuel-vulkan-dispatch"
-version = "0.100.2"
+version = "0.101.0"
 dependencies = [
  "bytemuck",
  "fuel-conv",
@@ -2617,7 +2616,7 @@ dependencies = [
 
 [[package]]
 name = "fuel-vulkan-kernels"
-version = "0.100.2"
+version = "0.101.0"
 
 [[package]]
 name = "futures"
@@ -3516,21 +3515,21 @@ dependencies = [
 
 [[package]]
 name = "kiss-classify-vocab"
-version = "0.6.2"
+version = "0.9.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "23cb57f9f3e471333ce18ea38ba6c69f2a17b36af17acb867e21d9e43da23c1d"
+checksum = "acf42466c3dac2ad7d2e378f2f3b1a3968739240e60142b73c95596d259ce61d"
 
 [[package]]
 name = "kiss-ops-vocab"
-version = "0.6.2"
+version = "0.9.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6e38d5d83511cb1abf4fd4e3ae77c1b18ac00b685a1cd1abec080bb6b25b7537"
+checksum = "5c9c061c75a28df214bfbedccca59b0e57bfd5584ab3e6a9c2e5975dc132f162"
 
 [[package]]
 name = "kiss-ref-core"
-version = "0.6.2"
+version = "0.9.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ea4c8d77eccffcdd0af59573a1c02aa6d6e65fc18b2b8d02b9cc3353df597982"
+checksum = "2478751a62e461be58374defcd762f4b4d206640b2029b263af5c5ba72b1aeea"
 dependencies = [
  "half",
  "kiss-classify-vocab",
@@ -5070,7 +5069,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "86c8de8f13bac4bb046743409c751e2343621c0293a805c143ede57c5c95c3f8"
 dependencies = [
  "aws-lc-rs",
- "log",
  "once_cell",
  "rustls-pki-types",
  "rustls-webpki",
@@ -5824,7 +5822,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "32497e9a4c7b38532efcdebeef879707aa9f794296a4f0244f6f69e9bc8574bd"
 dependencies = [
  "fastrand",
- "getrandom 0.3.4",
+ "getrandom 0.4.4",
  "once_cell",
  "rustix",
  "windows-sys 0.61.2",
@@ -6118,9 +6116,9 @@ checksum = "8df9b6e13f2d32c91b9bd719c00d1958837bc7dec474d94952798cc8e69eeec3"
 
 [[package]]
 name = "tracing"
-version = "0.1.44"
+version = "0.1.45"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "63e71662fa4b2a2c3a26f570f037eb95bb1f85397f3cd8076caed2f026a6d100"
+checksum = "9261c4c33832b1ab2d4467efefbcb48b616461db0bc85dbbb398ef8058d71e77"
 dependencies = [
  "pin-project-lite",
  "tracing-attributes",
@@ -6142,13 +6140,13 @@ dependencies = [
 
 [[package]]
 name = "tracing-attributes"
-version = "0.1.31"
+version = "0.1.32"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7490cfa5ec963746568740651ac6781f701c9c5ea257c58e057f3ba8cf69e8da"
+checksum = "a1bf18edb3c3149ac77584ae2b04ad490ff938f9acf35a61296cf105509fef64"
 dependencies = [
  "proc-macro2",
  "quote",
- "syn 2.0.119",
+ "syn 3.0.10",
 ]
 
 [[package]]
@@ -6338,35 +6336,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8ecb6da28b8a351d773b68d5825ac39017e680750f980f3a1a85cd8dd28a47c1"
 
 [[package]]
-name = "ureq"
-version = "3.6.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d14ef2a0a9a4a8ae4425f87bf7e33a29dcbb7ccfa382d5becaae62dca7e588a4"
-dependencies = [
- "base64 0.23.1",
- "flate2",
- "log",
- "percent-encoding",
- "rustls",
- "rustls-pki-types",
- "ureq-proto",
- "utf8-zero",
- "webpki-roots",
-]
-
-[[package]]
-name = "ureq-proto"
-version = "0.7.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "cab9375d563e483ef4fa1268fbd7c0fefc0e39598920872e1e7eff4f05210b57"
-dependencies = [
- "base64 0.23.1",
- "http",
- "httparse",
- "log",
-]
-
-[[package]]
 name = "url"
 version = "2.5.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -6383,12 +6352,6 @@ name = "urlencoding"
 version = "2.1.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "daf8dba3b7eb870caf1ddeed7bc9d2a049f3cfdfae7cb521b087cc33ae4c49da"
-
-[[package]]
-name = "utf8-zero"
-version = "0.8.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b8c0a043c9540bae7c578c88f91dda8bd82e59ae27c21baca69c8b191aaf5a6e"
 
 [[package]]
 name = "utf8_iter"
@@ -6447,9 +6410,9 @@ checksum = "0b928f33d975fc6ad9f86c8f283853ad26bdd5b10b7f1542aa2fa15e2289105a"
 
 [[package]]
 name = "vulkan_gen"
-version = "0.44.0"
+version = "0.53.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "cf7bb1dfd7bede09012c0a895c92700448a1608b93375b09364f324365af3217"
+checksum = "0a0e5f76932ac3432a39cef34e077d13b7089842bb4f657b555296b7adac7af9"
 dependencies = [
  "regex",
  "roxmltree",
@@ -6461,20 +6424,19 @@ dependencies = [
 
 [[package]]
 name = "vulkane"
-version = "0.44.6"
+version = "0.53.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "671659c7f3f38bf4567918ddac2a0f8b76491e21fffef1680561ba9d76946d7b"
+checksum = "e493f659b2ed9063fda8153f91ff54421bd9def97c53b23e71714ba504630eac"
 dependencies = [
  "libloading 0.9.1",
- "ureq",
  "vulkan_gen",
 ]
 
 [[package]]
 name = "vulkane-kernels-source"
-version = "0.44.0"
+version = "0.53.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8f3cc6143f71ad99a4341d9fce5fb0b44310c1809b5ee4e6144b9de103bc1416"
+checksum = "fe3882dd01d0ff70c725bb258279010f54e33750462012b3143bf537b9b24a6b"
 
 [[package]]
 name = "walkdir"
@@ -6621,15 +6583,6 @@ name = "webpki-root-certs"
 version = "1.0.12"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "293198dcebfb821155b5092ab94b5a82ff180eddd7241df3bd6e66a4ffd1a585"
-dependencies = [
- "rustls-pki-types",
-]
-
-[[package]]
-name = "webpki-roots"
-version = "1.0.12"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7265c9301c16a8711c992c2d8da90ee77ef54b1ed51482d6dfeb00dc756b1297"
 dependencies = [
  "rustls-pki-types",
 ]

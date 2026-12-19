@@ -20,7 +20,7 @@
 //! 224×224 input (the unroll math assumes a 56×56 grid).
 
 use fuel_ir::Shape;
-use fuel_ir::error::Result;
+use fuel_ir::error::{Error, Result};
 use fuel_tensor::{lazy::Tensor, lazy::WeightStorage};
 use std::sync::Arc;
 
@@ -203,8 +203,12 @@ impl HieraModel {
         let dims = image.shape();
         let dims = dims.dims();
         crate::models::input_guard::image_nchw(image, 3, "HieraModel::forward: image")?;
-        assert_eq!(dims[2], 224);
-        assert_eq!(dims[3], 224);
+        if dims[2] != 224 || dims[3] != 224 {
+            return Err(Error::Msg(format!(
+                "HieraModel::forward: the image must be 224x224, got {}x{}",
+                dims[2], dims[3]
+            )));
+        }
         let b = dims[0];
         let c = self.config.channels;
 
@@ -279,7 +283,12 @@ fn apply_block(x: &Tensor, blk: &HieraBlockWeights, anchor: &Tensor) -> Result<T
     let b = dims[0];
     let n_in = dims[1];
     let c_in = dims[2];
-    debug_assert_eq!(c_in, blk.in_channels);
+    if c_in != blk.in_channels {
+        return Err(Error::Msg(format!(
+            "Hiera block: the input has {c_in} channels, the block takes {}",
+            blk.in_channels
+        )));
+    }
     let c_out = blk.out_channels;
 
     // norm1, then either project + q-stride-pool the residual or carry x.
@@ -296,7 +305,11 @@ fn apply_block(x: &Tensor, blk: &HieraBlockWeights, anchor: &Tensor) -> Result<T
             // (B, N, C_out) → (B, q_stride=4, N/4, C_out) → max → (B, N/4, C_out)
             // The pool stride here is fixed at 4 in the eager port.
             let stride = 4;
-            assert_eq!(n_in % stride, 0);
+            if !n_in.is_multiple_of(stride) {
+                return Err(Error::Msg(format!(
+                    "Hiera block: {n_in} tokens are not a multiple of the pool stride {stride}"
+                )));
+            }
 
             projected
                 .reshape(Shape::from_dims(&[b, stride, n_in / stride, c_out]))?
@@ -344,7 +357,12 @@ fn apply_attention(x: &Tensor, blk: &HieraBlockWeights, _anchor: &Tensor) -> Res
     } else {
         1
     };
-    assert!(num_windows >= 1);
+    if num_windows < 1 {
+        return Err(Error::Msg(format!(
+            "Hiera block: {n_in} tokens do not fill one window of {} x {}",
+            blk.q_stride, blk.window_size
+        )));
+    }
     let s_in = n_in / num_windows;
 
     // qkv: (B, N, 3*C_out)
@@ -715,6 +733,28 @@ mod tests {
         for &v in &logits.realize_f32() {
             assert!(v.is_finite(), "non-finite logit: {v}");
         }
+    }
+
+    /// An image that is not 224x224 is a typed decline naming the size, not a panic; the 224
+    /// image beside it is the control.
+    #[test]
+    fn forward_declines_an_image_that_is_not_224() {
+        let cfg = HieraConfig::tiny();
+        let model = HieraModel {
+            weights: tiny_weights(&cfg),
+            config: cfg,
+        };
+        let image = |side: usize| {
+            Tensor::from_f32(
+                vec![0.1_f32; 3 * side * side],
+                Shape::from_dims(&[1, 3, side, side]),
+                &Device::cpu(),
+            )
+            .unwrap()
+        };
+        assert!(model.forward(&image(224)).is_ok(), "control: 224x224 runs");
+        let err = model.forward(&image(112)).unwrap_err().to_string();
+        assert!(err.contains("224") && err.contains("112x112"), "{err}");
     }
 
     #[test]

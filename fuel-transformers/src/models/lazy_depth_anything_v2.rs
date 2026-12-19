@@ -31,7 +31,7 @@
 use crate::models::lazy_dinov2::{Dinov2Config, Dinov2Model, Dinov2Weights};
 use fuel_ir::Shape;
 use fuel_ir::error::Result;
-use fuel_tensor::{lazy::Tensor, lazy::WeightStorage};
+use fuel_tensor::lazy::Tensor;
 use std::sync::Arc;
 
 #[derive(Debug, Clone, PartialEq)]
@@ -298,17 +298,10 @@ fn apply_conv2d(x: &Tensor, c: &Conv2dWeights, anchor: &Tensor) -> Result<Tensor
         Arc::clone(&c.w),
         Shape::from_dims(&[c.c_out, c.c_in, c.k, c.k]),
     )?;
-    let b = c
-        .b
-        .as_ref()
-        .map(|b| {
-            let storage = WeightStorage::F32(Arc::clone(b));
-            match storage {
-                WeightStorage::F32(arr) => anchor.const_f32_like(arr, Shape::from_dims(&[c.c_out])),
-                _ => unreachable!(),
-            }
-        })
-        .transpose()?;
+    let b =
+        c.b.as_ref()
+            .map(|b| anchor.const_f32_like(Arc::clone(b), Shape::from_dims(&[c.c_out])))
+            .transpose()?;
     let out = x.conv2d(&w, b.as_ref(), (c.stride, c.stride), (c.pad, c.pad), 1)?;
     Ok(out)
 }
@@ -401,6 +394,7 @@ mod tests {
     use super::*;
     use crate::models::lazy_dinov2::{Dinov2BlockWeights, Dinov2Weights};
     use fuel_tensor::Device;
+    use fuel_tensor::lazy::WeightStorage;
 
     fn rng_seed(seed: u32) -> impl FnMut() -> f32 {
         let mut s = seed;

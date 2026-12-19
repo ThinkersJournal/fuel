@@ -2174,6 +2174,42 @@ mod tests {
         assert_eq!(bytes.as_slice::<f32>().unwrap(), &data[..]);
     }
 
+    /// A CPU realize of several targets, outside any `InferenceContext`, reads the array a
+    /// constant shares in place: `realize_many_as` builds its constants through the same
+    /// `prepare` as the single-target entries.
+    #[test]
+    #[allow(irrefutable_let_patterns)] // `Cpu` is the only variant in a CPU-only build.
+    fn a_cpu_multi_target_realize_reads_a_shared_array_in_place() {
+        let data: Arc<[f32]> = vec![1.0, 2.0, 3.0, 4.0].into();
+        let device: Arc<dyn fuel_backend_contract::DynBackendDevice> =
+            Arc::new(fuel_cpu_backend::dyn_impl::CpuBackendDevice);
+        let shape = Shape::from_dims(&[2, 2]);
+        let a =
+            fuel_graph::NodeHandle::from_f32(Arc::clone(&data), shape.clone(), &device).unwrap();
+        let b = a.const_f32_like(Arc::clone(&data), shape).unwrap();
+        let y = a.add(&b);
+
+        let out = realize_many_as::<f32>(a.graph(), &[y.id(), a.id()], &Device::cpu()).unwrap();
+        assert_eq!(out[0], vec![2.0, 4.0, 6.0, 8.0]);
+        assert_eq!(out[1], data.to_vec());
+
+        let (cache, _, targets) = prepare(
+            a.graph(),
+            &[y.id(), a.id()],
+            &Device::cpu(),
+            StorageCache::new(),
+        )
+        .unwrap();
+        assert_eq!(targets.len(), 2);
+        for id in [a.id(), b.id()] {
+            let slot = cache[&id].read().unwrap();
+            let BackendStorage::Cpu(bytes) = &slot.inner else {
+                panic!("expected CPU storage");
+            };
+            assert_eq!(bytes.bytes().as_ptr(), data.as_ptr().cast::<u8>());
+        }
+    }
+
     #[test]
     fn feasible_fallback_devices_scopes_to_resident() {
         // The off-device fallback must be scoped to devices RESIDENT in the

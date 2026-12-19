@@ -188,13 +188,13 @@ impl SnacModel {
     /// `T_max` is the highest-resolution time axis (= length of
     /// `codes[k]` for the codebook with the smallest stride).
     pub fn decode_codes(&self, codes: &[Tensor]) -> Result<Tensor> {
-        assert_eq!(
-            codes.len(),
-            self.weights.quantizers.len(),
-            "codes count {} must match codebooks {}",
-            codes.len(),
-            self.weights.quantizers.len()
-        );
+        if codes.len() != self.weights.quantizers.len() {
+            return Err(fuel_ir::Error::Msg(format!(
+                "SNAC decode_codes: {} code streams for {} codebooks",
+                codes.len(),
+                self.weights.quantizers.len()
+            )));
+        }
         let anchor = &codes[0];
         let latent = self.rvq_from_codes(codes, anchor)?;
         self.decoder_forward(&latent)
@@ -237,11 +237,12 @@ impl SnacModel {
             // Sanity: shapes match the target resolution.
             let z_dims = z_q.shape();
             let z_dims = z_dims.dims();
-            assert_eq!(
-                z_dims[2], max_t,
-                "after upsampling, codebook stream length {} != max {}",
-                z_dims[2], max_t
-            );
+            if z_dims[2] != max_t {
+                return Err(fuel_ir::Error::Msg(format!(
+                    "SNAC RVQ: after upsampling, codebook stream length {} != max {}",
+                    z_dims[2], max_t
+                )));
+            }
             sum = Some(match sum {
                 None => z_q,
                 Some(s) => s.add(&z_q)?,
@@ -311,7 +312,12 @@ fn apply_conv_transpose1d(
 fn apply_snake1d(x: &Tensor, s: &Snake1dWeights, anchor: &Tensor) -> Result<Tensor> {
     let dims = x.shape();
     let dims = dims.dims();
-    assert_eq!(dims[1], s.channels);
+    if dims[1] != s.channels {
+        return Err(fuel_ir::Error::Msg(format!(
+            "SNAC Snake1d: the input has {} channels, the layer takes {}",
+            dims[1], s.channels
+        )));
+    }
     let alpha = anchor
         .const_f32_like(Arc::clone(&s.alpha), Shape::from_dims(&[s.channels]))?
         .reshape(Shape::from_dims(&[1, s.channels, 1]))?
@@ -426,23 +432,16 @@ fn fuse_weight_norm(
     v: &[f32],
     leading_dim: usize,
     inner_per_leading: usize,
-) -> Vec<f32> {
-    assert_eq!(
-        g.len(),
-        leading_dim,
-        "fuse_weight_norm: g len {} != leading_dim {}",
-        g.len(),
-        leading_dim
-    );
-    assert_eq!(
-        v.len(),
-        leading_dim * inner_per_leading,
-        "fuse_weight_norm: v len {} != {} ({} × {})",
-        v.len(),
-        leading_dim * inner_per_leading,
-        leading_dim,
-        inner_per_leading
-    );
+) -> Result<Vec<f32>> {
+    if g.len() != leading_dim || v.len() != leading_dim * inner_per_leading {
+        return Err(fuel_ir::Error::Msg(format!(
+            "SNAC fuse_weight_norm: g has {} elements (expected {leading_dim}) and v has {} \
+             (expected {leading_dim} x {inner_per_leading} = {})",
+            g.len(),
+            v.len(),
+            leading_dim * inner_per_leading
+        )));
+    }
     let mut out = vec![0.0_f32; v.len()];
     for o in 0..leading_dim {
         let base = o * inner_per_leading;
@@ -462,7 +461,7 @@ fn fuse_weight_norm(
             out[base + j] = v[base + j] * inv;
         }
     }
-    out
+    Ok(out)
 }
 
 /// Load a weight-norm Conv1d (`parametrizations.weight.original0/1`
@@ -485,7 +484,7 @@ fn load_conv1d_weight_norm(
     // weight_v shape: [c_out, c_in/groups, k]  → c_out * c_in/groups * k floats.
     let v_per_leading = (c_in / groups) * k;
     let v = load_tensor_as_f32(st, &format!("{prefix}.parametrizations.weight.original1"))?;
-    let fused = fuse_weight_norm(&g, &v, c_out, v_per_leading);
+    let fused = fuse_weight_norm(&g, &v, c_out, v_per_leading)?;
     let b = if bias {
         Some(Arc::from(load_tensor_as_f32(
             st,
@@ -523,7 +522,7 @@ fn load_conv_transpose1d_weight_norm(
     use fuel_tensor::lazy::load_tensor_as_f32;
     let g = load_tensor_as_f32(st, &format!("{prefix}.parametrizations.weight.original0"))?;
     let v = load_tensor_as_f32(st, &format!("{prefix}.parametrizations.weight.original1"))?;
-    let fused = fuse_weight_norm(&g, &v, c_in, c_out * k);
+    let fused = fuse_weight_norm(&g, &v, c_in, c_out * k)?;
     let b = if bias {
         Some(Arc::from(load_tensor_as_f32(
             st,
@@ -1101,6 +1100,53 @@ mod tests {
         for &v in &audio.realize_f32() {
             assert!(v.is_finite(), "non-finite audio sample: {v}");
         }
+    }
+
+    /// One code stream too few is a typed decline naming both counts, not a panic; the full
+    /// set beside it is the control.
+    #[test]
+    fn decode_codes_declines_the_wrong_number_of_codebooks() {
+        let cfg = tiny_config();
+        let model = SnacModel {
+            weights: tiny_weights(&cfg),
+            config: cfg,
+        };
+        let anchor =
+            Tensor::from_f32(vec![0.0_f32; 1], Shape::from_dims(&[1]), &Device::cpu()).unwrap();
+        let c0 = anchor
+            .const_u32_like(vec![0_u32, 1], Shape::from_dims(&[1, 2]))
+            .unwrap();
+        let c1 = anchor
+            .const_u32_like(vec![2_u32, 3, 4, 5], Shape::from_dims(&[1, 4]))
+            .unwrap();
+        assert!(
+            model.decode_codes(&[c0.clone(), c1]).is_ok(),
+            "control: both streams decode"
+        );
+        let err = model.decode_codes(&[c0]).unwrap_err().to_string();
+        assert!(
+            err.contains("1 code streams") && err.contains("2 codebooks"),
+            "{err}"
+        );
+    }
+
+    /// `g` and `v` read off disk with lengths that do not agree are a typed decline naming
+    /// both, not a panic; matching lengths beside it are the control.
+    #[test]
+    fn fuse_weight_norm_declines_mismatched_lengths() {
+        let (g, v) = (vec![1.0_f32, 2.0], vec![3.0_f32, 4.0, 0.0, 0.0, 6.0, 8.0]);
+        let ok = fuse_weight_norm(&g, &v, 2, 3).unwrap();
+        assert!(
+            (ok[0] - 0.6).abs() < 1e-6 && (ok[4] - 1.2).abs() < 1e-6,
+            "{ok:?}"
+        );
+        let err = fuse_weight_norm(&g[..1], &v, 2, 3).unwrap_err().to_string();
+        assert!(
+            err.contains("g has 1") && err.contains("expected 2"),
+            "{err}"
+        );
+        let err = fuse_weight_norm(&g, &v[..5], 2, 3).unwrap_err().to_string();
+        assert!(err.contains("v has 5") && err.contains("= 6"), "{err}");
     }
 
     #[test]

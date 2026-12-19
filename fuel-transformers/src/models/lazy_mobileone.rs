@@ -56,7 +56,7 @@
 //! with the classifier head or `(1, last_channels)` without.
 
 use fuel_ir::Shape;
-use fuel_ir::error::Result;
+use fuel_ir::error::{Error, Result};
 #[cfg(test)]
 use fuel_tensor::Device;
 use fuel_tensor::{lazy::Tensor, lazy::WeightStorage, lazy::load_tensor_as_f32};
@@ -414,7 +414,7 @@ fn mobileone_load_layer(
             c_out,
             c_in_per_group,
             kernel_elems,
-        );
+        )?;
         for j in 0..n_w {
             fused_w[j] += wk[j];
         }
@@ -443,7 +443,7 @@ fn mobileone_load_layer(
             c_out,
             c_in_per_group,
             1,
-        );
+        )?;
         // Place each (o, i) 1×1 value into the kxk center.
         let center = kernel_elems / 2;
         for o in 0..c_out {
@@ -484,7 +484,7 @@ fn mobileone_load_layer(
             c_out,
             c_in_per_group,
             kernel_elems,
-        );
+        )?;
         for j in 0..n_w {
             fused_w[j] += wi[j];
         }
@@ -548,12 +548,24 @@ fn fuse_conv_bn_kernel(
     c_out: usize,
     c_in_per_group: usize,
     kernel_elems: usize,
-) -> (Vec<f32>, Vec<f32>) {
-    assert_eq!(w.len(), c_out * c_in_per_group * kernel_elems);
-    assert_eq!(gain.len(), c_out);
-    assert_eq!(bias.len(), c_out);
-    assert_eq!(mean.len(), c_out);
-    assert_eq!(var.len(), c_out);
+) -> Result<(Vec<f32>, Vec<f32>)> {
+    const WHO: &str = "MobileOne";
+    let expected = [
+        ("weight", w.len(), c_out * c_in_per_group * kernel_elems),
+        ("gain", gain.len(), c_out),
+        ("bias", bias.len(), c_out),
+        ("mean", mean.len(), c_out),
+        ("var", var.len(), c_out),
+    ];
+    for (what, got, want) in expected {
+        if got != want {
+            return Err(Error::Msg(format!(
+                "{WHO}: conv-BN fusion expects {want} elements in `{what}` (c_out {c_out}, \
+                 {c_in_per_group} input channels per group, {kernel_elems} kernel elements), \
+                 got {got}"
+            )));
+        }
+    }
     let mut w_out = vec![0.0_f32; w.len()];
     let mut b_out = vec![0.0_f32; c_out];
     for o in 0..c_out {
@@ -567,7 +579,7 @@ fn fuse_conv_bn_kernel(
         }
         b_out[o] = bias[o] - mean[o] * scale;
     }
-    (w_out, b_out)
+    Ok((w_out, b_out))
 }
 
 /// A BatchNorm's four host-side parameter vectors, each length `channels`:
@@ -1075,5 +1087,33 @@ mod tests {
         let model = MobileOneModel::from_hub_with_config("timm/mobileone_s0.apple_in1k", cfg)
             .expect("from_hub_with_config");
         assert!(model.weights.head.is_some());
+    }
+
+    /// A vector that is not the length the channel counts imply is a typed decline naming it.
+    #[test]
+    fn conv_bn_fusion_declines_a_wrong_length_vector() {
+        let (c_out, per, k) = (3, 2, 9);
+        let w = vec![0.5_f32; c_out * per * k];
+        let (g, b, m, v) = (
+            vec![1.0; c_out],
+            vec![0.0; c_out],
+            vec![0.0; c_out],
+            vec![1.0; c_out],
+        );
+        assert!(
+            fuse_conv_bn_kernel(&w, &g, &b, &m, &v, 1e-5, c_out, per, k).is_ok(),
+            "control: well-formed lengths fuse"
+        );
+        let err = fuse_conv_bn_kernel(&w, &g, &b, &m[..2], &v, 1e-5, c_out, per, k)
+            .unwrap_err()
+            .to_string();
+        assert!(
+            err.contains("`mean`") && err.contains("expects 3") && err.contains("got 2"),
+            "{err}"
+        );
+        let err = fuse_conv_bn_kernel(&w[1..], &g, &b, &m, &v, 1e-5, c_out, per, k)
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("`weight`"), "{err}");
     }
 }

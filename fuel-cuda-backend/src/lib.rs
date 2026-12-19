@@ -39,8 +39,9 @@ pub use fuel_ir::{DType, Error, Layout, Result, Shape};
 // `cudnn` Cargo feature is now a near-no-op (only used to gate the
 // transitive `baracuda-cudnn{,-sys}` deps that don't have other users
 // in Fuel).
-// The baracuda FA2 launcher (`flash_attn::launch`). Staged but not yet
-// wired into `Op::FlashAttn` dispatch — see the module docs. Formerly
+// The baracuda FA2 launcher (`flash_attn::launch`). Unused: nothing calls
+// it, and the CUDA `Op::FlashAttn` arm is the FlashDecoding decode arm in
+// `fuel-cuda-dispatch` — see the module docs. Formerly
 // gated behind the `flash-attn` Cargo feature, which existed only to
 // reach the now-deleted eager `fuel-flash-attn-cuda{,-sys}` crates; the
 // launcher itself depends only on `baracuda-kernels-sys` (always present)

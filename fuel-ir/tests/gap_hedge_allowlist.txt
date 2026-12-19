@@ -39,8 +39,6 @@ fuel-cuda-backend/src/capture.rs	//! This module is a **capability**, not yet a 
 fuel-cuda-backend/src/capture.rs	/// call) is Phase D's job; for now this device-level method is the
 fuel-cuda-backend/src/device.rs	// TODO: Add support for F16 and BF16 though this is likely to require some upstream
 fuel-cuda-backend/src/device.rs	/// the "bind temporary to extend lifetime, then push by reference"
-fuel-cuda-backend/src/flash_attn.rs	//! Staged module: `launch` is not yet wired into `Op::FlashAttn`
-fuel-cuda-backend/src/lib.rs	// The baracuda FA2 launcher (`flash_attn::launch`). Staged but not yet
 fuel-cuda-backend/src/probe.rs	// TODO(cuda): CUDA *can* report this — it is
 fuel-cuda-backend/src/storage.rs	// stays on PTX for now because baracuda's interpolate-bilinear FFI
 fuel-cuda-backend/src/storage.rs	/// supported on CUDA today. Prefill (m > 1) bails; the caller
