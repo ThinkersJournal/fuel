@@ -129,7 +129,9 @@ impl StellaV5Model {
     pub fn forward(&self, tokens: &[u32]) -> Result<Tensor> {
         let cfg = &self.config;
         let seq = tokens.len();
-        assert!(seq > 0, "StellaV5Model::forward: tokens must be non-empty");
+        if seq == 0 {
+            fuel_ir::bail!("StellaV5Model::forward: tokens must be non-empty");
+        }
 
         let backbone = Qwen2Model {
             config: cfg.backbone.clone(),
@@ -158,15 +160,15 @@ impl StellaV5Model {
     pub fn forward_with_mask(&self, tokens: &[u32], attention_mask: &[u32]) -> Result<Tensor> {
         let cfg = &self.config;
         let seq = tokens.len();
-        assert!(
-            seq > 0,
-            "StellaV5Model::forward_with_mask: tokens must be non-empty"
-        );
-        assert_eq!(
-            attention_mask.len(),
-            seq,
-            "attention_mask length must equal tokens length",
-        );
+        if seq == 0 {
+            fuel_ir::bail!("StellaV5Model::forward_with_mask: tokens must be non-empty");
+        }
+        if attention_mask.len() != seq {
+            fuel_ir::bail!(
+                "StellaV5Model::forward_with_mask: attention_mask length {} must equal tokens length {seq}",
+                attention_mask.len()
+            );
+        }
 
         let backbone = Qwen2Model {
             config: cfg.backbone.clone(),
@@ -177,7 +179,9 @@ impl StellaV5Model {
         // Build the mask const + sum normalizer on the same graph as `hidden`.
         let mask_f32: Vec<f32> = attention_mask.iter().map(|&m| m as f32).collect();
         let sum_mask: f32 = mask_f32.iter().sum();
-        assert!(sum_mask > 0.0, "attention_mask sum must be > 0");
+        if sum_mask <= 0.0 {
+            fuel_ir::bail!("StellaV5Model::forward_with_mask: attention_mask sum must be > 0");
+        }
         let mask_t = hidden
             .const_f32_like(Arc::<[f32]>::from(mask_f32), Shape::from_dims(&[seq]))?
             .reshape(Shape::from_dims(&[1, seq, 1]))?;
@@ -322,6 +326,33 @@ mod tests {
                 embed_head,
             },
         }
+    }
+
+    /// GAP-308: empty tokens, a mask whose length differs from the tokens and a mask
+    /// that sums to zero are typed errors, not panics.
+    #[test]
+    fn inputs_it_cannot_run_decline() {
+        let model = tiny_stella(StellaEmbedDim::Dim256, 11);
+        model
+            .forward_with_mask(&[1, 2, 3], &[1, 1, 1])
+            .expect("control: a conforming mask must run");
+        let text = model.forward(&[]).expect_err("empty tokens").to_string();
+        assert!(text.contains("non-empty"), "{text}");
+        let text = model
+            .forward_with_mask(&[], &[])
+            .expect_err("empty tokens")
+            .to_string();
+        assert!(text.contains("non-empty"), "{text}");
+        let text = model
+            .forward_with_mask(&[1, 2, 3], &[1, 1])
+            .expect_err("short mask")
+            .to_string();
+        assert!(text.contains("attention_mask length"), "{text}");
+        let text = model
+            .forward_with_mask(&[1, 2, 3], &[0, 0, 0])
+            .expect_err("zero mask")
+            .to_string();
+        assert!(text.contains("attention_mask sum"), "{text}");
     }
 
     #[test]
