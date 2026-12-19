@@ -324,18 +324,17 @@ impl VoxtralEncoder {
         let cfg = &self.config;
         let d = cfg.hidden_size;
         let n_mel = cfg.num_mel_bins;
-        assert_eq!(
-            mel.len(),
-            n_mel * mel_time,
-            "Voxtral encoder: mel has {} elements, expected {}×{}",
-            mel.len(),
-            n_mel,
-            mel_time,
-        );
-        assert!(
-            mel_time.is_multiple_of(2),
-            "Voxtral encoder: mel_time must be even (got {mel_time})"
-        );
+        if mel.len() != n_mel * mel_time {
+            fuel_ir::bail!(
+                "Voxtral encoder: mel has {} elements, expected {}×{}",
+                mel.len(),
+                n_mel,
+                mel_time
+            );
+        }
+        if !mel_time.is_multiple_of(2) {
+            fuel_ir::bail!("Voxtral encoder: mel_time must be even (got {mel_time})");
+        }
         let t_half = mel_time / 2;
 
         let mel_t = Tensor::from_f32(
@@ -542,7 +541,9 @@ impl VoxtralTextModel {
     pub fn embed_with_anchor(&self, tokens: &[u32], anchor: &Tensor) -> Result<Tensor> {
         let cfg = &self.config;
         let seq = tokens.len();
-        assert!(seq > 0, "VoxtralTextModel: tokens must be non-empty");
+        if seq == 0 {
+            fuel_ir::bail!("VoxtralTextModel: tokens must be non-empty");
+        }
         let embed_table = anchor.const_f32_like(
             self.weights.token_embedding.clone(),
             Shape::from_dims(&[cfg.vocab_size, cfg.hidden_size]),
@@ -1264,6 +1265,40 @@ mod tests {
             final_ln_gain: Arc::from(vec![1.0_f32; d]),
             final_ln_bias: Arc::from(vec![0.0_f32; d]),
         }
+    }
+
+    /// GAP-308: a mel buffer of the wrong length and an odd `mel_time` are typed errors.
+    #[test]
+    fn encoder_inputs_it_cannot_run_decline() {
+        let cfg = tiny_encoder_cfg();
+        let enc = VoxtralEncoder {
+            weights: tiny_encoder_weights(&cfg),
+            config: cfg.clone(),
+        };
+        let mel = vec![0.0_f32; cfg.num_mel_bins * 8];
+        enc.forward(&mel, 8)
+            .expect("control: a conforming mel must run");
+        let t = enc
+            .forward(&mel[1..], 8)
+            .expect_err("short mel")
+            .to_string();
+        assert!(t.contains("mel has"), "{t}");
+        let odd = vec![0.0_f32; cfg.num_mel_bins * 9];
+        let t = enc.forward(&odd, 9).expect_err("odd mel_time").to_string();
+        assert!(t.contains("must be even"), "{t}");
+    }
+
+    /// GAP-308: an empty token list is a typed error on the text model.
+    #[test]
+    fn text_model_declines_empty_tokens() {
+        let cfg = tiny_text_cfg();
+        let model = VoxtralTextModel {
+            weights: tiny_text_weights(&cfg),
+            config: cfg,
+        };
+        model.forward(&[1, 2], 0).expect("control: tokens must run");
+        let t = model.forward(&[], 0).expect_err("empty").to_string();
+        assert!(t.contains("non-empty"), "{t}");
     }
 
     #[test]
