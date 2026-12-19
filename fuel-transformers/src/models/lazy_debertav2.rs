@@ -369,7 +369,9 @@ impl DebertaV2Model {
         let cfg = &self.config;
         let w = &self.weights;
         let t = input_ids.len();
-        assert!(t > 0);
+        if t == 0 {
+            fuel_ir::bail!("DebertaV2Model::forward: input_ids must be non-empty");
+        }
         let h = cfg.hidden_size;
         let anchor_ids: Vec<u32> = input_ids.to_vec();
         let ids = Tensor::from_u32(
@@ -1175,6 +1177,19 @@ mod tests {
         for &v in &idx {
             assert!((v as usize) < 2 * 8, "p2c idx out of range: {v}");
         }
+    }
+
+    /// GAP-308: an empty token list is a typed error, not a panic.
+    #[test]
+    fn forward_declines_empty_input() {
+        let cfg = tiny_config();
+        let model = DebertaV2Model {
+            weights: build_weights(&cfg),
+            config: cfg,
+        };
+        model.forward(&[1, 2, 3]).expect("control: tokens must run");
+        let text = model.forward(&[]).expect_err("empty").to_string();
+        assert!(text.contains("non-empty"), "{text}");
     }
 
     #[test]
