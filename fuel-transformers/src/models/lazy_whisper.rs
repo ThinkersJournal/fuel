@@ -266,24 +266,25 @@ impl WhisperModel {
         let cfg = &self.config;
         let d = cfg.d_model;
         let n_mel = cfg.num_mel_bins;
-        assert_eq!(
-            mel.len(),
-            n_mel * mel_time,
-            "forward_encoder: mel has {} elements, expected {}×{}",
-            mel.len(),
-            n_mel,
-            mel_time
-        );
+        if mel.len() != n_mel * mel_time {
+            fuel_ir::bail!(
+                "forward_encoder: mel has {} elements, expected {}×{}",
+                mel.len(),
+                n_mel,
+                mel_time
+            );
+        }
         let mel_t = Tensor::from_f32(
             mel.to_vec(),
             Shape::from_dims(&[1, n_mel, mel_time]),
             &fuel_tensor::Device::cpu(),
         )?;
 
-        assert!(
-            mel_time.is_multiple_of(2),
-            "mel_time must be even for stride-2 conv"
-        );
+        if !mel_time.is_multiple_of(2) {
+            fuel_ir::bail!(
+                "forward_encoder: mel_time must be even for stride-2 conv, got {mel_time}"
+            );
+        }
         let t_half = mel_time / 2;
         let x = self.conv_stem(&mel_t, mel_time)?;
         let mut x = self.add_encoder_positions(&x, t_half)?;
@@ -316,7 +317,9 @@ impl WhisperModel {
         let cfg = &self.config;
         let d = cfg.d_model;
         let seq = tokens.len();
-        assert!(seq > 0, "forward_decoder: empty tokens");
+        if seq == 0 {
+            fuel_ir::bail!("forward_decoder: empty tokens");
+        }
         // GAP-308 (CONFIG_FIELD): input length vs config limit — reject, do not assert.
         if seq > cfg.max_target_positions {
             return Err(fuel_ir::error::Error::Msg(format!(
@@ -538,10 +541,9 @@ pub(crate) fn conv1d_k3_s2_p1(
     out_c: usize,
     t_in: usize,
 ) -> fuel_ir::error::Result<Tensor> {
-    assert!(
-        t_in.is_multiple_of(2),
-        "conv1d_k3_s2_p1 needs even T, got {t_in}"
-    );
+    if !t_in.is_multiple_of(2) {
+        fuel_ir::bail!("conv1d_k3_s2_p1 needs even T, got {t_in}");
+    }
     let t_out = t_in / 2;
     // Pad to T_in + 2. Effective T = T_in + 2.
     let padded = pad_t_axis_one_each_side(x, in_c, t_in)?;
@@ -1194,6 +1196,38 @@ mod tests {
             format!("{err}").contains("max_target_positions"),
             "forward_decoder must decline seq > max_target_positions; got: {err}"
         );
+    }
+
+    /// GAP-308: a mel buffer whose length disagrees with `num_mel_bins * mel_time`,
+    /// an odd `mel_time`, and an empty token list are typed errors, not panics.
+    #[test]
+    fn encoder_and_decoder_inputs_it_cannot_run_decline() {
+        let cfg = tiny_cfg();
+        let weights = zero_weights(&cfg);
+        let model = WhisperModel {
+            config: cfg.clone(),
+            weights,
+        };
+        let mel = vec![0.0_f32; cfg.num_mel_bins * 32];
+        let enc = model
+            .forward_encoder(&mel, 32)
+            .expect("control: a conforming mel must run");
+        let text = model
+            .forward_encoder(&mel[1..], 32)
+            .expect_err("a short mel buffer must be declined")
+            .to_string();
+        assert!(text.contains("forward_encoder"), "{text}");
+        let odd = vec![0.0_f32; cfg.num_mel_bins * 33];
+        let text = model
+            .forward_encoder(&odd, 33)
+            .expect_err("an odd mel_time must be declined")
+            .to_string();
+        assert!(text.contains("even"), "{text}");
+        let text = model
+            .forward_decoder(&[], &enc)
+            .expect_err("empty tokens must be declined")
+            .to_string();
+        assert!(text.contains("empty tokens"), "{text}");
     }
 
     #[test]
