@@ -902,12 +902,12 @@ impl SamPromptEncoder {
     /// box, one for each corner.
     pub fn embed_boxes(&self, anchor: &Tensor, boxes_xyxy: &[f32]) -> Result<Tensor> {
         let cfg = &self.config;
-        assert_eq!(
-            boxes_xyxy.len() % 4,
-            0,
-            "embed_boxes: input length {} not divisible by 4",
-            boxes_xyxy.len()
-        );
+        if !boxes_xyxy.len().is_multiple_of(4) {
+            fuel_ir::bail!(
+                "embed_boxes: input length {} not divisible by 4",
+                boxes_xyxy.len()
+            );
+        }
         let n_boxes = boxes_xyxy.len() / 4;
 
         // Reshape to `(n_boxes, 2, 2)` and apply +0.5 cell-center.
@@ -2106,6 +2106,25 @@ mod tests {
             .embed_points(&anchor, &points, &labels, /* pad */ true)
             .unwrap();
         assert_eq!(out.shape().dims(), &[1, 3, cfg.embed_dim]); // +1 padding row
+    }
+
+    /// GAP-308: a box list whose length is not a multiple of 4 is a typed error.
+    #[test]
+    fn embed_boxes_declines_a_ragged_list() {
+        let cfg = tiny_prompt_cfg();
+        let weights = tiny_prompt_weights(&cfg);
+        let enc = SamPromptEncoder {
+            config: cfg,
+            weights,
+        };
+        let anchor = dummy_anchor();
+        enc.embed_boxes(&anchor, &[5.0_f32, 10.0, 30.0, 40.0])
+            .expect("control: one whole box must run");
+        let t = enc
+            .embed_boxes(&anchor, &[5.0_f32, 10.0, 30.0])
+            .expect_err("ragged list")
+            .to_string();
+        assert!(t.contains("not divisible by 4"), "{t}");
     }
 
     #[test]
