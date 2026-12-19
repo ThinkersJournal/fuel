@@ -3,6 +3,13 @@ This documents the main changes to the `fuel` workspace.
 
 > **0.42.0 is not a `main` version.** It is reserved for a seam-only crates.io release (`fuel-kernel-seam-types` and `fuel-kernel-seam` on `unpopped-vocab` ^0.43.2) cut from the branch `seam-vocab-043`. Versions on `main` go 0.41.x, then 0.43.0 (the vocabulary bump); do not stamp 0.42.0 on `main`.
 
+## 0.101.0 — typed errors for RepVGG, MobileOne, Hiera, SNAC and Mimi; batched paged step opt-out (breaking)
+
+- **Breaking** (`fuel-transformers`): `fuse_repvgg_block` in `models::lazy_repvgg` returns `Result<(Vec<f32>, Vec<f32>)>` instead of `(Vec<f32>, Vec<f32>)`, and returns `Err` for a vector of the wrong length; callers add `?` or handle the `Err`.
+- `fuel-transformers`: RepVGG, MobileOne, Hiera, SNAC and Mimi quantization decline a wrong-length or wrong-shaped input with a typed error (GAP-308).
+- `fuel-inference`: `PagedDecodeModel::supports_batched_paged_step` (default `true`) lets a model opt out of the batched step; Laguna opts out (GAP-426).
+- Dependencies: vulkane and vulkane-kernels-source 0.53.0; kiss-ref-core, kiss-ops-vocab and kiss-classify-vocab 0.9.0; tracing 0.1.45.
+
 ## 0.100.2 — per-token prompt logprobs from a paged prefill
 
 - **Added** (`fuel-inference`): per-token prompt logprobs from a paged prefill (ROADMAP row 186). `scripts/cuda-build.ps1` passes the nvcc host-compiler define. Additive; no behaviour change for existing callers.
