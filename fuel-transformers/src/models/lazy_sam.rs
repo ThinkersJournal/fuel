@@ -272,16 +272,16 @@ impl SamImageEncoderVit {
         let weights = &self.weights;
         let img = cfg.img_size;
         let ch = cfg.in_chans;
-        assert_eq!(
-            image_chw.len(),
-            ch * img * img,
-            "SAM image: expected {} elements ({}×{}×{}), got {}",
-            ch * img * img,
-            ch,
-            img,
-            img,
-            image_chw.len(),
-        );
+        if image_chw.len() != ch * img * img {
+            fuel_ir::bail!(
+                "SAM image: expected {} elements ({}×{}×{}), got {}",
+                ch * img * img,
+                ch,
+                img,
+                img,
+                image_chw.len()
+            );
+        }
 
         // ---- Patch embedding: Conv2d(k=patch_size, s=patch_size) -----------
         let x = Tensor::from_f32(
@@ -822,13 +822,13 @@ impl SamPromptEncoder {
     ) -> Result<Tensor> {
         let cfg = &self.config;
         let n = labels.len();
-        assert_eq!(
-            points_xy.len(),
-            n * 2,
-            "embed_points: {} points, expected {} (2 coords per point)",
-            points_xy.len() / 2,
-            n
-        );
+        if points_xy.len() != n * 2 {
+            fuel_ir::bail!(
+                "embed_points: {} points, expected {} (2 coords per point)",
+                points_xy.len() / 2,
+                n
+            );
+        }
 
         // Apply +0.5 cell-center shift and optionally pad.
         let mut coords_owned: Vec<f32> = points_xy.iter().map(|&v| v + 0.5).collect();
@@ -2768,5 +2768,35 @@ mod tests {
             msg.contains("num_heads") && msg.contains("head_dim"),
             "the decline must name the relation it rejected, got: {msg}"
         );
+    }
+
+    /// GAP-308: an image buffer of the wrong length and a point list that disagrees with
+    /// its labels are typed errors, not panics.
+    #[test]
+    fn image_and_point_lengths_it_cannot_run_decline() {
+        let valid = tiny_cfg();
+        let n = valid.in_chans * valid.img_size * valid.img_size;
+        let img: Vec<f32> = (0..n).map(|i| ((i as f32) * 0.001) - 0.05).collect();
+        let enc = SamImageEncoderVit {
+            config: valid.clone(),
+            weights: tiny_weights(&valid),
+        };
+        enc.forward(&img)
+            .expect("control: a conforming image must run");
+        let t = enc.forward(&img[1..]).expect_err("short image").to_string();
+        assert!(t.contains("SAM image"), "{t}");
+        let pcfg = tiny_prompt_cfg();
+        let penc = SamPromptEncoder {
+            weights: tiny_prompt_weights(&pcfg),
+            config: pcfg,
+        };
+        let anchor = dummy_anchor();
+        penc.embed_points(&anchor, &[1.0, 2.0], &[1.0], false)
+            .expect("control: one point with one label must run");
+        let t = penc
+            .embed_points(&anchor, &[1.0, 2.0, 3.0], &[1.0], false)
+            .expect_err("ragged points")
+            .to_string();
+        assert!(t.contains("embed_points"), "{t}");
     }
 }
