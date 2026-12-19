@@ -233,19 +233,19 @@ impl CsmModel {
         let cfg = &self.config;
         let cb = cfg.audio_num_codebooks;
         let seq = text_tokens.len();
-        assert_eq!(
-            audio_codes.len(),
-            seq * cb,
-            "audio_codes len {} != seq_len {seq} * num_codebooks {cb}",
-            audio_codes.len()
-        );
-        assert_eq!(
-            tokens_mask.len(),
-            seq * (cb + 1),
-            "tokens_mask len {} != seq_len {seq} * (num_codebooks+1) {}",
-            tokens_mask.len(),
-            cb + 1
-        );
+        if audio_codes.len() != seq * cb {
+            fuel_ir::bail!(
+                "CsmModel::embed_frame: audio_codes len {} != seq_len {seq} * num_codebooks {cb}",
+                audio_codes.len()
+            );
+        }
+        if tokens_mask.len() != seq * (cb + 1) {
+            fuel_ir::bail!(
+                "CsmModel::embed_frame: tokens_mask len {} != seq_len {seq} * (num_codebooks+1) {}",
+                tokens_mask.len(),
+                cb + 1
+            );
+        }
         let bd = cfg.backbone_dim;
 
         // Apply per-codebook offset to audio codes.
@@ -853,5 +853,30 @@ mod tests {
         assert_eq!(ce.shape().dims(), &[1, 1, cfg.backbone_dim]);
 
         let _ = std::fs::remove_file(&path);
+    }
+
+    /// GAP-308: audio codes or a token mask of the wrong length are typed errors.
+    #[test]
+    fn embed_frame_declines_a_wrong_length_input() {
+        let model = tiny_model();
+        let cb = model.config.audio_num_codebooks;
+        let seq = 2;
+        let audio_codes = vec![0_u32, 1, 2, 3, 4, 0];
+        let text_tokens = vec![1_u32, 2];
+        let mask = vec![1_u8; seq * (cb + 1)];
+        let a = anchor();
+        model
+            .embed_frame(&audio_codes, &text_tokens, &mask, &a)
+            .expect("control: conforming lengths must run");
+        let t = model
+            .embed_frame(&audio_codes[1..], &text_tokens, &mask, &a)
+            .expect_err("short audio_codes")
+            .to_string();
+        assert!(t.contains("audio_codes len"), "{t}");
+        let t = model
+            .embed_frame(&audio_codes, &text_tokens, &mask[1..], &a)
+            .expect_err("short mask")
+            .to_string();
+        assert!(t.contains("tokens_mask len"), "{t}");
     }
 }

@@ -337,14 +337,19 @@ impl EncodecModel {
             .shape()
             .dims3()
             .map_err(|e| e.context("EncodecModel::decode_codes: codes"))?;
-        assert_eq!(dims[0], 1, "v1 supports batch == 1");
-        assert_eq!(
-            dims[1],
-            self.weights.quantizers.len(),
-            "codes codebook count {} must match weights {}",
-            dims[1],
-            self.weights.quantizers.len(),
-        );
+        if dims[0] != 1 {
+            fuel_ir::bail!(
+                "EncodecModel::decode_codes: v1 supports batch == 1, got {}",
+                dims[0]
+            );
+        }
+        if dims[1] != self.weights.quantizers.len() {
+            fuel_ir::bail!(
+                "EncodecModel::decode_codes: codes codebook count {} must match weights {}",
+                dims[1],
+                self.weights.quantizers.len()
+            );
+        }
         let latent = self.rvq_from_codes(codes)?;
         self.decoder_forward(&latent)
     }
@@ -1761,5 +1766,40 @@ mod tests {
             model.encode(&waveform).is_err(),
             "encode must error when encoder weights are absent"
         );
+    }
+
+    /// GAP-308: a batch other than 1 and a codebook count that disagrees with the
+    /// weights are typed errors, not panics.
+    #[test]
+    fn codes_it_cannot_decode_are_declined() {
+        let cfg = tiny_config();
+        let model = EncodecModel {
+            config: cfg.clone(),
+            weights: tiny_weights(&cfg),
+        };
+        let time = 4_usize;
+        let anchor =
+            Tensor::from_f32(vec![0.0_f32; 1], Shape::from_dims(&[1]), &Device::cpu()).unwrap();
+        let mk = |b: usize, n_cb: usize| {
+            let data: Vec<u32> = (0..b * n_cb * time)
+                .map(|i| (i % cfg.codebook_size) as u32)
+                .collect();
+            anchor
+                .const_u32_like(data, Shape::from_dims(&[b, n_cb, time]))
+                .unwrap()
+        };
+        model
+            .decode_codes(&mk(1, cfg.num_codebooks))
+            .expect("control: conforming codes must build");
+        let t = model
+            .decode_codes(&mk(2, cfg.num_codebooks))
+            .expect_err("batch of two")
+            .to_string();
+        assert!(t.contains("batch == 1"), "{t}");
+        let t = model
+            .decode_codes(&mk(1, cfg.num_codebooks + 1))
+            .expect_err("codebook count")
+            .to_string();
+        assert!(t.contains("codebook count"), "{t}");
     }
 }
