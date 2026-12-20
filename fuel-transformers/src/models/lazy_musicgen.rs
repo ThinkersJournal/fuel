@@ -792,7 +792,7 @@ mod tests {
 
     /// GAP-308: empty token lists, an audio token count that is not a multiple of
     /// `num_codebooks`, and an empty audio list on the encoder-states path are typed
-    /// errors, not panics.
+    /// errors.
     #[test]
     fn inputs_it_cannot_run_decline() {
         let model = tiny_model();

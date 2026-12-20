@@ -1338,7 +1338,7 @@ mod tests {
         );
     }
 
-    /// GAP-308: a batch other than 1 on the codes is a typed error, not a panic.
+    /// GAP-308: a batch other than 1 on the codes is a typed error.
     #[test]
     fn a_batch_of_two_is_declined() {
         let cfg = tiny_dac_config();

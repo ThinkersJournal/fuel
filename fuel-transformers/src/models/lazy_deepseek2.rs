@@ -3937,7 +3937,7 @@ mod tests {
     }
 
     /// GAP-308: MoE weights whose expert count disagrees with `n_routed_experts`
-    /// are a typed error naming both counts, not a panic.
+    /// are a typed error naming both counts.
     #[test]
     fn moe_weights_with_the_wrong_expert_count_decline() {
         let cfg = tiny_config_lora_q();

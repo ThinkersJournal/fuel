@@ -1615,7 +1615,7 @@ mod tests {
 
     /// GAP-308: a zero tile grid, a pixel batch that disagrees with the grid, a
     /// merge size of zero or one that does not divide the patch grid, and an odd
-    /// head dimension are typed errors, not panics.
+    /// head dimension are typed errors.
     #[test]
     fn forward_inputs_and_configs_it_cannot_run_decline() {
         let cfg = tiny_cfg();
@@ -2088,7 +2088,7 @@ mod tests {
         }
 
         /// GAP-308: a batch other than 1, a merge size of zero and an odd head
-        /// dimension are typed errors on the NaViT forward, not panics.
+        /// dimension are typed errors on the NaViT forward.
         #[test]
         fn navit_forward_declines_a_batch_merge_and_head_dim_it_cannot_use() {
             let cfg = navit_cfg();

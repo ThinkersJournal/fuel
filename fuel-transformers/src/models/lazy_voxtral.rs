@@ -1528,7 +1528,7 @@ mod tests {
     }
 
     /// GAP-308: audio embeddings of the wrong rank or width, and a count that disagrees
-    /// with the audio tokens, are typed errors, not panics.
+    /// with the audio tokens, are typed errors.
     #[test]
     fn substitute_audio_embeds_declines_a_bad_audio_input() {
         let hidden = 3;

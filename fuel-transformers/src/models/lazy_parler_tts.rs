@@ -1027,7 +1027,7 @@ mod tests {
         );
     }
 
-    /// GAP-308: a batch other than 1 is a typed `Err`, not a panic.
+    /// GAP-308: a batch other than 1 is a typed `Err`.
     #[test]
     fn forward_declines_a_batch_of_two() {
         let cfg = tiny_config();

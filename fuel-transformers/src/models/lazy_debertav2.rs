@@ -1179,7 +1179,7 @@ mod tests {
         }
     }
 
-    /// GAP-308: an empty token list is a typed error, not a panic.
+    /// GAP-308: an empty token list is a typed error.
     #[test]
     fn forward_declines_empty_input() {
         let cfg = tiny_config();

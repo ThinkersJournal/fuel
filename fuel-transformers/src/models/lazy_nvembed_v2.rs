@@ -638,7 +638,7 @@ mod tests {
     }
 
     /// GAP-308: empty tokens, a mask whose length differs from the tokens and a mask
-    /// that sums to zero are typed errors, not panics.
+    /// that sums to zero are typed errors.
     #[test]
     fn inputs_it_cannot_run_decline() {
         let model = tiny_nvembed_model(11);

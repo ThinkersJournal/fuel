@@ -931,7 +931,7 @@ mod tests {
 
     /// GAP-308: an image buffer of the wrong length, an `image_size` that the stem
     /// patch does not divide and a feature map the downsample kernel does not divide
-    /// are typed errors, not panics.
+    /// are typed errors.
     #[test]
     fn inputs_and_configs_it_cannot_run_decline() {
         let cfg = tiny_cfg();

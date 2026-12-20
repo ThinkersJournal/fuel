@@ -691,7 +691,7 @@ mod tests {
     }
 
     /// GAP-308: a batch other than 1, a channel count other than 3 and an extent
-    /// the patch size does not divide are typed errors, not panics.
+    /// the patch size does not divide are typed errors.
     #[test]
     fn inputs_it_cannot_run_decline() {
         let cfg = tiny_config();

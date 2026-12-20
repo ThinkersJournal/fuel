@@ -2771,7 +2771,7 @@ mod tests {
     }
 
     /// GAP-308: an image buffer of the wrong length and a point list that disagrees with
-    /// its labels are typed errors, not panics.
+    /// its labels are typed errors.
     #[test]
     fn image_and_point_lengths_it_cannot_run_decline() {
         let valid = tiny_cfg();

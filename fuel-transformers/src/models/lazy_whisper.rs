@@ -1199,7 +1199,7 @@ mod tests {
     }
 
     /// GAP-308: a mel buffer whose length disagrees with `num_mel_bins * mel_time`,
-    /// an odd `mel_time`, and an empty token list are typed errors, not panics.
+    /// an odd `mel_time`, and an empty token list are typed errors.
     #[test]
     fn encoder_and_decoder_inputs_it_cannot_run_decline() {
         let cfg = tiny_cfg();

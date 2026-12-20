@@ -932,7 +932,7 @@ mod tests {
         assert!(msg.contains("non-empty"), "{msg}");
     }
 
-    /// GAP-308: `attention_hidden_size != hidden_size` (a config value) is a typed `Err`, not a panic.
+    /// GAP-308: `attention_hidden_size != hidden_size` (a config value) is a typed `Err`.
     #[test]
     fn an_attention_hidden_size_other_than_hidden_size_declines() {
         let valid = tiny_config();

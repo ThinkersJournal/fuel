@@ -1769,7 +1769,7 @@ mod tests {
     }
 
     /// GAP-308: a batch other than 1 and a codebook count that disagrees with the
-    /// weights are typed errors, not panics.
+    /// weights are typed errors.
     #[test]
     fn codes_it_cannot_decode_are_declined() {
         let cfg = tiny_config();
