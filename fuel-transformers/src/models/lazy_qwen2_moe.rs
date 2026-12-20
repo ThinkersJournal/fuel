@@ -704,7 +704,7 @@ mod tests {
         assert_eq!(flat.len(), 1 * tokens.len() * cfg.vocab_size);
         assert!(flat.iter().all(|v| v.is_finite()));
 
-        // GAP-308: empty tokens are a typed `Err`, not a panic (the call above is the control).
+        // GAP-308: empty tokens are a typed `Err` (the call above is the control).
         let msg = model.forward(&[]).expect_err("must decline").to_string();
         assert!(msg.contains("non-empty"), "{msg}");
 

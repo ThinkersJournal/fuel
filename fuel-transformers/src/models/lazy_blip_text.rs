@@ -640,7 +640,7 @@ mod tests {
         }
     }
 
-    /// Empty `input_ids` are a typed decline (it was an `assert!`); one token beside them is the
+    /// Empty `input_ids` are a typed decline; one token beside them is the
     /// control.
     #[test]
     fn forward_declines_empty_input_ids() {

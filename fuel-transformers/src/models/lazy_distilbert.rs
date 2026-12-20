@@ -671,7 +671,7 @@ mod tests {
         );
     }
 
-    /// GAP-308: an input this model cannot run is a typed `Err`, not a panic.
+    /// GAP-308: an input this model cannot run is a typed `Err`.
     fn declines<T>(r: fuel_ir::error::Result<T>, needle: &str) {
         let msg = r.err().expect("must decline").to_string();
         assert!(msg.contains(needle), "{needle:?} not in: {msg}");
@@ -697,7 +697,7 @@ mod tests {
             model.forward_intermediate_layers(&[1], &[1, 0], None),
             "strictly increasing",
         );
-        // An id past the last layer is a decline too (it was an `assert!`); the control is the
+        // An id past the last layer is a decline too; the control is the
         // same call with layer 0, which runs.
         assert!(model.forward_intermediate_layers(&[1], &[0], None).is_ok());
         declines(

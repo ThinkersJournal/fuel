@@ -1036,7 +1036,7 @@ mod tests {
         );
     }
 
-    /// GAP-308: an `until_layer` outside the encoder is a typed `Err`, not a panic.
+    /// GAP-308: an `until_layer` outside the encoder is a typed `Err`.
     #[test]
     fn forward_until_declines_a_layer_out_of_range() {
         let cfg = tiny_cfg(ClipTextActivation::QuickGelu, 4);

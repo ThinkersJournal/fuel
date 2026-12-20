@@ -770,7 +770,7 @@ mod tests {
         );
     }
 
-    /// GAP-308: an empty prompt is a typed `Err`, not a panic.
+    /// GAP-308: an empty prompt is a typed `Err`.
     #[test]
     fn an_empty_prompt_is_an_error_not_a_panic() {
         let cfg = OlmoConfig {
@@ -794,8 +794,8 @@ mod tests {
         assert!(msg.contains("non-empty"), "{msg}");
     }
 
-    /// A gain vector whose length is not the layer width is a typed decline naming both, not a
-    /// panic; the right length beside it is the control.
+    /// A gain vector whose length is not the layer width is a typed decline naming both;
+    /// the right length beside it is the control.
     #[test]
     fn apply_layer_norm_no_bias_declines_a_wrong_length_gain() {
         let dev = fuel_tensor::Device::cpu();

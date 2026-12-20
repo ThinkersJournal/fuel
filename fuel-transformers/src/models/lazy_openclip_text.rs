@@ -512,7 +512,7 @@ mod tests {
         assert_eq!(cfg.num_hidden_layers, 12);
     }
 
-    /// GAP-308: an empty prompt is a typed `Err`, not a panic.
+    /// GAP-308: an empty prompt is a typed `Err`.
     #[test]
     fn an_empty_prompt_is_an_error_not_a_panic() {
         let cfg = tiny_config();
@@ -524,7 +524,7 @@ mod tests {
         assert!(msg.contains("non-empty"), "{msg}");
     }
 
-    /// GAP-308: an end-of-text position past the prompt is a typed `Err`, not a panic.
+    /// GAP-308: an end-of-text position past the prompt is a typed `Err`.
     #[test]
     fn forward_pooled_declines_an_eot_position_past_the_prompt() {
         let cfg = tiny_config();

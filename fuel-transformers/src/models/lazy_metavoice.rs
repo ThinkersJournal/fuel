@@ -808,7 +808,7 @@ mod tests {
         );
     }
 
-    /// GAP-308: empty tokens are a typed `Err`, not a panic.
+    /// GAP-308: empty tokens are a typed `Err`.
     #[test]
     fn forward_declines_empty_tokens() {
         let model = tiny_model();

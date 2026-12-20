@@ -806,7 +806,7 @@ mod tests {
         );
     }
 
-    /// GAP-308: an input this model cannot run is a typed `Err`, not a panic.
+    /// GAP-308: an input this model cannot run is a typed `Err`.
     fn declines<T>(r: fuel_ir::error::Result<T>, needle: &str) {
         let msg = r.err().expect("must decline").to_string();
         assert!(msg.contains(needle), "{needle:?} not in: {msg}");

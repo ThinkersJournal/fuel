@@ -1031,7 +1031,7 @@ mod tests {
         );
     }
 
-    /// GAP-308: an empty prompt is a typed `Err`, not a panic.
+    /// GAP-308: an empty prompt is a typed `Err`.
     #[test]
     fn an_empty_prompt_is_an_error_not_a_panic() {
         let cfg = tiny_config();
@@ -1043,7 +1043,7 @@ mod tests {
         assert!(msg.contains("non-empty"), "{msg}");
     }
 
-    /// An RmsNorm handed a bias is a typed decline (it was an `assert!`); the same call without
+    /// An RmsNorm handed a bias is a typed decline; the same call without
     /// one is the control.
     #[test]
     fn rms_norm_declines_a_bias() {

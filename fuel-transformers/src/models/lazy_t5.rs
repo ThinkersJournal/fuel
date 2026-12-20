@@ -1034,8 +1034,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!(bias.shape().dims(), &[1, cfg.num_heads, 4, 4]);
-        // The same call with a table one element short is a decline naming both sizes (it was
-        // an `assert_eq!`); the call above is the control.
+        // The same call with a table one element short is a decline naming both sizes; the call above is the control.
         let short: Arc<[f32]> = Arc::from(weights.encoder_rel_bias[1..].to_vec());
         let err = compute_position_bias(
             &embed,
@@ -1242,7 +1241,7 @@ mod tests {
         }
     }
 
-    /// GAP-308: a config this model cannot run is a typed `Err`, not a panic.
+    /// GAP-308: a config this model cannot run is a typed `Err`.
     fn declines<T>(r: Result<T>, needle: &str) {
         let msg = r.err().expect("must decline").to_string();
         assert!(msg.contains(needle), "{needle:?} not in: {msg}");

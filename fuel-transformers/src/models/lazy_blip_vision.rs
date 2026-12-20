@@ -520,7 +520,7 @@ mod tests {
         }
     }
 
-    /// A batch of two images is a typed decline (it was an `assert_eq!`); one image is the
+    /// A batch of two images is a typed decline; one image is the
     /// control.
     #[test]
     fn forward_declines_a_batch_of_two() {
