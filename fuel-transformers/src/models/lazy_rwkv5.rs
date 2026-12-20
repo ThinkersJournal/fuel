@@ -300,11 +300,12 @@ impl Rwkv5Model {
         let cfg = &self.config;
         let h = cfg.hidden_size;
         let ah = cfg.attention_hidden_size;
-        assert_eq!(
-            ah, h,
-            "Rwkv5: v1 assumes attention_hidden_size == hidden_size \
-             (decoupled is a follow-up)",
-        );
+        if ah != h {
+            fuel_ir::bail!(
+                "Rwkv5: v1 assumes attention_hidden_size == hidden_size \
+                 (decoupled is a follow-up), got {ah} and {h}"
+            );
+        }
 
         // Time-mix: shift x by 1 along seq; prepend a zero row.
         let shifted = self.shift_seq(x, batch, seq, h);
@@ -929,5 +930,29 @@ mod tests {
         };
         let msg = model.forward(&[]).expect_err("must decline").to_string();
         assert!(msg.contains("non-empty"), "{msg}");
+    }
+
+    /// GAP-308: `attention_hidden_size != hidden_size` (a config value) is a typed `Err`.
+    #[test]
+    fn an_attention_hidden_size_other_than_hidden_size_declines() {
+        let valid = tiny_config();
+        let tokens: Vec<u32> = vec![1, 2, 3];
+        let good = Rwkv5Model {
+            config: valid.clone(),
+            weights: tiny_weights(&valid),
+        };
+        good.forward(&tokens)
+            .expect("control: the conforming config must run");
+        let mut bad = valid.clone();
+        bad.attention_hidden_size = 16;
+        let model = Rwkv5Model {
+            config: bad,
+            weights: tiny_weights(&valid),
+        };
+        let msg = model
+            .forward(&tokens)
+            .expect_err("must decline")
+            .to_string();
+        assert!(msg.contains("attention_hidden_size"), "{msg}");
     }
 }

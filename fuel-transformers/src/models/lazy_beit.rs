@@ -292,10 +292,9 @@ impl BeitModel {
             }
         }
         let depth = weights.blocks.len();
-        assert!(
-            *layer_ids.last().unwrap() < depth,
-            "layer_ids must all be in [0, num_blocks = {depth})",
-        );
+        if *layer_ids.last().unwrap() >= depth {
+            fuel_ir::bail!("layer_ids must all be in [0, num_blocks = {depth})");
+        }
 
         let conv_w = pixel_values.const_f32_like(
             Arc::clone(&weights.patch_proj),
@@ -436,7 +435,12 @@ impl BeitModel {
         // Build the bias tensor directly as a const of shape
         // [1, n_heads, seq, seq].
         let nrd = self.config.num_relative_distance();
-        assert_eq!(bias_table.len(), nrd * n_heads);
+        if bias_table.len() != nrd * n_heads {
+            fuel_ir::bail!(
+                "BeitModel: relative_position_bias_table has {} values, expected {nrd} x {n_heads}",
+                bias_table.len()
+            );
+        }
         let idx = &self.relative_position_index;
         assert_eq!(idx.len(), seq * seq);
         let mut bias_data = vec![0.0_f32; n_heads * seq * seq];
@@ -877,5 +881,18 @@ mod tests {
             model.forward_intermediate_layers(&img, &[1, 0]),
             "strictly increasing",
         );
+        model
+            .forward_intermediate_layers(&img, &[0])
+            .expect("control: layer 0 is in range");
+        declines(
+            model.forward_intermediate_layers(&img, &[999]),
+            "layer_ids must all be in",
+        );
+        // A relative-position bias table of the wrong length is a checkpoint
+        // fault, declined by name.
+        let mut bad = tiny_weights(&cfg);
+        bad.blocks[0].relative_position_bias_table = Arc::from(vec![0.0_f32; 3]);
+        let bad_model = BeitModel::new(cfg.clone(), bad);
+        declines(bad_model.forward(&img), "relative_position_bias_table");
     }
 }

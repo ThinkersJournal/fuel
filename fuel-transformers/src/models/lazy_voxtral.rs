@@ -324,18 +324,17 @@ impl VoxtralEncoder {
         let cfg = &self.config;
         let d = cfg.hidden_size;
         let n_mel = cfg.num_mel_bins;
-        assert_eq!(
-            mel.len(),
-            n_mel * mel_time,
-            "Voxtral encoder: mel has {} elements, expected {}×{}",
-            mel.len(),
-            n_mel,
-            mel_time,
-        );
-        assert!(
-            mel_time.is_multiple_of(2),
-            "Voxtral encoder: mel_time must be even (got {mel_time})"
-        );
+        if mel.len() != n_mel * mel_time {
+            fuel_ir::bail!(
+                "Voxtral encoder: mel has {} elements, expected {}×{}",
+                mel.len(),
+                n_mel,
+                mel_time
+            );
+        }
+        if !mel_time.is_multiple_of(2) {
+            fuel_ir::bail!("Voxtral encoder: mel_time must be even (got {mel_time})");
+        }
         let t_half = mel_time / 2;
 
         let mel_t = Tensor::from_f32(
@@ -542,7 +541,9 @@ impl VoxtralTextModel {
     pub fn embed_with_anchor(&self, tokens: &[u32], anchor: &Tensor) -> Result<Tensor> {
         let cfg = &self.config;
         let seq = tokens.len();
-        assert!(seq > 0, "VoxtralTextModel: tokens must be non-empty");
+        if seq == 0 {
+            fuel_ir::bail!("VoxtralTextModel: tokens must be non-empty");
+        }
         let embed_table = anchor.const_f32_like(
             self.weights.token_embedding.clone(),
             Shape::from_dims(&[cfg.vocab_size, cfg.hidden_size]),
@@ -753,16 +754,15 @@ fn substitute_audio_embeds(
     let seq = tokens.len();
     let a_dims = audio_embeds.shape();
     let a_dims = a_dims.dims();
-    assert_eq!(
-        a_dims.len(),
-        2,
-        "substitute_audio_embeds: audio_embeds must be rank-2 [n, hidden]"
-    );
-    assert_eq!(
-        a_dims[1], hidden,
-        "substitute_audio_embeds: audio_embeds last dim {} != text hidden {}",
-        a_dims[1], hidden
-    );
+    if a_dims.len() != 2 {
+        fuel_ir::bail!("substitute_audio_embeds: audio_embeds must be rank-2 [n, hidden]");
+    }
+    if a_dims[1] != hidden {
+        fuel_ir::bail!(
+            "substitute_audio_embeds: audio_embeds last dim {} != text hidden {hidden}",
+            a_dims[1]
+        );
+    }
 
     let audio_positions: Vec<usize> = tokens
         .iter()
@@ -775,13 +775,13 @@ fn substitute_audio_embeds(
         return Ok(text_embeds.clone());
     }
 
-    assert_eq!(
-        audio_positions.len(),
-        a_dims[0],
-        "substitute_audio_embeds: {} audio tokens vs {} audio embeddings",
-        audio_positions.len(),
-        a_dims[0]
-    );
+    if audio_positions.len() != a_dims[0] {
+        fuel_ir::bail!(
+            "substitute_audio_embeds: {} audio tokens vs {} audio embeddings",
+            audio_positions.len(),
+            a_dims[0]
+        );
+    }
 
     // Build the scatter index `(seq,)`:
     //   for audio-token positions, the index into `audio_embeds`'s rows
@@ -1266,6 +1266,40 @@ mod tests {
         }
     }
 
+    /// GAP-308: a mel buffer of the wrong length and an odd `mel_time` are typed errors.
+    #[test]
+    fn encoder_inputs_it_cannot_run_decline() {
+        let cfg = tiny_encoder_cfg();
+        let enc = VoxtralEncoder {
+            weights: tiny_encoder_weights(&cfg),
+            config: cfg.clone(),
+        };
+        let mel = vec![0.0_f32; cfg.num_mel_bins * 8];
+        enc.forward(&mel, 8)
+            .expect("control: a conforming mel must run");
+        let t = enc
+            .forward(&mel[1..], 8)
+            .expect_err("short mel")
+            .to_string();
+        assert!(t.contains("mel has"), "{t}");
+        let odd = vec![0.0_f32; cfg.num_mel_bins * 9];
+        let t = enc.forward(&odd, 9).expect_err("odd mel_time").to_string();
+        assert!(t.contains("must be even"), "{t}");
+    }
+
+    /// GAP-308: an empty token list is a typed error on the text model.
+    #[test]
+    fn text_model_declines_empty_tokens() {
+        let cfg = tiny_text_cfg();
+        let model = VoxtralTextModel {
+            weights: tiny_text_weights(&cfg),
+            config: cfg,
+        };
+        model.forward(&[1, 2], 0).expect("control: tokens must run");
+        let t = model.forward(&[], 0).expect_err("empty").to_string();
+        assert!(t.contains("non-empty"), "{t}");
+    }
+
     #[test]
     fn encoder_forward_shape_and_finite() {
         let cfg = tiny_encoder_cfg();
@@ -1491,5 +1525,42 @@ mod tests {
         for (a, b) in v.iter().zip(want.iter()) {
             assert!((a - b).abs() < 1e-6);
         }
+    }
+
+    /// GAP-308: audio embeddings of the wrong rank or width, and a count that disagrees
+    /// with the audio tokens, are typed errors.
+    #[test]
+    fn substitute_audio_embeds_declines_a_bad_audio_input() {
+        let hidden = 3;
+        let tokens = vec![10_u32, 99, 20, 99];
+        let mk = |dims: &[usize]| {
+            let n: usize = dims.iter().product();
+            Tensor::from_f32(vec![1.0_f32; n], Shape::from_dims(dims), &Device::cpu()).unwrap()
+        };
+        let text = |a: &Tensor| {
+            a.const_f32_like(
+                Arc::<[f32]>::from(vec![1.0_f32; 4 * hidden]),
+                Shape::from_dims(&[1, 4, hidden]),
+            )
+            .unwrap()
+        };
+        let ok = mk(&[2, hidden]);
+        substitute_audio_embeds(&text(&ok), &ok, &tokens, 99, hidden)
+            .expect("control: matching audio must run");
+        let r3 = mk(&[1, 2, hidden]);
+        let t = substitute_audio_embeds(&text(&r3), &r3, &tokens, 99, hidden)
+            .expect_err("rank 3")
+            .to_string();
+        assert!(t.contains("rank-2"), "{t}");
+        let wide = mk(&[2, hidden + 1]);
+        let t = substitute_audio_embeds(&text(&wide), &wide, &tokens, 99, hidden)
+            .expect_err("width")
+            .to_string();
+        assert!(t.contains("last dim"), "{t}");
+        let three = mk(&[3, hidden]);
+        let t = substitute_audio_embeds(&text(&three), &three, &tokens, 99, hidden)
+            .expect_err("count")
+            .to_string();
+        assert!(t.contains("audio tokens vs"), "{t}");
     }
 }

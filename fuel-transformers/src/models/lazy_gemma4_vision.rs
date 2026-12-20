@@ -116,14 +116,26 @@ impl Gemma4VisionModel {
             .dims4()
             .map_err(|e| e.context("Gemma4VisionModel::forward: pixel_values"))?;
         let batch = dims[0];
-        assert_eq!(batch, 1, "v1 supports batch == 1");
+        if batch != 1 {
+            fuel_ir::bail!("Gemma4VisionModel::forward: v1 supports batch == 1, got {batch}");
+        }
         let c = dims[1];
         let h = dims[2];
         let w = dims[3];
-        assert_eq!(c, 3, "expected 3 input channels");
+        if c != 3 {
+            fuel_ir::bail!("Gemma4VisionModel::forward: expected 3 input channels, got {c}");
+        }
         let ps = cfg.patch_size;
-        assert_eq!(h % ps, 0, "h must be divisible by patch_size");
-        assert_eq!(w % ps, 0, "w must be divisible by patch_size");
+        if !h.is_multiple_of(ps) {
+            fuel_ir::bail!(
+                "Gemma4VisionModel::forward: h ({h}) must be divisible by patch_size ({ps})"
+            );
+        }
+        if !w.is_multiple_of(ps) {
+            fuel_ir::bail!(
+                "Gemma4VisionModel::forward: w ({w}) must be divisible by patch_size ({ps})"
+            );
+        }
         let ph = h / ps;
         let pw = w / ps;
         let num_patches = ph * pw;
@@ -676,6 +688,49 @@ mod tests {
             default_output_length: 4,
             rope_theta: 100.0,
         }
+    }
+
+    /// GAP-308: a batch other than 1, a channel count other than 3 and an extent
+    /// the patch size does not divide are typed errors.
+    #[test]
+    fn inputs_it_cannot_run_decline() {
+        let cfg = tiny_config();
+        let model = Gemma4VisionModel {
+            config: cfg.clone(),
+            weights: tiny_weights(&cfg),
+        };
+        let img = |dims: &[usize]| {
+            let n: usize = dims.iter().product();
+            Tensor::from_f32(
+                Arc::from(vec![0.1_f32; n]),
+                Shape::from_dims(dims),
+                &Device::cpu(),
+            )
+            .unwrap()
+        };
+        model
+            .forward(&img(&[1, 3, 24, 24]))
+            .expect("control: a conforming image must run");
+        let t = model
+            .forward(&img(&[2, 3, 24, 24]))
+            .expect_err("batch")
+            .to_string();
+        assert!(t.contains("batch == 1"), "{t}");
+        let t = model
+            .forward(&img(&[1, 1, 24, 24]))
+            .expect_err("channels")
+            .to_string();
+        assert!(t.contains("3 input channels"), "{t}");
+        let t = model
+            .forward(&img(&[1, 3, 26, 24]))
+            .expect_err("height")
+            .to_string();
+        assert!(t.contains("divisible by patch_size"), "{t}");
+        let t = model
+            .forward(&img(&[1, 3, 24, 26]))
+            .expect_err("width")
+            .to_string();
+        assert!(t.contains("divisible by patch_size"), "{t}");
     }
 
     #[test]

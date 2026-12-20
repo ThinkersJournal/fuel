@@ -143,8 +143,16 @@ impl TrocrModel {
         let dcfg = &self.decoder_config;
         let dw = &self.decoder_weights;
         let tgt_len = tgt_tokens.len();
-        assert!(tgt_len > 0, "tgt_tokens must be non-empty");
-        assert_eq!(dw.layers.len(), dcfg.decoder_layers);
+        if tgt_len == 0 {
+            fuel_ir::bail!("TrocrModel::forward_decoder: tgt_tokens must be non-empty");
+        }
+        if dw.layers.len() != dcfg.decoder_layers {
+            fuel_ir::bail!(
+                "TrocrModel::forward_decoder: {} layers of weights but decoder_layers = {}",
+                dw.layers.len(),
+                dcfg.decoder_layers
+            );
+        }
 
         // Token embedding lookup.
         let embed = enc_out.const_f32_like(
@@ -195,10 +203,11 @@ impl TrocrModel {
         let logits = match &dw.output_projection {
             Some(w) => w.apply_linear(&x, dcfg.d_model, dcfg.vocab_size)?,
             None => {
-                assert!(
-                    dcfg.tie_word_embeddings,
-                    "output_projection missing but tie_word_embeddings = false"
-                );
+                if !dcfg.tie_word_embeddings {
+                    fuel_ir::bail!(
+                        "TrocrModel::forward_decoder: output_projection missing but tie_word_embeddings = false"
+                    );
+                }
                 let lm_w = enc_out.const_f32_like(
                     Arc::clone(&dw.embed_tokens),
                     Shape::from_dims(&[dcfg.vocab_size, dcfg.d_model]),
@@ -734,6 +743,59 @@ mod tests {
             layers,
             output_projection: None,
         }
+    }
+
+    /// GAP-308: empty target tokens, a decoder whose layer count disagrees with
+    /// its config, and an untied head with no output projection are typed errors.
+    #[test]
+    fn decoder_inputs_it_cannot_run_decline() {
+        let vcfg = tiny_vit_config();
+        let vw = tiny_vit_weights(&vcfg);
+        let dcfg = tiny_trocr_config(vcfg.hidden_size);
+        let dw = tiny_trocr_weights(&dcfg);
+        let model = TrocrModel {
+            encoder_config: vcfg.clone(),
+            encoder_weights: vw.clone(),
+            decoder_config: dcfg.clone(),
+            decoder_weights: dw.clone(),
+        };
+        let image: Vec<f32> = (0..(3 * 8 * 8)).map(|i| (i as f32) * 0.01).collect();
+        let img = Tensor::from_f32(image, Shape::from_dims(&[1, 3, 8, 8]), &Device::cpu()).unwrap();
+        let enc = model.forward_encoder(&img).unwrap();
+        model
+            .forward_decoder(&[1, 2], &enc)
+            .expect("control: a conforming decoder must run");
+        let text = model
+            .forward_decoder(&[], &enc)
+            .expect_err("empty tokens")
+            .to_string();
+        assert!(text.contains("non-empty"), "{text}");
+        let mut bad = dcfg.clone();
+        bad.decoder_layers += 1;
+        let m = TrocrModel {
+            encoder_config: vcfg.clone(),
+            encoder_weights: vw.clone(),
+            decoder_config: bad,
+            decoder_weights: dw.clone(),
+        };
+        let text = m
+            .forward_decoder(&[1, 2], &enc)
+            .expect_err("layer count mismatch")
+            .to_string();
+        assert!(text.contains("decoder_layers"), "{text}");
+        let mut untied = dcfg;
+        untied.tie_word_embeddings = false;
+        let m = TrocrModel {
+            encoder_config: vcfg,
+            encoder_weights: vw,
+            decoder_config: untied,
+            decoder_weights: dw,
+        };
+        let text = m
+            .forward_decoder(&[1, 2], &enc)
+            .expect_err("missing output projection")
+            .to_string();
+        assert!(text.contains("output_projection"), "{text}");
     }
 
     #[test]

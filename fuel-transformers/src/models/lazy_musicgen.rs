@@ -174,15 +174,19 @@ impl MusicGenModel {
         start_pos: usize,
     ) -> Result<Tensor> {
         let cfg = &self.config;
-        assert!(!text_tokens.is_empty(), "text_tokens must be non-empty");
-        assert!(!audio_tokens.is_empty(), "audio_tokens must be non-empty");
+        if text_tokens.is_empty() {
+            fuel_ir::bail!("MusicGenModel::forward: text_tokens must be non-empty");
+        }
+        if audio_tokens.is_empty() {
+            fuel_ir::bail!("MusicGenModel::forward: audio_tokens must be non-empty");
+        }
         let n_cb = cfg.num_codebooks;
         let total = audio_tokens.len();
-        assert_eq!(
-            total % n_cb,
-            0,
-            "audio_tokens len ({total}) must be divisible by num_codebooks ({n_cb})",
-        );
+        if !total.is_multiple_of(n_cb) {
+            fuel_ir::bail!(
+                "MusicGenModel::forward: audio_tokens len ({total}) must be divisible by num_codebooks ({n_cb})"
+            );
+        }
         let seq_len = total / n_cb;
 
         // Build a graph anchor: the first codebook embedding table.
@@ -210,7 +214,11 @@ impl MusicGenModel {
         start_pos: usize,
     ) -> Result<Tensor> {
         let cfg = &self.config;
-        assert!(!audio_tokens.is_empty(), "audio_tokens must be non-empty");
+        if audio_tokens.is_empty() {
+            fuel_ir::bail!(
+                "MusicGenModel::forward_with_encoder_states: audio_tokens must be non-empty"
+            );
+        }
         let dims = encoder_states.shape();
         let dims = dims.dims().to_vec();
         if dims.len() != 3 || dims[0] != 1 || dims[2] != cfg.encoder_hidden_size {
@@ -223,11 +231,11 @@ impl MusicGenModel {
         }
         let n_cb = cfg.num_codebooks;
         let total = audio_tokens.len();
-        assert_eq!(
-            total % n_cb,
-            0,
-            "audio_tokens len ({total}) must be divisible by num_codebooks ({n_cb})",
-        );
+        if !total.is_multiple_of(n_cb) {
+            fuel_ir::bail!(
+                "MusicGenModel::forward_with_encoder_states: audio_tokens len ({total}) must be divisible by num_codebooks ({n_cb})"
+            );
+        }
         let seq_len = total / n_cb;
 
         // Anchor on the encoder states' graph so cross-attention
@@ -780,6 +788,43 @@ mod tests {
             config: cfg,
             weights,
         }
+    }
+
+    /// GAP-308: empty token lists, an audio token count that is not a multiple of
+    /// `num_codebooks`, and an empty audio list on the encoder-states path are typed
+    /// errors.
+    #[test]
+    fn inputs_it_cannot_run_decline() {
+        let model = tiny_model();
+        let cfg = &model.config;
+        let n_cb = cfg.num_codebooks;
+        let audio: Vec<u32> = (0..(n_cb * 3) as u32)
+            .map(|i| i % cfg.vocab_size as u32)
+            .collect();
+        model
+            .forward(&[1, 2], &audio, 0)
+            .expect("control: a conforming call must run");
+        let text = |r: fuel_ir::error::Result<Tensor>| r.expect_err("must decline").to_string();
+        let t = text(model.forward(&[], &audio, 0));
+        assert!(t.contains("text_tokens must be non-empty"), "{t}");
+        let t = text(model.forward(&[1, 2], &[], 0));
+        assert!(t.contains("audio_tokens must be non-empty"), "{t}");
+        let ragged: Vec<u32> = audio[..audio.len() - 1].to_vec();
+        let t = text(model.forward(&[1, 2], &ragged, 0));
+        assert!(t.contains("divisible by num_codebooks"), "{t}");
+        let enc = Tensor::from_f32(
+            vec![0.0_f32; 2 * cfg.encoder_hidden_size],
+            Shape::from_dims(&[1, 2, cfg.encoder_hidden_size]),
+            &Device::cpu(),
+        )
+        .unwrap();
+        model
+            .forward_with_encoder_states(&audio, &enc, 0)
+            .expect("control: conforming encoder states must run");
+        let t = text(model.forward_with_encoder_states(&[], &enc, 0));
+        assert!(t.contains("audio_tokens must be non-empty"), "{t}");
+        let t = text(model.forward_with_encoder_states(&ragged, &enc, 0));
+        assert!(t.contains("divisible by num_codebooks"), "{t}");
     }
 
     #[test]

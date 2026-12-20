@@ -267,10 +267,11 @@ impl Rwkv6Model {
         let cfg = &self.config;
         let h = cfg.hidden_size;
         let ah = cfg.attention_hidden_size;
-        assert_eq!(
-            ah, h,
-            "Rwkv6: v1 assumes attention_hidden_size == hidden_size",
-        );
+        if ah != h {
+            fuel_ir::bail!(
+                "Rwkv6: v1 assumes attention_hidden_size == hidden_size, got {ah} and {h}"
+            );
+        }
 
         // Token shift.
         let shifted = shift_seq(x, batch, seq, h);
@@ -911,5 +912,29 @@ mod tests {
         };
         let msg = model.forward(&[]).expect_err("must decline").to_string();
         assert!(msg.contains("non-empty"), "{msg}");
+    }
+
+    /// GAP-308: `attention_hidden_size != hidden_size` (a config value) is a typed `Err`.
+    #[test]
+    fn an_attention_hidden_size_other_than_hidden_size_declines() {
+        let valid = tiny_config();
+        let tokens: Vec<u32> = vec![1, 2, 3];
+        let good = Rwkv6Model {
+            config: valid.clone(),
+            weights: tiny_weights(&valid),
+        };
+        good.forward(&tokens)
+            .expect("control: the conforming config must run");
+        let mut bad = valid.clone();
+        bad.attention_hidden_size = 16;
+        let model = Rwkv6Model {
+            config: bad,
+            weights: tiny_weights(&valid),
+        };
+        let msg = model
+            .forward(&tokens)
+            .expect_err("must decline")
+            .to_string();
+        assert!(msg.contains("attention_hidden_size"), "{msg}");
     }
 }

@@ -157,7 +157,12 @@ impl DacModel {
             .shape()
             .dims3()
             .map_err(|e| e.context("DacModel::decode_codes: codes"))?;
-        assert_eq!(dims[0], 1, "v1 supports batch == 1");
+        if dims[0] != 1 {
+            fuel_ir::bail!(
+                "DacModel::decode_codes: v1 supports batch == 1, got {}",
+                dims[0]
+            );
+        }
         if dims[1] != self.config.num_codebooks {
             return Err(fuel_ir::error::Error::Msg(format!(
                 "DAC decode_codes: expected {} codebooks (the model's quantizer count), got {} on \
@@ -1331,5 +1336,34 @@ mod tests {
             max_diff > 1e-7,
             "decoded audio must respond to code changes, max_diff = {max_diff}"
         );
+    }
+
+    /// GAP-308: a batch other than 1 on the codes is a typed error.
+    #[test]
+    fn a_batch_of_two_is_declined() {
+        let cfg = tiny_dac_config();
+        let model = DacModel {
+            config: cfg.clone(),
+            weights: tiny_dac_weights(&cfg),
+        };
+        let time = 4_usize;
+        let anchor =
+            Tensor::from_f32(vec![0.0_f32; 1], Shape::from_dims(&[1]), &Device::cpu()).unwrap();
+        let mk = |b: usize| {
+            let data: Vec<u32> = (0..b * cfg.num_codebooks * time)
+                .map(|i| (i % cfg.codebook_size) as u32)
+                .collect();
+            anchor
+                .const_u32_like(data, Shape::from_dims(&[b, cfg.num_codebooks, time]))
+                .unwrap()
+        };
+        model
+            .decode_codes(&mk(1))
+            .expect("control: a batch of one must build");
+        let t = model
+            .decode_codes(&mk(2))
+            .expect_err("batch of two")
+            .to_string();
+        assert!(t.contains("batch == 1"), "{t}");
     }
 }

@@ -2348,13 +2348,15 @@ impl DeepSeek2Model {
         let inter = cfg.moe_intermediate_size;
         let n_routed = cfg.n_routed_experts.unwrap_or(0);
         let n_shared = cfg.n_shared_experts.unwrap_or(0);
-        assert!(n_routed > 0, "MoE block requires n_routed_experts > 0");
-        assert_eq!(
-            w.experts.len(),
-            n_routed,
-            "MoE weights expert count {} != n_routed_experts {n_routed}",
-            w.experts.len()
-        );
+        if n_routed == 0 {
+            fuel_ir::bail!("DeepSeek2 MoE block requires n_routed_experts > 0");
+        }
+        if w.experts.len() != n_routed {
+            fuel_ir::bail!(
+                "DeepSeek2 MoE weights expert count {} != n_routed_experts {n_routed}",
+                w.experts.len()
+            );
+        }
 
         // Routed path (dense routing — full softmax × every expert).
         let router_t = x.const_f32_like(w.router.clone(), Shape::from_dims(&[h, n_routed]))?;
@@ -3932,5 +3934,37 @@ mod tests {
         };
         let msg = model.forward(&[], 0).expect_err("must decline").to_string();
         assert!(msg.contains("non-empty"), "{msg}");
+    }
+
+    /// GAP-308: MoE weights whose expert count disagrees with `n_routed_experts`
+    /// are a typed error naming both counts.
+    #[test]
+    fn moe_weights_with_the_wrong_expert_count_decline() {
+        let cfg = tiny_config_lora_q();
+        let tokens: Vec<u32> = vec![1, 2, 3];
+        let good = DeepSeek2Model {
+            config: cfg.clone(),
+            weights: tiny_weights(&cfg),
+        };
+        good.forward(&tokens, 0)
+            .expect("control: conforming MoE weights must run");
+        let mut weights = tiny_weights(&cfg);
+        let mut touched = 0;
+        for layer in &mut weights.layers {
+            if let DeepSeek2FfnWeights::Moe(m) = &mut layer.ffn {
+                m.experts.pop();
+                touched += 1;
+            }
+        }
+        assert!(touched > 0, "the fixture must contain a MoE layer");
+        let model = DeepSeek2Model {
+            config: cfg,
+            weights,
+        };
+        let text = model
+            .forward(&tokens, 0)
+            .expect_err("a wrong expert count must be declined")
+            .to_string();
+        assert!(text.contains("n_routed_experts"), "{text}");
     }
 }
