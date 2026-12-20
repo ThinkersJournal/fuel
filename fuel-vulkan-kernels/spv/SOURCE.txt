@@ -2,9 +2,9 @@ The 153 Slang-derived SPIR-V files in this directory were built from the publish
 fishstringer-kernels-source 0.0.17 (tag v0.0.17 = 159cd15), by that
 crate's kernels/compile.sh --out-dir <dir> (153 outputs; manifest = compile.sh --print-manifest),
 with slangc 2026.8 (Vulkan SDK 1.4.350.0) and Python 3.15.2.
-One of the 153, cast_f32_to_bf16.spv, was replaced on 2026-12-18 by the file built from 0.33.7 (REPLACED block at the end), so the other 152 are the 0.0.17 build.
+One of the 153, cast_f32_to_bf16.spv, was replaced on 2026-12-20 by the file built from 0.34.0 (REPLACED block at the end), so the other 152 are the 0.0.17 build.
 Built and reported by the FishStringer lane (message 2026-11-10); Fuel did not run the script.
-Tree sha256 (sorted name + bytes over the 153), as of 2026-12-18: ebfa2f1c0ca43ca2cc505207d10da76015c41e182fda7a01029ce0fc4839285b
+Tree sha256 (sorted name + bytes over the 153), as of 2026-12-20: 76ddca634a1355a7e7177f5b183d9f07aa61091380f04fbcc8b4323aea9797a9 (the same method gave ebfa2f1c0ca43ca2cc505207d10da76015c41e182fda7a01029ce0fc4839285b on the files of 2026-12-18)
 Tree sha256 of the 0.0.17 build alone, before that replacement: d02d101b83b6574141282926429c207454fc78bc22d4481830432e6281e412d1 (re-measured 2026-12-18 on the files then in this directory: equal).
 Check: SHA-256 over the 153 .spv files sorted by name, hashing each file's name then its bytes.
 Versus the 0.0.13 files: 141 byte-equal, 12 differ (unary x4, reduce x4, reduce_last_dim x4: the isnan NaN guards, GAP-381).
@@ -59,11 +59,13 @@ ADDED 2026-12-10 (row 180): indexed_matvec_f32.spv, indexed_qmatvec_q4_k.spv, in
 
 ADDED 2026-12-13 (row 181): indexed_matvec_bf16.spv, from fuel-kernels-source/kernels/indexed_matvec_bf16.glsl, glslangValidator -V -S comp --target-env vulkan1.1 (Vulkan SDK 1.4.350.0), spirv-val ok.
 
-REPLACED 2026-12-18: cast_f32_to_bf16.spv (1552 bytes, sha256 38c85a4f76c7ef3f8830621b4b8a89052d83611983f5244824ea263505aa8b3a)
-is now the file built from the published crate fishstringer-kernels-source 0.33.7 (tag v0.33.7 = 223b984e8a245321047fe6f933e65f2235e8250c;
-.crate sha256 f4443f13aefea5bcf762eac32197e7338a1921e60b878455ee2a65dc1f11576b), by that crate's
+REPLACED 2026-12-20: cast_f32_to_bf16.spv (was 2772 bytes, sha256 271c435fcc6dd48a8e0981d2b7d532110e1d4889b06ef71248473429bef4ca35,
+built from 0.33.7; before that 1552 bytes, sha256 38c85a4f76c7ef3f8830621b4b8a89052d83611983f5244824ea263505aa8b3a, from 0.0.17)
+is now the file built from the published crate fishstringer-kernels-source 0.34.0 (tag v0.34.0 = e60b1bf49ba4638790e92c288621002fdd096a18;
+.crate sha256 28208152d735c70ca7603fc22dc3480c9364f8672ce516145adc16995ec0546b), by that crate's
 kernels/compile.sh --out-dir <dir> cast_f32_to_bf16.slang, slangc 2026.8 (Vulkan SDK 1.4.350.0; not the 2026.21 that CI pins).
-New file: 2772 bytes, sha256 271c435fcc6dd48a8e0981d2b7d532110e1d4889b06ef71248473429bef4ca35.
-Built and reported by the FishStringer lane (message 2026-12-18, rebuilt twice, identical bytes, spirv-val vulkan1.2 ok); Fuel
-reproduced the same bytes from the crate with the same slangc and checked the .crate sha256. This is the only file taken from 0.33.7.
+New file: 2716 bytes, sha256 e84c191bcf91014f2b10f1c15adf7e6c6b3fd7a6cff3f4a8629926ef5fa4db93.
+Built and reported by the FishStringer lane (message 2026-12-20, from its checkout at the tag, spirv-val vulkan1.2 ok). Fuel recomputed the
+file's sha256 and the crate's .crate sha256, and checked that the crate's cast_f32_to_bf16.slang (sha256 425afe1a892497976779400e6cafcc8dc531965f53b82efb94f8cb374e56aa41) is the file
+the lane built from; Fuel did not run the crate's script. This is the only file taken from 0.34.0.
 Device check: vulkan_dispatch_cast_f32_to_bf16_matches_the_cpu_path_bit_for_bit (fuel-vulkan-dispatch/tests/vulkan_dispatch_live.rs), every adapter on the box.
