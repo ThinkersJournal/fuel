@@ -369,7 +369,7 @@ fn load_conv_bn(
     let bias = load_tensor_as_f32(st, &format!("{prefix}.1.bias"))?;
     let mean = load_tensor_as_f32(st, &format!("{prefix}.1.running_mean"))?;
     let var = load_tensor_as_f32(st, &format!("{prefix}.1.running_var"))?;
-    let bn = BatchNormParams::from_raw(&gain, &bias, &mean, &var, bn_eps);
+    let bn = BatchNormParams::from_raw(&gain, &bias, &mean, &var, bn_eps)?;
     Ok(ConvBN {
         w,
         bn,
@@ -531,7 +531,7 @@ mod tests {
         let bias: Vec<f32> = (0..channels).map(|_| nb() * 0.1).collect();
         let mean: Vec<f32> = (0..channels).map(|_| nb() * 0.05).collect();
         let var: Vec<f32> = (0..channels).map(|_| 1.0 + nb().abs() * 0.05).collect();
-        BatchNormParams::from_raw(&gain, &bias, &mean, &var, 1e-3)
+        BatchNormParams::from_raw(&gain, &bias, &mean, &var, 1e-3).unwrap()
     }
 
     fn build_conv_bn(

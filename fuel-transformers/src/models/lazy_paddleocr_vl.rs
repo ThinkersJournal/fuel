@@ -164,7 +164,7 @@ impl PaddleOcrVlModel {
             .bt());
         }
 
-        let (rows, cols) = aspect_ratio_chooser(height, width, cfg.max_tiles_per_side);
+        let (rows, cols) = aspect_ratio_chooser(height, width, cfg.max_tiles_per_side)?;
         let num_tiles = rows * cols;
         let tile_h = height / rows;
         let tile_w = width / cols;
@@ -185,7 +185,7 @@ impl PaddleOcrVlModel {
             ))
             .bt());
         }
-        let tiles = partition_image(&pixel_data, channels, height, width, rows, cols);
+        let tiles = partition_image(&pixel_data, channels, height, width, rows, cols)?;
 
         let target = v_cfg.image_size;
         let mut tile_pixels: Vec<f32> = Vec::with_capacity(num_tiles * channels * target * target);
@@ -745,13 +745,13 @@ mod tests {
         // max_tiles_per_side caps the chosen rows/cols.
         let max = 3;
         // 1:1 -> 1x1.
-        assert_eq!(aspect_ratio_chooser(64, 64, max), (1, 1));
+        assert_eq!(aspect_ratio_chooser(64, 64, max).unwrap(), (1, 1));
         // ~3:1 landscape -> 1x3 (capped at max).
-        assert_eq!(aspect_ratio_chooser(64, 200, max), (1, 3));
+        assert_eq!(aspect_ratio_chooser(64, 200, max).unwrap(), (1, 3));
         // ~1:3 portrait -> 3x1.
-        assert_eq!(aspect_ratio_chooser(200, 64, max), (3, 1));
+        assert_eq!(aspect_ratio_chooser(200, 64, max).unwrap(), (3, 1));
         // 5:1 ratio capped at max.
-        assert_eq!(aspect_ratio_chooser(50, 250, max), (1, 3));
+        assert_eq!(aspect_ratio_chooser(50, 250, max).unwrap(), (1, 3));
     }
 
     /// Tile partition produces row-major `rows * cols` tiles, each of
@@ -766,7 +766,7 @@ mod tests {
         let cols = 3;
         let total = channels * height * width;
         let img: Vec<f32> = (0..total).map(|i| i as f32).collect();
-        let tiles = partition_image(&img, channels, height, width, rows, cols);
+        let tiles = partition_image(&img, channels, height, width, rows, cols).unwrap();
         assert_eq!(tiles.len(), rows * cols);
         let tile_h = height / rows;
         let tile_w = width / cols;
@@ -808,7 +808,7 @@ mod tests {
         let h = v_cfg.image_size;
         let w = 2 * v_cfg.image_size;
         let img = tiny_image(&model, h, w);
-        let grid = aspect_ratio_chooser(h, w, model.config.max_tiles_per_side);
+        let grid = aspect_ratio_chooser(h, w, model.config.max_tiles_per_side).unwrap();
         assert_eq!(grid, (1, 2), "test relies on 1x2 grid choice");
         let num_image_tokens = 2 * per_tile_merged;
 

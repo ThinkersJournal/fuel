@@ -678,7 +678,7 @@ fn load_bn(
         ))
         .bt());
     }
-    Ok(BatchNormParams::from_raw(&gain, &bias, &mean, &var, eps))
+    BatchNormParams::from_raw(&gain, &bias, &mean, &var, eps)
 }
 
 impl OverlapPatchEmbeddingWeights {

@@ -128,11 +128,16 @@ impl BatchNormParams {
         running_mean: &[f32],
         running_var: &[f32],
         eps: f64,
-    ) -> Self {
+    ) -> fuel_ir::error::Result<Self> {
         let c = gain.len();
-        assert_eq!(bias.len(), c);
-        assert_eq!(running_mean.len(), c);
-        assert_eq!(running_var.len(), c);
+        if bias.len() != c || running_mean.len() != c || running_var.len() != c {
+            fuel_ir::bail!(
+                "BatchNorm bake: gain has {c} entries, bias {}, running mean {}, running var {}",
+                bias.len(),
+                running_mean.len(),
+                running_var.len()
+            );
+        }
         let mut w = vec![0.0_f32; c];
         let mut b = vec![0.0_f32; c];
         for i in 0..c {
@@ -140,10 +145,10 @@ impl BatchNormParams {
             w[i] = gain[i] * inv;
             b[i] = bias[i] - running_mean[i] * w[i];
         }
-        Self {
+        Ok(Self {
             w: Arc::from(w),
             b: Arc::from(b),
-        }
+        })
     }
 }
 
@@ -276,9 +281,7 @@ impl ConvMixerWeights {
             let bias = load_tensor_as_f32(st, &format!("{prefix}.bias"))?;
             let mean = load_tensor_as_f32(st, &format!("{prefix}.running_mean"))?;
             let var = load_tensor_as_f32(st, &format!("{prefix}.running_var"))?;
-            Ok(BatchNormParams::from_raw(
-                &gain, &bias, &mean, &var, cfg.bn_eps,
-            ))
+            BatchNormParams::from_raw(&gain, &bias, &mean, &var, cfg.bn_eps)
         };
 
         // Stem: Conv2d(3, dim, patch, patch) → GELU → BatchNorm.
@@ -373,7 +376,7 @@ mod tests {
             mean[i] += nb() * 0.05;
             var[i] += nb().abs() * 0.05;
         }
-        BatchNormParams::from_raw(&gain, &bias, &mean, &var, cfg.bn_eps)
+        BatchNormParams::from_raw(&gain, &bias, &mean, &var, cfg.bn_eps).unwrap()
     }
 
     fn tiny_weights(cfg: &ConvMixerConfig) -> ConvMixerWeights {
@@ -435,7 +438,7 @@ mod tests {
         let bias = vec![0.0_f32; c];
         let mean = vec![0.0_f32; c];
         let var = vec![1.0_f32; c];
-        let bn = BatchNormParams::from_raw(&gain, &bias, &mean, &var, 0.0);
+        let bn = BatchNormParams::from_raw(&gain, &bias, &mean, &var, 0.0).unwrap();
         for i in 0..c {
             assert!((bn.w[i] - 1.0).abs() < 1e-7);
             assert!(bn.b[i].abs() < 1e-7);
@@ -452,7 +455,7 @@ mod tests {
         let bias = vec![1.0_f32, -1.0];
         let mean = vec![0.5_f32, 0.0];
         let var = vec![4.0_f32, 1.0];
-        let bn = BatchNormParams::from_raw(&gain, &bias, &mean, &var, 0.0);
+        let bn = BatchNormParams::from_raw(&gain, &bias, &mean, &var, 0.0).unwrap();
         assert!(
             (bn.w[0] - 1.0).abs() < 1e-7,
             "expected w[0] = 1.0, got {}",
@@ -533,5 +536,17 @@ mod tests {
             model.forward(&tiny_image(8, 8, &Device::cpu())),
             "kernel must be odd",
         );
+    }
+
+    /// BatchNorm tables whose lengths disagree are a typed `Err`; the matching
+    /// tables beside them are the control.
+    #[test]
+    fn batchnorm_declines_tables_of_different_lengths() {
+        BatchNormParams::from_raw(&[1.0, 1.0], &[0.0, 0.0], &[0.0, 0.0], &[1.0, 1.0], 0.0)
+            .expect("control: matching tables bake");
+        let err = BatchNormParams::from_raw(&[1.0, 1.0], &[0.0], &[0.0, 0.0], &[1.0, 1.0], 0.0)
+            .expect_err("must decline")
+            .to_string();
+        assert!(err.contains("BatchNorm"), "{err}");
     }
 }

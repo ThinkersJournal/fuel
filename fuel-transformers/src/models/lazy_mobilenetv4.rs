@@ -933,9 +933,7 @@ fn mv4_load_bn(
     let bias = mv4_load_check(st, &format!("{prefix}.bias"), channels)?;
     let mean = mv4_load_check(st, &format!("{prefix}.running_mean"), channels)?;
     let var = mv4_load_check(st, &format!("{prefix}.running_var"), channels)?;
-    Ok(BatchNormParams::from_raw(
-        &gain, &bias, &mean, &var, MV4_BN_EPS,
-    ))
+    BatchNormParams::from_raw(&gain, &bias, &mean, &var, MV4_BN_EPS)
 }
 
 fn mv4_load_check(
