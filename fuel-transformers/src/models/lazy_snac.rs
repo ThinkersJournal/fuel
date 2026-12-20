@@ -195,7 +195,9 @@ impl SnacModel {
                 self.weights.quantizers.len()
             )));
         }
-        let anchor = &codes[0];
+        let Some(anchor) = codes.first() else {
+            fuel_ir::bail!("SNAC decode_codes: at least one code stream is required");
+        };
         let latent = self.rvq_from_codes(codes, anchor)?;
         self.decoder_forward(&latent)
     }
@@ -1240,5 +1242,30 @@ mod tests {
         assert_eq!(cfg.decoder_rates, vec![8, 8, 4, 2]);
         assert_eq!(cfg.vq_strides, vec![8, 4, 2, 1]);
         assert_eq!(cfg.codebook_size, 4096);
+    }
+
+    /// An empty list of code streams, with no codebooks to match, is a typed `Err`;
+    /// the populated list beside it is the control.
+    #[test]
+    fn decode_codes_declines_an_empty_stream_list() {
+        let cfg = tiny_config();
+        let mut model = SnacModel {
+            weights: tiny_weights(&cfg),
+            config: cfg,
+        };
+        let anchor =
+            Tensor::from_f32(vec![0.0_f32; 1], Shape::from_dims(&[1]), &Device::cpu()).unwrap();
+        let c0 = anchor
+            .const_u32_like(vec![0_u32, 1], Shape::from_dims(&[1, 2]))
+            .unwrap();
+        let c1 = anchor
+            .const_u32_like(vec![2_u32, 3, 4, 5], Shape::from_dims(&[1, 4]))
+            .unwrap();
+        model
+            .decode_codes(&[c0, c1])
+            .expect("control: both streams decode");
+        model.weights.quantizers.clear();
+        let err = model.decode_codes(&[]).unwrap_err().to_string();
+        assert!(err.contains("at least one code stream"), "{err}");
     }
 }
