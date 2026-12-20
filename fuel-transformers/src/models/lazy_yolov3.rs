@@ -140,11 +140,16 @@ impl CbnWeights {
         bn_mean: &[f32],
         bn_var: &[f32],
         eps: f64,
-    ) -> Self {
+    ) -> fuel_ir::error::Result<Self> {
         let c = bn_gamma.len();
-        assert_eq!(bn_beta.len(), c);
-        assert_eq!(bn_mean.len(), c);
-        assert_eq!(bn_var.len(), c);
+        if bn_beta.len() != c || bn_mean.len() != c || bn_var.len() != c {
+            fuel_ir::bail!(
+                "BatchNorm fuse: gamma has {c} entries, beta {}, mean {}, var {}",
+                bn_beta.len(),
+                bn_mean.len(),
+                bn_var.len()
+            );
+        }
         let mut scale = vec![0.0_f32; c];
         let mut shift = vec![0.0_f32; c];
         for i in 0..c {
@@ -152,11 +157,11 @@ impl CbnWeights {
             scale[i] = s;
             shift[i] = bn_beta[i] - bn_mean[i] * s;
         }
-        Self {
+        Ok(Self {
             conv_w,
             bn_scale: Arc::from(scale),
             bn_shift: Arc::from(shift),
-        }
+        })
     }
 
     pub fn with_scale_shift(
@@ -652,14 +657,7 @@ fn load_cbn(
         st,
         &format!("{layer_idx}.batch_norm_{layer_idx}.running_var"),
     )?;
-    Ok(CbnWeights::fuse_bn(
-        Arc::from(conv_w),
-        &bn_g,
-        &bn_b,
-        &bn_m,
-        &bn_v,
-        eps,
-    ))
+    CbnWeights::fuse_bn(Arc::from(conv_w), &bn_g, &bn_b, &bn_m, &bn_v, eps)
 }
 
 fn load_detect(
@@ -899,13 +897,15 @@ pub fn decode_and_nms(
     raw: &YoloV3RawOutput,
     num_classes: usize,
     nms: &YoloV3NmsConfig,
-) -> Vec<YoloV3Detection> {
+) -> fuel_ir::error::Result<Vec<YoloV3Detection>> {
     let attrs = 5 + num_classes;
     let flat = raw.predictions.realize_f32();
-    assert!(
-        flat.len().is_multiple_of(attrs),
-        "predictions length mismatch"
-    );
+    if !flat.len().is_multiple_of(attrs) {
+        fuel_ir::bail!(
+            "YOLOv3 decode: predictions hold {} values, not a whole number of rows of {attrs} for {num_classes} classes",
+            flat.len()
+        );
+    }
     let n = flat.len() / attrs;
 
     let mut per_class: Vec<Vec<(f32, [f32; 4])>> = vec![Vec::new(); num_classes];
@@ -956,7 +956,7 @@ pub fn decode_and_nms(
             .partial_cmp(&a.score)
             .unwrap_or(std::cmp::Ordering::Equal)
     });
-    out
+    Ok(out)
 }
 
 fn iou_xyxy(a: &[f32; 4], b: &[f32; 4]) -> f32 {
@@ -1321,9 +1321,52 @@ mod tests {
             iou_threshold: 0.4,
             top_k: 300,
         };
-        let dets = decode_and_nms(&raw, num_classes, &nms);
+        let dets = decode_and_nms(&raw, num_classes, &nms).unwrap();
         assert_eq!(dets.len(), 1, "NMS should collapse 4 identical boxes to 1");
         assert_eq!(dets[0].class_id, 0);
         assert!(dets[0].score > 0.8);
+    }
+
+    /// BatchNorm tables whose lengths disagree are a typed `Err`; the matching
+    /// tables beside them are the control.
+    #[test]
+    fn fuse_bn_declines_tables_of_different_lengths() {
+        let w: Arc<[f32]> = Arc::from(vec![0.0_f32; 4]);
+        CbnWeights::fuse_bn(
+            w.clone(),
+            &[1.0, 1.0],
+            &[0.0, 0.0],
+            &[0.0, 0.0],
+            &[1.0, 1.0],
+            1e-5,
+        )
+        .expect("control: matching tables fuse");
+        let err = CbnWeights::fuse_bn(w, &[1.0, 1.0], &[0.0], &[0.0, 0.0], &[1.0, 1.0], 1e-5)
+            .expect_err("must decline")
+            .to_string();
+        assert!(err.contains("BatchNorm"), "{err}");
+    }
+
+    /// A prediction buffer that is not a whole number of rows for the class count
+    /// is a typed `Err`; the matching class count beside it is the control.
+    #[test]
+    fn decode_and_nms_declines_a_class_count_that_disagrees() {
+        let preds = Tensor::from_f32(
+            vec![0.5_f32; 4 * 6],
+            Shape::from_dims(&[1, 4, 6]),
+            &fuel_tensor::Device::cpu(),
+        )
+        .unwrap();
+        let raw = YoloV3RawOutput { predictions: preds };
+        let nms = YoloV3NmsConfig {
+            score_threshold: 0.5,
+            iou_threshold: 0.4,
+            top_k: 300,
+        };
+        decode_and_nms(&raw, 1, &nms).expect("control: the matching class count decodes");
+        let err = decode_and_nms(&raw, 2, &nms)
+            .expect_err("must decline")
+            .to_string();
+        assert!(err.contains("predictions"), "{err}");
     }
 }

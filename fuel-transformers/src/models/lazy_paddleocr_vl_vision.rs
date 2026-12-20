@@ -506,26 +506,28 @@ pub fn aspect_ratio_chooser(
     height: usize,
     width: usize,
     max_tiles_per_side: usize,
-) -> (usize, usize) {
-    assert!(max_tiles_per_side >= 1);
+) -> fuel_ir::error::Result<(usize, usize)> {
+    if max_tiles_per_side == 0 {
+        fuel_ir::bail!("aspect_ratio_chooser: max_tiles_per_side must be at least 1");
+    }
     if height == 0 || width == 0 {
-        return (1, 1);
+        return Ok((1, 1));
     }
     let cap = max_tiles_per_side as f64;
     let h = height as f64;
     let w = width as f64;
     let ratio = w / h;
     if (ratio - 1.0).abs() < 0.20 {
-        return (1, 1);
+        return Ok((1, 1));
     }
     if ratio >= 1.0 {
         // landscape: more cols than rows
         let cols = (ratio.round().max(1.0)).min(cap) as usize;
-        (1, cols)
+        Ok((1, cols))
     } else {
         // portrait
         let rows = ((1.0 / ratio).round().max(1.0)).min(cap) as usize;
-        (rows, 1)
+        Ok((rows, 1))
     }
 }
 
@@ -546,15 +548,23 @@ pub fn partition_image(
     width: usize,
     rows: usize,
     cols: usize,
-) -> Vec<Vec<f32>> {
-    assert!(rows >= 1 && cols >= 1);
-    assert_eq!(image.len(), channels * height * width);
+) -> fuel_ir::error::Result<Vec<Vec<f32>>> {
+    if rows == 0 || cols == 0 {
+        fuel_ir::bail!("partition_image: the tile grid must be at least 1x1, got {rows}x{cols}");
+    }
+    if image.len() != channels * height * width {
+        fuel_ir::bail!(
+            "partition_image: image has {} values, expected {channels}x{height}x{width}",
+            image.len()
+        );
+    }
     let tile_h = height / rows;
     let tile_w = width / cols;
-    assert!(
-        tile_h > 0 && tile_w > 0,
-        "partition_image: tile dim collapsed (height={height}, width={width}, rows={rows}, cols={cols})",
-    );
+    if tile_h == 0 || tile_w == 0 {
+        fuel_ir::bail!(
+            "partition_image: tile dim collapsed (height={height}, width={width}, rows={rows}, cols={cols})"
+        );
+    }
 
     let mut tiles = Vec::with_capacity(rows * cols);
     for r in 0..rows {
@@ -572,7 +582,7 @@ pub fn partition_image(
             tiles.push(tile);
         }
     }
-    tiles
+    Ok(tiles)
 }
 
 // ---- Safetensors loader ----------------------------------------------------
@@ -1697,17 +1707,17 @@ mod tests {
     #[test]
     fn aspect_ratio_chooser_branches() {
         // Square -> 1x1.
-        assert_eq!(aspect_ratio_chooser(384, 384, 4), (1, 1));
+        assert_eq!(aspect_ratio_chooser(384, 384, 4).unwrap(), (1, 1));
         // Near-square (ratio ~1.1) -> 1x1.
-        assert_eq!(aspect_ratio_chooser(384, 400, 4), (1, 1));
+        assert_eq!(aspect_ratio_chooser(384, 400, 4).unwrap(), (1, 1));
         // 2:1 landscape -> 1x2.
-        assert_eq!(aspect_ratio_chooser(384, 768, 4), (1, 2));
+        assert_eq!(aspect_ratio_chooser(384, 768, 4).unwrap(), (1, 2));
         // 1:2 portrait -> 2x1.
-        assert_eq!(aspect_ratio_chooser(768, 384, 4), (2, 1));
+        assert_eq!(aspect_ratio_chooser(768, 384, 4).unwrap(), (2, 1));
         // Capped landscape.
-        assert_eq!(aspect_ratio_chooser(100, 1000, 4), (1, 4));
+        assert_eq!(aspect_ratio_chooser(100, 1000, 4).unwrap(), (1, 4));
         // Degenerate zero -> 1x1.
-        assert_eq!(aspect_ratio_chooser(0, 384, 4), (1, 1));
+        assert_eq!(aspect_ratio_chooser(0, 384, 4).unwrap(), (1, 1));
     }
 
     /// Hand-trace `partition_image` matches what a manual crop would
@@ -1717,7 +1727,7 @@ mod tests {
     fn tile_partition_host_helpers_match_eager_output() {
         // 1 channel, 4x4 image, values 0..16.
         let img: Vec<f32> = (0..16).map(|i| i as f32).collect();
-        let tiles = partition_image(&img, 1, 4, 4, 2, 2);
+        let tiles = partition_image(&img, 1, 4, 4, 2, 2).unwrap();
         assert_eq!(tiles.len(), 4);
         // Tile 0 (rows 0..2, cols 0..2): rows of the original image at
         //   row 0 cols 0..2 = [0, 1]
@@ -1748,7 +1758,7 @@ mod tests {
         for v in 8..16 {
             img2.push(v as f32);
         }
-        let tiles2 = partition_image(&img2, 2, 2, 4, 1, 2);
+        let tiles2 = partition_image(&img2, 2, 2, 4, 1, 2).unwrap();
         assert_eq!(tiles2.len(), 2);
         // Tile 0 channels concatenated:
         //   ch0 row0 cols 0..2 = [0, 1]
@@ -2654,5 +2664,26 @@ mod tests {
             }
             let _ = std::fs::remove_file(&path);
         }
+    }
+
+    /// A tile grid or image the partition cannot honour is a typed `Err`, as is a
+    /// zero tile cap; the valid calls beside them are the control.
+    #[test]
+    fn tile_helpers_decline_inputs_they_cannot_use() {
+        let img = vec![0.0_f32; 4 * 4];
+        partition_image(&img, 1, 4, 4, 2, 2).expect("control: a 2x2 grid of a 4x4 image");
+        for (what, got) in [
+            ("a zero grid", partition_image(&img, 1, 4, 4, 0, 2)),
+            ("a short image", partition_image(&img[..15], 1, 4, 4, 2, 2)),
+            ("collapsed tiles", partition_image(&img, 1, 4, 4, 8, 2)),
+        ] {
+            let err = got.expect_err(what).to_string();
+            assert!(err.contains("partition_image"), "{what}: {err}");
+        }
+        aspect_ratio_chooser(8, 8, 4).expect("control: a positive cap");
+        let err = aspect_ratio_chooser(8, 8, 0)
+            .expect_err("must decline")
+            .to_string();
+        assert!(err.contains("aspect_ratio_chooser"), "{err}");
     }
 }
