@@ -310,7 +310,7 @@ impl MusicGenModel {
         }
 
         // Sinusoidal positional embedding.
-        let pos_table = build_sinusoidal_table(cfg.max_position_embeddings, cfg.hidden_size);
+        let pos_table = build_sinusoidal_table(cfg.max_position_embeddings, cfg.hidden_size)?;
         let pos_full = anchor.const_f32_like(
             Arc::from(pos_table),
             Shape::from_dims(&[cfg.max_position_embeddings, cfg.hidden_size]),
@@ -473,8 +473,10 @@ impl MusicGenModel {
 /// `inv_freq[i] = exp(-i * ln(10000) / (half - 1))`, table column
 /// layout is `[cos(t * inv_freq); sin(t * inv_freq)]`. Odd `hidden`
 /// pads the trailing column with zeros (the eager `cat zeros` path).
-fn build_sinusoidal_table(max_positions: usize, hidden: usize) -> Vec<f32> {
-    assert!(hidden >= 2, "hidden must be >= 2");
+fn build_sinusoidal_table(max_positions: usize, hidden: usize) -> fuel_ir::error::Result<Vec<f32>> {
+    if hidden < 2 {
+        fuel_ir::bail!("build_sinusoidal_table: hidden ({hidden}) must be at least 2");
+    }
     let half = hidden / 2;
     let mut out = vec![0.0_f32; max_positions * hidden];
     let inv_freq: Vec<f32> = if half > 1 {
@@ -490,7 +492,7 @@ fn build_sinusoidal_table(max_positions: usize, hidden: usize) -> Vec<f32> {
             out[t * hidden + half + i] = arg.sin();
         }
     }
-    out
+    Ok(out)
 }
 
 // ---- Safetensors loader ----------------------------------------------------
@@ -961,7 +963,7 @@ mod tests {
 
     #[test]
     fn sinusoidal_table_position_0() {
-        let t = build_sinusoidal_table(4, 8);
+        let t = build_sinusoidal_table(4, 8).unwrap();
         let half = 4;
         // Position 0: cos(0)=1, sin(0)=0.
         for i in 0..half {
@@ -1021,5 +1023,15 @@ mod tests {
             msg.contains("head_dim") && msg.contains("hidden_size"),
             "the decline must name the relation it rejected, got: {msg}"
         );
+    }
+
+    /// A hidden size below 2 is a typed `Err`; the valid size beside it is the control.
+    #[test]
+    fn sinusoidal_table_declines_a_hidden_size_below_two() {
+        build_sinusoidal_table(4, 8).expect("control: an even hidden size builds");
+        let err = build_sinusoidal_table(4, 1)
+            .expect_err("must decline")
+            .to_string();
+        assert!(err.contains("hidden"), "{err}");
     }
 }

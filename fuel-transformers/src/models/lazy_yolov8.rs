@@ -124,11 +124,16 @@ impl CbsWeights {
         bn_mean: &[f32],
         bn_var: &[f32],
         eps: f64,
-    ) -> Self {
+    ) -> fuel_ir::error::Result<Self> {
         let c_out = bn_gamma.len();
-        assert_eq!(bn_beta.len(), c_out);
-        assert_eq!(bn_mean.len(), c_out);
-        assert_eq!(bn_var.len(), c_out);
+        if bn_beta.len() != c_out || bn_mean.len() != c_out || bn_var.len() != c_out {
+            fuel_ir::bail!(
+                "BatchNorm fuse: gamma has {c_out} entries, beta {}, mean {}, var {}",
+                bn_beta.len(),
+                bn_mean.len(),
+                bn_var.len()
+            );
+        }
         let mut scale = vec![0.0_f32; c_out];
         let mut shift = vec![0.0_f32; c_out];
         for i in 0..c_out {
@@ -136,11 +141,11 @@ impl CbsWeights {
             scale[i] = s;
             shift[i] = bn_beta[i] - bn_mean[i] * s;
         }
-        Self {
+        Ok(Self {
             conv_w,
             bn_scale: Arc::from(scale),
             bn_shift: Arc::from(shift),
-        }
+        })
     }
 
     /// Build a CBS bundle directly from a precomputed `(scale, shift)`
@@ -735,13 +740,20 @@ pub fn decode_and_nms(
     raw: &YoloV8RawOutput,
     num_classes: usize,
     nms: &NmsConfig,
-) -> Vec<Detection> {
+) -> fuel_ir::error::Result<Vec<Detection>> {
     let cls = raw.cls_logits.realize_f32(); // [nc, N] row-major
     let reg = raw.reg_dists.realize_f32(); // [4, N]
     let n = raw.strides.len();
-    assert_eq!(cls.len(), num_classes * n);
-    assert_eq!(reg.len(), 4 * n);
-    assert_eq!(raw.grid_xy.len(), 2 * n);
+    if cls.len() != num_classes * n || reg.len() != 4 * n || raw.grid_xy.len() != 2 * n {
+        fuel_ir::bail!(
+            "YOLOv8 decode: {} anchors but class scores hold {} values for {num_classes} classes, \
+             box distances {} and grid points {}",
+            n,
+            cls.len(),
+            reg.len(),
+            raw.grid_xy.len()
+        );
+    }
 
     // Sigmoid classification, keep max class per anchor.
     let mut per_class_keep: Vec<Vec<(f32, [f32; 4])>> = vec![Vec::new(); num_classes];
@@ -791,7 +803,7 @@ pub fn decode_and_nms(
             .partial_cmp(&a.score)
             .unwrap_or(std::cmp::Ordering::Equal)
     });
-    out
+    Ok(out)
 }
 
 fn iou_xyxy(a: &[f32; 4], b: &[f32; 4]) -> f32 {
@@ -1100,9 +1112,61 @@ mod tests {
             iou_threshold: 0.45,
             top_k: 300,
         };
-        let dets = decode_and_nms(&raw, 1, &nms);
+        let dets = decode_and_nms(&raw, 1, &nms).unwrap();
         assert_eq!(dets.len(), 1, "NMS should collapse 4 identical boxes to 1");
         assert_eq!(dets[0].class_id, 0);
         assert!(dets[0].score > 0.99);
+    }
+
+    /// BatchNorm tables whose lengths disagree are a typed `Err`; the matching
+    /// tables beside them are the control.
+    #[test]
+    fn fuse_bn_declines_tables_of_different_lengths() {
+        let w: Arc<[f32]> = Arc::from(vec![0.0_f32; 4]);
+        CbsWeights::fuse_bn(
+            w.clone(),
+            &[1.0, 1.0],
+            &[0.0, 0.0],
+            &[0.0, 0.0],
+            &[1.0, 1.0],
+            1e-5,
+        )
+        .expect("control: matching tables fuse");
+        let err = CbsWeights::fuse_bn(w, &[1.0, 1.0], &[0.0], &[0.0, 0.0], &[1.0, 1.0], 1e-5)
+            .expect_err("must decline")
+            .to_string();
+        assert!(err.contains("BatchNorm"), "{err}");
+    }
+
+    /// A class count that disagrees with the raw output is a typed `Err`; the
+    /// matching count beside it is the control.
+    #[test]
+    fn decode_and_nms_declines_a_class_count_that_disagrees() {
+        let raw = YoloV8RawOutput {
+            cls_logits: Tensor::from_f32(
+                vec![5.0_f32; 4],
+                Shape::from_dims(&[1, 1, 4]),
+                &fuel_tensor::Device::cpu(),
+            )
+            .unwrap(),
+            reg_dists: Tensor::from_f32(
+                vec![1.0_f32; 16],
+                Shape::from_dims(&[1, 4, 4]),
+                &fuel_tensor::Device::cpu(),
+            )
+            .unwrap(),
+            strides: vec![8.0; 4],
+            grid_xy: vec![10.0; 8],
+        };
+        let nms = NmsConfig {
+            score_threshold: 0.5,
+            iou_threshold: 0.45,
+            top_k: 300,
+        };
+        decode_and_nms(&raw, 1, &nms).expect("control: the matching class count decodes");
+        let err = decode_and_nms(&raw, 2, &nms)
+            .expect_err("must decline")
+            .to_string();
+        assert!(err.contains("class"), "{err}");
     }
 }

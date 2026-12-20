@@ -603,7 +603,7 @@ fn load_conv2d_bn(
     let bias = load_tensor_as_f32(st, &format!("{prefix}.bn.bias"))?;
     let mean = load_tensor_as_f32(st, &format!("{prefix}.bn.running_mean"))?;
     let var = load_tensor_as_f32(st, &format!("{prefix}.bn.running_var"))?;
-    let bn = BatchNormParams::from_raw(&gain, &bias, &mean, &var, bn_eps);
+    let bn = BatchNormParams::from_raw(&gain, &bias, &mean, &var, bn_eps)?;
     Ok(Conv2dBnWeights {
         conv_w,
         bn,
@@ -930,7 +930,7 @@ mod tests {
         let bias: Vec<f32> = (0..channels).map(|_| nb() * 0.1).collect();
         let mean: Vec<f32> = (0..channels).map(|_| nb() * 0.05).collect();
         let var: Vec<f32> = (0..channels).map(|_| 1.0 + nb().abs() * 0.05).collect();
-        BatchNormParams::from_raw(&gain, &bias, &mean, &var, 1e-5)
+        BatchNormParams::from_raw(&gain, &bias, &mean, &var, 1e-5).unwrap()
     }
 
     fn vec_of(n: usize, nb: &mut dyn FnMut() -> f32) -> Arc<[f32]> {

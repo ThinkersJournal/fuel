@@ -109,7 +109,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             top_k: 300,
         };
         let t0 = Instant::now();
-        let dets = decode_and_nms(&raw, cfg.num_classes, &nms);
+        let dets = decode_and_nms(&raw, cfg.num_classes, &nms)?;
         eprintln!(
             "NMS @ score_thr={thr:.2}: {} detections in {:.2?}",
             dets.len(),

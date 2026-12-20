@@ -170,7 +170,8 @@ pub fn main() -> Result<()> {
         let raw = model
             .forward(&chw)
             .map_err(|e| E::msg(format!("forward: {e}")))?;
-        let dets = decode_and_nms(&raw, cfg.num_classes, &nms_cfg);
+        let dets = decode_and_nms(&raw, cfg.num_classes, &nms_cfg)
+            .map_err(|e| E::msg(format!("decode_and_nms: {e}")))?;
         println!("generated {} detections", dets.len());
 
         let image = report(&dets, original_image, net_width, net_height)?;

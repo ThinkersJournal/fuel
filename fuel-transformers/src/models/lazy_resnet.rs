@@ -492,13 +492,7 @@ fn resnet_load_bn(
         ))
         .bt());
     }
-    Ok(BatchNormParams::from_raw(
-        &gain,
-        &bias,
-        &running_mean,
-        &running_var,
-        eps,
-    ))
+    BatchNormParams::from_raw(&gain, &bias, &running_mean, &running_var, eps)
 }
 
 fn resnet_load_f32(
@@ -628,7 +622,7 @@ mod tests {
         let bias: Vec<f32> = (0..channels).map(|_| nb() * 0.1).collect();
         let mean: Vec<f32> = (0..channels).map(|_| nb() * 0.05).collect();
         let var: Vec<f32> = (0..channels).map(|_| 1.0 + nb().abs() * 0.05).collect();
-        BatchNormParams::from_raw(&gain, &bias, &mean, &var, 1e-5)
+        BatchNormParams::from_raw(&gain, &bias, &mean, &var, 1e-5).unwrap()
     }
 
     fn build_block(
