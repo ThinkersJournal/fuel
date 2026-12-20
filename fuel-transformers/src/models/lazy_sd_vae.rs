@@ -169,12 +169,12 @@ impl SdVaeDecoder {
     ) -> fuel_ir::error::Result<Tensor> {
         let cfg = &self.config;
         let lc = cfg.latent_channels;
-        assert_eq!(
-            latent.len(),
-            lc * h_lat * w_lat,
-            "decode: latent has {} elements, expected {lc}×{h_lat}×{w_lat}",
-            latent.len()
-        );
+        if latent.len() != lc * h_lat * w_lat {
+            fuel_ir::bail!(
+                "SD VAE decode: latent has {} elements, expected {lc}x{h_lat}x{w_lat}",
+                latent.len()
+            );
+        }
         let x = Tensor::from_f32(
             latent.to_vec(),
             Shape::from_dims(&[1, lc, h_lat, w_lat]),
@@ -770,9 +770,7 @@ mod tests {
         }
     }
 
-    #[test]
-    fn decoder_forward_shape_tiny() {
-        let cfg = tiny_cfg();
+    fn tiny_decoder(cfg: &SdVaeConfig) -> SdVaeDecoder {
         let z = |n| arc(vec![0.0_f32; n]);
         let lc = cfg.latent_channels;
         let oc = cfg.out_channels;
@@ -810,10 +808,18 @@ mod tests {
             conv_out_w: z(oc * cfg.dims.last().unwrap() * 9),
             conv_out_b: z(oc),
         };
-        let decoder = SdVaeDecoder {
+        SdVaeDecoder {
             config: cfg.clone(),
             weights,
-        };
+        }
+    }
+
+    #[test]
+    fn decoder_forward_shape_tiny() {
+        let cfg = tiny_cfg();
+        let lc = cfg.latent_channels;
+        let oc = cfg.out_channels;
+        let decoder = tiny_decoder(&cfg);
         // Tiny 4x4 latent → 32x32 output (8× upsample through 3 stages of 2×).
         let latent = vec![0.0_f32; lc * 4 * 4];
         let out = decoder.decode(&latent, 4, 4).unwrap();
@@ -824,5 +830,21 @@ mod tests {
         // Phase 6a oracle gate.
         let flat_ref = out.realize_f32();
         fuel_tensor::test_utils::assert_allclose_f32(&flat, &flat_ref, 1e-4, 1e-3);
+    }
+
+    /// A latent whose length is not `latent_channels * h * w` is a typed `Err`.
+    #[test]
+    fn decode_declines_a_latent_of_the_wrong_length() {
+        let cfg = tiny_cfg();
+        let lc = cfg.latent_channels;
+        let decoder = tiny_decoder(&cfg);
+        decoder
+            .decode(&vec![0.0_f32; lc * 4 * 4], 4, 4)
+            .expect("control: a correctly sized latent decodes");
+        let err = decoder
+            .decode(&vec![0.0_f32; lc * 4 * 4 - 1], 4, 4)
+            .expect_err("must decline")
+            .to_string();
+        assert!(err.contains("latent has"), "{err}");
     }
 }
