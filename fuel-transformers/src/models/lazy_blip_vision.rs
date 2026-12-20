@@ -153,7 +153,12 @@ impl BlipVisionModel {
             3,
             "BlipVisionModel::forward: pixel_values",
         )?;
-        assert_eq!(dims[0], 1, "v1 supports batch == 1");
+        if dims[0] != 1 {
+            return Err(fuel_ir::error::Error::Msg(format!(
+                "BlipVisionModel::forward: batch must be 1, got {}",
+                dims[0]
+            )));
+        }
         if dims[2] != cfg.image_size || dims[3] != cfg.image_size {
             return Err(fuel_ir::error::Error::Msg(format!(
                 "blip_vision: input spatial dims ({}, {}) must equal image_size {}; this model is \
@@ -513,6 +518,29 @@ mod tests {
         for &v in &out.realize_f32() {
             assert!(v.is_finite(), "non-finite hidden: {v}");
         }
+    }
+
+    /// A batch of two images is a typed decline; one image is the
+    /// control.
+    #[test]
+    fn forward_declines_a_batch_of_two() {
+        let cfg = tiny_config();
+        let weights = tiny_weights(&cfg);
+        let model = BlipVisionModel {
+            config: cfg.clone(),
+            weights,
+        };
+        let image = |batch: usize| {
+            Tensor::from_f32(
+                vec![0.1_f32; batch * 3 * cfg.image_size * cfg.image_size],
+                Shape::from_dims(&[batch, 3, cfg.image_size, cfg.image_size]),
+                &Device::cpu(),
+            )
+            .unwrap()
+        };
+        assert!(model.forward(&image(1)).is_ok(), "control");
+        let err = model.forward(&image(2)).unwrap_err().to_string();
+        assert!(err.contains("batch must be 1, got 2"), "{err}");
     }
 
     #[test]

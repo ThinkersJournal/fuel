@@ -126,11 +126,9 @@ impl OpenClipTextModel {
     /// explicit parameter so the lazy graph stays shape-static).
     pub fn forward_pooled(&self, input_ids: &[u32], eot_pos: usize) -> Result<Tensor> {
         let cfg = &self.config;
-        assert!(
-            eot_pos < input_ids.len(),
-            "eot_pos {eot_pos} must be < seq_len {}",
-            input_ids.len()
-        );
+        if eot_pos >= input_ids.len() {
+            fuel_ir::bail!("eot_pos {eot_pos} must be < seq_len {}", input_ids.len());
+        }
         let hidden = self.run_backbone(input_ids)?;
         // (1, seq, embed_dim) → narrow seq to single position → squeeze → (1, embed_dim).
         let pooled = hidden
@@ -514,7 +512,7 @@ mod tests {
         assert_eq!(cfg.num_hidden_layers, 12);
     }
 
-    /// GAP-308: an empty prompt is a typed `Err`, not a panic.
+    /// GAP-308: an empty prompt is a typed `Err`.
     #[test]
     fn an_empty_prompt_is_an_error_not_a_panic() {
         let cfg = tiny_config();
@@ -524,5 +522,23 @@ mod tests {
         };
         let msg = model.forward(&[]).expect_err("must decline").to_string();
         assert!(msg.contains("non-empty"), "{msg}");
+    }
+
+    /// GAP-308: an end-of-text position past the prompt is a typed `Err`.
+    #[test]
+    fn forward_pooled_declines_an_eot_position_past_the_prompt() {
+        let cfg = tiny_config();
+        let model = OpenClipTextModel {
+            weights: tiny_weights(&cfg),
+            config: cfg,
+        };
+        model
+            .forward_pooled(&[1, 2], 1)
+            .expect("control: an in-range eot_pos must run");
+        let msg = model
+            .forward_pooled(&[1, 2], 2)
+            .expect_err("must decline")
+            .to_string();
+        assert!(msg.contains("eot_pos"), "{msg}");
     }
 }

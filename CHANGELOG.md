@@ -3,6 +3,10 @@ This documents the main changes to the `fuel` workspace.
 
 > **0.42.0 is not a `main` version.** It is reserved for a seam-only crates.io release (`fuel-kernel-seam-types` and `fuel-kernel-seam` on `unpopped-vocab` ^0.43.2) cut from the branch `seam-vocab-043`. Versions on `main` go 0.41.x, then 0.43.0 (the vocabulary bump); do not stamp 0.42.0 on `main`.
 
+## 0.101.1 — typed errors for out-of-range layer ids, table lengths, rotary widths and empty prompts across 15 models
+
+- `fuel-transformers`: typed errors for out-of-range layer ids, table lengths, rotary widths and empty prompts across 15 models.
+
 ## 0.101.0 — typed errors for RepVGG, MobileOne, Hiera, SNAC and Mimi; batched paged step opt-out (breaking)
 
 - **Breaking** (`fuel-transformers`): `fuse_repvgg_block` in `models::lazy_repvgg` returns `Result<(Vec<f32>, Vec<f32>)>` instead of `(Vec<f32>, Vec<f32>)`, and returns `Err` for a vector of the wrong length; callers add `?` or handle the `Err`.

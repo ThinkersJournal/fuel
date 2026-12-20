@@ -280,10 +280,9 @@ impl ModernBertModel {
             }
         }
         let depth = weights.layers.len();
-        assert!(
-            *layer_ids.last().unwrap() < depth,
-            "layer_ids must all be in [0, num_hidden_layers = {depth})",
-        );
+        if *layer_ids.last().unwrap() >= depth {
+            fuel_ir::bail!("layer_ids must all be in [0, num_hidden_layers = {depth})");
+        }
 
         // Same embedding + RoPE + local-mask setup as `forward`.
         let word_emb_t = Tensor::from_f32(
@@ -807,7 +806,7 @@ mod tests {
         );
     }
 
-    /// GAP-308: an input this model cannot run is a typed `Err`, not a panic.
+    /// GAP-308: an input this model cannot run is a typed `Err`.
     fn declines<T>(r: fuel_ir::error::Result<T>, needle: &str) {
         let msg = r.err().expect("must decline").to_string();
         assert!(msg.contains(needle), "{needle:?} not in: {msg}");
@@ -833,5 +832,10 @@ mod tests {
             model.forward_intermediate_layers(&[1], &[1, 0], None),
             "strictly increasing",
         );
+        declines(
+            model.forward_intermediate_layers(&[1], &[999], None),
+            "layer_ids must all be in",
+        );
+        assert!(model.forward_intermediate_layers(&[1], &[0], None).is_ok());
     }
 }

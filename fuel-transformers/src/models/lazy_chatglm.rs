@@ -648,7 +648,9 @@ fn apply_norm(
 ) -> Result<Tensor> {
     match kind {
         ChatGlmNorm::Rms => {
-            assert!(bias.is_none(), "RmsNorm: bias must be None");
+            if bias.is_some() {
+                fuel_ir::bail!("ChatGLM RmsNorm takes no bias, but one was supplied");
+            }
             let _ = dim;
             x.rms_norm_affine(Arc::clone(gain), eps)
         }
@@ -1029,7 +1031,7 @@ mod tests {
         );
     }
 
-    /// GAP-308: an empty prompt is a typed `Err`, not a panic.
+    /// GAP-308: an empty prompt is a typed `Err`.
     #[test]
     fn an_empty_prompt_is_an_error_not_a_panic() {
         let cfg = tiny_config();
@@ -1039,5 +1041,27 @@ mod tests {
         };
         let msg = model.forward(&[], 0).expect_err("must decline").to_string();
         assert!(msg.contains("non-empty"), "{msg}");
+    }
+
+    /// An RmsNorm handed a bias is a typed decline; the same call without
+    /// one is the control.
+    #[test]
+    fn rms_norm_declines_a_bias() {
+        let x = Tensor::from_f32(
+            vec![0.5_f32; 4],
+            Shape::from_dims(&[1, 4]),
+            &fuel_tensor::Device::cpu(),
+        )
+        .unwrap();
+        let gain: Arc<[f32]> = Arc::from(vec![1.0_f32; 4]);
+        let bias: Arc<[f32]> = Arc::from(vec![0.0_f32; 4]);
+        assert!(
+            apply_norm(&x, &gain, None, 4, 1e-5, ChatGlmNorm::Rms).is_ok(),
+            "control"
+        );
+        let err = apply_norm(&x, &gain, Some(&bias), 4, 1e-5, ChatGlmNorm::Rms)
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("takes no bias"), "{err}");
     }
 }

@@ -163,10 +163,11 @@ impl MixFormerModel {
             .bt());
         }
         let rotary_dim = cfg.effective_rotary_dim();
-        assert!(
-            rotary_dim > 0 && rotary_dim <= head_dim,
-            "MixFormerConfig: rotary_dim ({rotary_dim}) out of (0, head_dim ({head_dim})]",
-        );
+        if rotary_dim == 0 || rotary_dim > head_dim {
+            fuel_ir::bail!(
+                "MixFormerConfig: rotary_dim ({rotary_dim}) out of (0, head_dim ({head_dim})]"
+            );
+        }
 
         let mut h = embeds.clone();
 
@@ -604,7 +605,7 @@ mod tests {
         );
     }
 
-    /// GAP-308: an empty prompt is a typed `Err`, not a panic.
+    /// GAP-308: an empty prompt is a typed `Err`.
     #[test]
     fn an_empty_prompt_is_an_error_not_a_panic() {
         let cfg = tiny_config();
@@ -619,5 +620,32 @@ mod tests {
             .expect_err("must decline")
             .to_string();
         assert!(msg.contains("non-empty"), "{msg}");
+    }
+
+    /// GAP-308: a `rotary_dim` outside (0, head_dim] is a typed `Err`.
+    #[test]
+    fn a_rotary_dim_outside_the_head_dim_declines() {
+        let valid = tiny_config();
+        let tokens: Vec<u32> = vec![1, 2, 3];
+        let good = MixFormerModel {
+            config: valid.clone(),
+            weights: tiny_weights(&valid),
+        };
+        good.forward(&tokens, 0)
+            .expect("control: the conforming config must run");
+        for (rotary_dim, label) in [
+            (0usize, "zero"),
+            (1, "odd, rounds to zero"),
+            (1000, "past head_dim"),
+        ] {
+            let mut bad = valid.clone();
+            bad.rotary_dim = rotary_dim;
+            let model = MixFormerModel {
+                config: bad,
+                weights: tiny_weights(&valid),
+            };
+            let msg = model.forward(&tokens, 0).expect_err(label).to_string();
+            assert!(msg.contains("rotary_dim"), "{label}: {msg}");
+        }
     }
 }

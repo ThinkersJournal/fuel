@@ -579,7 +579,13 @@ fn compute_position_bias(
     num_buckets: usize,
     max_distance: usize,
 ) -> Result<Tensor> {
-    assert_eq!(rel_bias_table.len(), num_buckets * n_heads);
+    if rel_bias_table.len() != num_buckets * n_heads {
+        fuel_ir::bail!(
+            "T5 relative bias: the table has {} elements, {num_buckets} buckets x {n_heads} heads is {}",
+            rel_bias_table.len(),
+            num_buckets * n_heads
+        );
+    }
     // Build the bucket lookup. The eager T5 uses `kv_pos - q_pos`
     // as the signed relative distance. Past is encoded in the
     // lower half, future in the upper half.
@@ -1028,6 +1034,20 @@ mod tests {
         )
         .unwrap();
         assert_eq!(bias.shape().dims(), &[1, cfg.num_heads, 4, 4]);
+        // The same call with a table one element short is a decline naming both sizes; the call above is the control.
+        let short: Arc<[f32]> = Arc::from(weights.encoder_rel_bias[1..].to_vec());
+        let err = compute_position_bias(
+            &embed,
+            &short,
+            4,
+            4,
+            cfg.num_heads,
+            cfg.relative_attention_num_buckets,
+            cfg.relative_attention_max_distance,
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(err.contains("the table has"), "{err}");
     }
 
     #[test]
@@ -1221,7 +1241,7 @@ mod tests {
         }
     }
 
-    /// GAP-308: a config this model cannot run is a typed `Err`, not a panic.
+    /// GAP-308: a config this model cannot run is a typed `Err`.
     fn declines<T>(r: Result<T>, needle: &str) {
         let msg = r.err().expect("must decline").to_string();
         assert!(msg.contains(needle), "{needle:?} not in: {msg}");
