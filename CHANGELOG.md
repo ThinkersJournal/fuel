@@ -3,6 +3,10 @@ This documents the main changes to the `fuel` workspace.
 
 > **0.42.0 is not a `main` version.** It is reserved for a seam-only crates.io release (`fuel-kernel-seam-types` and `fuel-kernel-seam` on `unpopped-vocab` ^0.43.2) cut from the branch `seam-vocab-043`. Versions on `main` go 0.41.x, then 0.43.0 (the vocabulary bump); do not stamp 0.42.0 on `main`.
 
+## 0.101.2 — typed errors for unusable inputs across 23 models and SNAC decode_codes
+
+- `fuel-transformers`: LSTM, VGG, RWKV5, RWKV6, Whisper, Voxtral, MusicGen, Parler TTS, MetaVoice speaker encoder, NV-Embed v2, Stella v5, CLIP, NomicBERT, TrOCR, BEiT, ConvNeXt, PaddleOCR vision, Gemma 4 vision, SAM, DAC, EnCodec, CSM, DeBERTa v2 and DeepSeek 2 return a typed error naming the input for a batch, channel count, input length, mask, token list, layer id, table length, expert count or merge size they cannot use. SNAC `decode_codes` returns a typed error for an empty list of code streams.
+
 ## 0.101.1 — typed errors for out-of-range layer ids, table lengths, rotary widths and empty prompts across 15 models
 
 - `fuel-transformers`: typed errors for out-of-range layer ids, table lengths, rotary widths and empty prompts across 15 models.
