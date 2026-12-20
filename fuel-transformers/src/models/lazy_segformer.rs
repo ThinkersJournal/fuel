@@ -262,7 +262,13 @@ fn encoder_forward(
     cfg: &SegformerConfig,
     enc: &SegformerEncoderWeights,
 ) -> Result<Vec<Tensor>> {
-    assert_eq!(enc.stages.len(), cfg.num_encoder_blocks);
+    if enc.stages.len() != cfg.num_encoder_blocks {
+        fuel_ir::bail!(
+            "Segformer: {} encoder stages in the weights, config has {}",
+            enc.stages.len(),
+            cfg.num_encoder_blocks
+        );
+    }
     let mut all = Vec::with_capacity(enc.stages.len());
     let mut x = image.clone();
     for stage in &enc.stages {
@@ -488,7 +494,13 @@ fn decode_head_forward(
     cfg: &SegformerConfig,
     head: &SegformerDecodeHeadWeights,
 ) -> Result<Tensor> {
-    assert_eq!(states.len(), head.linear_c.len());
+    if states.len() != head.linear_c.len() {
+        fuel_ir::bail!(
+            "Segformer decode head: {} per-stage projections for {} stages",
+            head.linear_c.len(),
+            states.len()
+        );
+    }
     let dims0 = states[0].shape();
     let dims0 = dims0.dims();
     let target_h = dims0[2];
@@ -1728,5 +1740,49 @@ mod tests {
         }
 
         let _ = std::fs::remove_file(&tmp);
+    }
+
+    /// An encoder whose stage count disagrees with the config, and a decode head
+    /// whose per-stage list is the wrong length, are typed errors; the consistent
+    /// models beside them are the control.
+    #[test]
+    fn mismatched_stage_counts_are_typed_errors() {
+        let cfg = tiny_config();
+        let img = Tensor::from_f32(
+            vec![0.1_f32; 3 * 32 * 32],
+            Shape::from_dims(&[1, 3, 32, 32]),
+            &Device::cpu(),
+        )
+        .unwrap();
+        let mut enc = tiny_encoder_weights(&cfg);
+        let dec = tiny_decode_weights(&cfg, 4);
+        let model = SemanticSegmentationModel {
+            config: cfg.clone(),
+            encoder: enc.clone(),
+            decode_head: dec.clone(),
+            num_labels: 4,
+        };
+        model
+            .forward(&img)
+            .expect("control: consistent weights run");
+        let mut short_head = dec;
+        short_head.linear_c.pop();
+        let bad_head = SemanticSegmentationModel {
+            decode_head: short_head,
+            ..model
+        };
+        let err = bad_head
+            .forward(&img)
+            .expect_err("must decline")
+            .to_string();
+        assert!(err.contains("decode head"), "{err}");
+        enc.stages.pop();
+        let bad_enc = ImageClassificationModel {
+            config: cfg.clone(),
+            encoder: enc,
+            classifier: tiny_classifier_weights(&cfg, 5),
+        };
+        let err = bad_enc.forward(&img).expect_err("must decline").to_string();
+        assert!(err.contains("encoder stages"), "{err}");
     }
 }
