@@ -1266,13 +1266,13 @@ impl Tensor {
         eps: f64,
     ) -> std::result::Result<Self, fuel_ir::Error> {
         let hidden = gain.len();
-        debug_assert_eq!(
-            bias.len(),
-            hidden,
-            "layer_norm_affine: gain ({}) and bias ({}) must have the same length",
-            gain.len(),
-            bias.len()
-        );
+        if bias.len() != hidden {
+            fuel_ir::bail!(
+                "layer_norm_affine: gain ({}) and bias ({}) must have the same length",
+                gain.len(),
+                bias.len()
+            );
+        }
         let normed = self.layer_norm_last_dim(eps)?;
         let dims_v: Vec<usize> = self.inner.shape().dims().to_vec();
         let mut affine_shape = vec![1_usize; dims_v.len()];
@@ -11179,6 +11179,18 @@ mod phase_a2_composite_tests {
         for (a, b) in va.iter().zip(vp.iter()) {
             assert!((a - b).abs() < 1e-5, "{a} vs {b}");
         }
+    }
+
+    #[test]
+    fn layer_norm_affine_declines_a_gain_and_bias_of_different_lengths() {
+        let a = cpu_f32(vec![1.0_f32, 2.0, 3.0, 4.0, 5.0, 6.0], &[2, 3]);
+        let gain = std::sync::Arc::<[f32]>::from(vec![1.0_f32; 3]);
+        let bias = std::sync::Arc::<[f32]>::from(vec![0.0_f32; 2]);
+        let msg = a
+            .layer_norm_affine(gain, bias, 1e-5)
+            .expect_err("different lengths must decline")
+            .to_string();
+        assert!(msg.contains("same length"), "{msg}");
     }
 
     #[test]

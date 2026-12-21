@@ -732,8 +732,8 @@ extract_dims!(
 
 // Stride destructure helpers — sister set to dims2/3/4/5 above, but
 // for [`crate::Layout::stride()`] which returns `&[isize]`. These cast
-// to `usize` at the destructure boundary with a debug_assert that
-// every stride is non-negative, since current kernels are written
+// to `usize` at the destructure boundary after checking that
+// every stride is non-negative (a negative one is an `Err`), since current kernels are written
 // against unsigned-stride byte arithmetic. The Layout-side change to
 // signed strides unlocks negative-stride view ops (e.g. Op::Flip);
 // when those land, kernels that consume the resulting layouts
@@ -750,10 +750,12 @@ pub fn stride_dims2(stride: &[isize]) -> Result<(usize, usize)> {
         }
         .bt());
     }
-    debug_assert!(
-        stride.iter().all(|&s| s >= 0),
-        "stride_dims2: negative stride"
-    );
+    if stride.iter().any(|&s| s < 0) {
+        return Err(Error::Msg(format!(
+            "stride_dims2: strides {stride:?} include a negative stride"
+        ))
+        .bt());
+    }
     Ok((stride[0] as usize, stride[1] as usize))
 }
 
@@ -767,10 +769,12 @@ pub fn stride_dims3(stride: &[isize]) -> Result<(usize, usize, usize)> {
         }
         .bt());
     }
-    debug_assert!(
-        stride.iter().all(|&s| s >= 0),
-        "stride_dims3: negative stride"
-    );
+    if stride.iter().any(|&s| s < 0) {
+        return Err(Error::Msg(format!(
+            "stride_dims3: strides {stride:?} include a negative stride"
+        ))
+        .bt());
+    }
     Ok((stride[0] as usize, stride[1] as usize, stride[2] as usize))
 }
 
@@ -784,10 +788,12 @@ pub fn stride_dims4(stride: &[isize]) -> Result<(usize, usize, usize, usize)> {
         }
         .bt());
     }
-    debug_assert!(
-        stride.iter().all(|&s| s >= 0),
-        "stride_dims4: negative stride"
-    );
+    if stride.iter().any(|&s| s < 0) {
+        return Err(Error::Msg(format!(
+            "stride_dims4: strides {stride:?} include a negative stride"
+        ))
+        .bt());
+    }
     Ok((
         stride[0] as usize,
         stride[1] as usize,
@@ -806,10 +812,12 @@ pub fn stride_dims5(stride: &[isize]) -> Result<(usize, usize, usize, usize, usi
         }
         .bt());
     }
-    debug_assert!(
-        stride.iter().all(|&s| s >= 0),
-        "stride_dims5: negative stride"
-    );
+    if stride.iter().any(|&s| s < 0) {
+        return Err(Error::Msg(format!(
+            "stride_dims5: strides {stride:?} include a negative stride"
+        ))
+        .bt());
+    }
     Ok((
         stride[0] as usize,
         stride[1] as usize,
@@ -1123,5 +1131,22 @@ mod tests {
         let b = Shape::from((1, 3, 1));
         let result = a.broadcast_shape_binary_op(&b, "mul").unwrap();
         assert_eq!(result.dims(), &[2, 3, 4]);
+    }
+
+    /// A negative stride is a typed `Err` from every `stride_dimsN`, in a release
+    /// build as in a debug build; non-negative strides still convert.
+    #[test]
+    fn stride_dims_decline_a_negative_stride() {
+        assert_eq!(stride_dims2(&[3, 1]).unwrap(), (3, 1));
+        assert_eq!(stride_dims3(&[6, 3, 1]).unwrap(), (6, 3, 1));
+        assert_eq!(stride_dims4(&[24, 6, 3, 1]).unwrap(), (24, 6, 3, 1));
+        assert_eq!(
+            stride_dims5(&[120, 24, 6, 3, 1]).unwrap(),
+            (120, 24, 6, 3, 1)
+        );
+        assert!(stride_dims2(&[3, -1]).is_err());
+        assert!(stride_dims3(&[6, -3, 1]).is_err());
+        assert!(stride_dims4(&[-24, 6, 3, 1]).is_err());
+        assert!(stride_dims5(&[120, 24, 6, 3, -1]).is_err());
     }
 }
