@@ -68,10 +68,12 @@ pub fn offer_runtime_fused_arm(
     spec: &RuntimeFusedSpec,
     table: &KernelBindingTable,
 ) -> Result<Option<NodeId>> {
-    debug_assert!(
-        spec.runtime_id.is_runtime(),
-        "offer_runtime_fused_arm on a static id"
-    );
+    if !spec.runtime_id.is_runtime() {
+        fuel_ir::bail!(
+            "offer_runtime_fused_arm: fused op id {} is a static id, not a runtime id",
+            spec.runtime_id.0
+        );
+    }
 
     // The capability gate: only offer the fused arm when a kernel is bound for
     // this backend. No kernel ⇒ no arm ⇒ the region stays on its primitives.
@@ -235,5 +237,24 @@ mod tests {
                 .is_none(),
             "no kernel for Cuda ⇒ no fused arm (region stays primitive)",
         );
+    }
+
+    /// A static fused-op id is a typed `Err`; the runtime-id cases above are the
+    /// controls that a runtime id is offered.
+    #[test]
+    fn declines_a_static_fused_op_id() {
+        let (mut g, inputs, relu, neg) = graph_with_region();
+        let spec = RuntimeFusedSpec {
+            runtime_id: FusedOpId(0),
+            inputs,
+            primitive_sink: relu,
+            reconverge: neg,
+            backend: BackendId::Cpu,
+            scalars: vec![],
+        };
+        let msg = offer_runtime_fused_arm(&mut g, &spec, &crate::dispatch::global_bindings())
+            .expect_err("a static id must decline")
+            .to_string();
+        assert!(msg.contains("static"), "{msg}");
     }
 }
