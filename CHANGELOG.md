@@ -3,6 +3,10 @@ This documents the main changes to the `fuel` workspace.
 
 > **0.42.0 is not a `main` version.** It is reserved for a seam-only crates.io release (`fuel-kernel-seam-types` and `fuel-kernel-seam` on `unpopped-vocab` ^0.43.2) cut from the branch `seam-vocab-043`. Versions on `main` go 0.41.x, then 0.43.0 (the vocabulary bump); do not stamp 0.42.0 on `main`.
 
+## 0.103.0 — **BREAKING**: typed errors for conv2d_direct, set_layout, retain_indices and more public functions
+
+- Breaking (`fuel-conv`, `fuel-graph`, `fuel-dispatch`, `fuel-ir`, `fuel-transformers`): the public functions named in the PR return a `Result` and give an error that names the problem when given input they cannot use; `ConvError` and `FdxValidationError::ShapeStridesLengthMismatch` are new.
+
 ## 0.102.5 — typed errors for Storage::with_bundle (backend contract) and offer_runtime_fused_arm
 
 - Changed (`fuel-backend-contract`, `fuel-dispatch`): `Storage::with_bundle` and `offer_runtime_fused_arm` return an error that names the problem when given input they cannot use.
