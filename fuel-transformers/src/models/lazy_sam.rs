@@ -1297,12 +1297,16 @@ pub struct SamMlpMaskDecoderWeights {
 
 fn apply_mlp_mask_decoder(w: &SamMlpMaskDecoderWeights, x: &Tensor) -> Result<Tensor> {
     let n = w.layers.len();
-    assert_eq!(
-        n,
-        w.biases.len(),
-        "SamMlpMaskDecoder: layers/biases length mismatch"
-    );
-    assert!(n >= 1, "SamMlpMaskDecoder: at least 1 layer required");
+    if n != w.biases.len() {
+        fuel_ir::bail!(
+            "SamMlpMaskDecoder: {} layers but {} biases",
+            n,
+            w.biases.len()
+        );
+    }
+    if n == 0 {
+        fuel_ir::bail!("SamMlpMaskDecoder: at least 1 layer is required");
+    }
 
     let mut h = x.clone();
     for i in 0..n {
@@ -2798,5 +2802,29 @@ mod tests {
             .expect_err("ragged points")
             .to_string();
         assert!(t.contains("embed_points"), "{t}");
+    }
+
+    /// An MLP head whose weight and bias lists disagree in length, or that has no
+    /// layers, is a typed `Err`; the consistent head beside it is the control.
+    #[test]
+    fn mlp_mask_decoder_declines_inconsistent_weights() {
+        let mut next = rng(7);
+        let w = tiny_mlp_weights(&mut next, 4, 6, 3, 2);
+        let x =
+            Tensor::from_f32(vec![0.1_f32; 4], Shape::from_dims(&[1, 4]), &Device::cpu()).unwrap();
+        apply_mlp_mask_decoder(&w, &x).expect("control: a consistent head runs");
+        let mut short = w.clone();
+        short.biases.pop();
+        let err = apply_mlp_mask_decoder(&short, &x)
+            .expect_err("must decline")
+            .to_string();
+        assert!(err.contains("layers"), "{err}");
+        let mut empty = w;
+        empty.layers.clear();
+        empty.biases.clear();
+        let err = apply_mlp_mask_decoder(&empty, &x)
+            .expect_err("must decline")
+            .to_string();
+        assert!(err.contains("at least 1 layer"), "{err}");
     }
 }

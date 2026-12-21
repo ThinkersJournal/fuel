@@ -693,11 +693,11 @@ impl VoxtralModel {
         //    this becomes `[375, 5120]` per `[1, 1500, 1280]`.
         let total = batch * a_seq * a_hidden;
         let intermediate = cfg.audio.intermediate_size;
-        assert_eq!(
-            total % intermediate,
-            0,
-            "Voxtral projector reshape: total {total} not divisible by intermediate_size {intermediate}"
-        );
+        if intermediate == 0 || total % intermediate != 0 {
+            fuel_ir::bail!(
+                "Voxtral projector reshape: total {total} not divisible by intermediate_size {intermediate}"
+            );
+        }
         let new_batch = total / intermediate;
         let audio_flat = audio_hidden.reshape(Shape::from_dims(&[new_batch, intermediate]))?;
 
@@ -1440,17 +1440,7 @@ mod tests {
         }
     }
 
-    #[test]
-    fn forward_with_audio_shape_and_finite() {
-        // End-to-end: encoder + projector + audio-token substitution
-        // + text decoder, on tiny synthetic configs sized so the
-        // projector reshape divides evenly (mel_time/2 * audio_hidden
-        // must be divisible by audio_intermediate_size, and the
-        // resulting #audio_embeds must match #audio_tokens).
-        //
-        // tiny audio: hidden=8, intermediate=16, mel_time=8 → audio
-        // hidden states [1, 4, 8], total = 32, intermediate=16 → 2
-        // audio embeddings.
+    fn tiny_audio_model() -> (VoxtralModel, VoxtralEncoderConfig, VoxtralTextConfig) {
         let audio_cfg = tiny_encoder_cfg();
         let mut text_cfg = tiny_text_cfg();
         // Make text hidden match audio output for the projector tests
@@ -1474,7 +1464,7 @@ mod tests {
             audio_token_id: 7,
         };
         let model = VoxtralModel {
-            config: cfg.clone(),
+            config: cfg,
             weights: VoxtralWeights {
                 audio: audio_w,
                 projector_1,
@@ -1482,6 +1472,21 @@ mod tests {
                 text: text_w,
             },
         };
+        (model, audio_cfg, text_cfg)
+    }
+
+    #[test]
+    fn forward_with_audio_shape_and_finite() {
+        // End-to-end: encoder + projector + audio-token substitution
+        // + text decoder, on tiny synthetic configs sized so the
+        // projector reshape divides evenly (mel_time/2 * audio_hidden
+        // must be divisible by audio_intermediate_size, and the
+        // resulting #audio_embeds must match #audio_tokens).
+        //
+        // tiny audio: hidden=8, intermediate=16, mel_time=8 → audio
+        // hidden states [1, 4, 8], total = 32, intermediate=16 → 2
+        // audio embeddings.
+        let (model, audio_cfg, text_cfg) = tiny_audio_model();
 
         let mel_time = 8;
         let mel: Vec<f32> = (0..audio_cfg.num_mel_bins * mel_time)
@@ -1562,5 +1567,26 @@ mod tests {
             .expect_err("count")
             .to_string();
         assert!(t.contains("audio tokens vs"), "{t}");
+    }
+
+    /// A mel whose encoder output does not divide into projector rows is a
+    /// typed `Err`; the evenly dividing mel beside it is the control.
+    #[test]
+    fn forward_with_audio_declines_a_projector_reshape_that_does_not_divide() {
+        let (model, audio_cfg, _text_cfg) = tiny_audio_model();
+        let tokens: Vec<u32> = vec![1, 7, 2, 7, 3];
+        let mel_for = |t: usize| -> Vec<f32> {
+            (0..audio_cfg.num_mel_bins * t)
+                .map(|i| (i as f32 * 0.001) - 0.05)
+                .collect()
+        };
+        model
+            .forward_with_audio(&mel_for(8), 8, &tokens, 0)
+            .expect("control: an evenly dividing mel runs");
+        let err = model
+            .forward_with_audio(&mel_for(10), 10, &tokens, 0)
+            .expect_err("must decline")
+            .to_string();
+        assert!(err.contains("not divisible"), "{err}");
     }
 }
