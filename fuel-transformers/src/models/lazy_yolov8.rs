@@ -537,11 +537,13 @@ impl YoloV8Model {
     pub fn forward(&self, image: &[f32]) -> fuel_ir::error::Result<YoloV8RawOutput> {
         let cfg = &self.config;
         let isize = cfg.image_size;
-        assert_eq!(
-            image.len(),
-            3 * isize * isize,
-            "forward: image wrong length"
-        );
+        if image.len() != 3 * isize * isize {
+            fuel_ir::bail!(
+                "YOLOv8 forward: image has {} values, expected {} (3 x {isize} x {isize})",
+                image.len(),
+                3 * isize * isize
+            );
+        }
 
         let x = Tensor::from_f32(
             image.to_vec(),
@@ -1168,5 +1170,27 @@ mod tests {
             .expect_err("must decline")
             .to_string();
         assert!(err.contains("class"), "{err}");
+    }
+
+    /// An image whose length is not `3 * size * size` is a typed `Err`; the
+    /// correctly sized image beside it is the control.
+    #[test]
+    fn forward_declines_an_image_of_the_wrong_length() {
+        let mut cfg = YoloV8Config::v8n();
+        cfg.image_size = 64;
+        let weights = YoloV8Weights::zeros(&cfg);
+        let model = YoloV8Model {
+            config: cfg.clone(),
+            weights,
+        };
+        let n = 3 * cfg.image_size * cfg.image_size;
+        model
+            .forward(&vec![0.0_f32; n])
+            .expect("control: a correctly sized image runs");
+        let err = model
+            .forward(&vec![0.0_f32; n - 1])
+            .expect_err("must decline")
+            .to_string();
+        assert!(err.contains("image has"), "{err}");
     }
 }
