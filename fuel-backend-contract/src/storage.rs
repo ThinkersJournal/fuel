@@ -152,13 +152,12 @@ impl Storage {
 
     /// Attach a bundle side-table to an existing single-output
     /// `Storage`. The dtype check from [`Storage::from_dyn_bundled`]
-    /// applies. Panics in `debug_assertions` mode if a bundle is
+    /// applies. Returns an error if a bundle is
     /// already attached — re-bundling silently is a contract bug.
     pub fn with_bundle(mut self, bundle: Arc<[OutputView]>) -> Result<Self> {
-        debug_assert!(
-            self.bundle.is_none(),
-            "Storage::with_bundle: bundle already attached",
-        );
+        if self.bundle.is_some() {
+            return Err(Error::Msg("Storage::with_bundle: bundle already attached".into()).bt());
+        }
         if bundle.is_empty() {
             return Err(
                 Error::Msg("Storage::with_bundle: bundle slice must be non-empty".into()).bt(),
@@ -1042,5 +1041,27 @@ mod stype_attach {
         let cloned = s.try_clone(&layout).expect("clone");
         assert_eq!(cloned.stype(), s.stype(), "try_clone must preserve stype");
         assert!(!cloned.stype().is_plain());
+    }
+
+    /// Attaching a bundle to a storage that already has one is a typed `Err`
+    /// and leaves the first bundle in place.
+    #[test]
+    fn with_bundle_declines_a_second_bundle() {
+        let view = || OutputView {
+            byte_offset: 0,
+            len_elements: 2,
+            dtype: DType::F32,
+            shape: Shape::from_dims(&[2]),
+            layout: Layout::contiguous(Shape::from_dims(&[2])),
+            name: None,
+        };
+        let once = Storage::new(MockStorage)
+            .with_bundle(Arc::from(vec![view()]))
+            .expect("first bundle attaches");
+        let msg = once
+            .with_bundle(Arc::from(vec![view()]))
+            .expect_err("second bundle must decline")
+            .to_string();
+        assert!(msg.contains("already attached"), "{msg}");
     }
 }
