@@ -3,6 +3,10 @@ This documents the main changes to the `fuel` workspace.
 
 > **0.42.0 is not a `main` version.** It is reserved for a seam-only crates.io release (`fuel-kernel-seam-types` and `fuel-kernel-seam` on `unpopped-vocab` ^0.43.2) cut from the branch `seam-vocab-043`. Versions on `main` go 0.41.x, then 0.43.0 (the vocabulary bump); do not stamp 0.42.0 on `main`.
 
+## 0.102.1 — Vulkan bf16 cast shader from fishstringer-kernels-source 0.34.0
+
+- `fuel-vulkan-kernels`: the bf16 cast shader is taken from the published `fishstringer-kernels-source` 0.34.0.
+
 ## 0.102.0 — typed errors from the BatchNorm helpers, decode_and_nms, partition_image and aspect_ratio_chooser
 
 - Breaking (`fuel-transformers`): these now return `Result` and decline with a typed error instead of a value: `lazy_yolov8::CbsWeights::fuse_bn`, `lazy_yolov3::CbnWeights::fuse_bn`, `lazy_convmixer::BatchNormParams::from_raw` (batch-norm tables of different lengths); `lazy_yolov8::decode_and_nms` and `lazy_yolov3::decode_and_nms` (a class count or buffer length that disagrees with the raw output); `lazy_paddleocr_vl_vision::partition_image` (a zero tile grid, an image of the wrong length, a tile that collapses to nothing) and `aspect_ratio_chooser` (a zero tile cap), both re-exported by `lazy_paddleocr_vl`.

@@ -1987,20 +1987,7 @@ fn vulkan_dispatch_cast_f32_to_bf16_matches_the_cpu_path_bit_for_bit() {
         let mut mismatches = Vec::new();
         for (i, g) in got.iter().enumerate() {
             let expected = bf16::from_f32(host_f32[i]);
-            if host_f32[i].is_nan() {
-                // NaN inputs: the result must be a NaN with the input's sign. The payload bits are
-                // not compared yet: the shader returns a canonical quiet NaN while the CPU path
-                // keeps the high payload bits (0x7fbfffff, 0x7fffffff and 0xffc12345 differ in
-                // exactly that way). Tighten to `to_bits` equality when the shader keeps them.
-                if !g.is_nan() || g.is_sign_negative() != expected.is_sign_negative() {
-                    mismatches.push(format!(
-                        "f32 bits {:#010x}: got bf16 {:#06x}, expected a NaN with the sign of {:#06x}",
-                        patterns[i],
-                        g.to_bits(),
-                        expected.to_bits()
-                    ));
-                }
-            } else if g.to_bits() != expected.to_bits() {
+            if g.to_bits() != expected.to_bits() {
                 mismatches.push(format!(
                     "f32 bits {:#010x}: got bf16 {:#06x}, CPU path {:#06x}",
                     patterns[i],
