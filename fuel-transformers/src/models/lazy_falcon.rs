@@ -540,7 +540,7 @@ impl FalconWeights {
                     &token_embedding,
                     cfg.vocab_size,
                     h,
-                )
+                )?
             }
         };
 

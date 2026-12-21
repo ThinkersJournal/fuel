@@ -333,7 +333,7 @@ impl MambaWeights {
                 &token_embedding,
                 v_padded,
                 d,
-            ),
+            )?,
         };
 
         Ok(Self {

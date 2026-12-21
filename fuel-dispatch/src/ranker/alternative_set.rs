@@ -186,19 +186,20 @@ impl AlternativeSet {
     /// distinct, and in-range). The filter-chain pipeline produces a
     /// `Vec<usize>` from each filter and calls this to apply it.
     ///
-    /// Panics in debug builds if `indices` is mis-shaped (out-of-range
-    /// or unsorted). Release builds skip the check — the producer is
-    /// always internal to the ranker.
-    pub fn retain_indices(&mut self, indices: &[usize]) {
-        debug_assert!(
-            indices.windows(2).all(|w| w[0] < w[1]),
-            "retain_indices: input must be sorted strictly ascending; got {indices:?}",
-        );
-        debug_assert!(
-            indices.iter().all(|&i| i < self.candidates.len()),
-            "retain_indices: out-of-range index in {indices:?} (len={})",
-            self.candidates.len(),
-        );
+    /// Returns an error, leaving the set unchanged, if `indices` is
+    /// mis-shaped (out-of-range or unsorted).
+    pub fn retain_indices(&mut self, indices: &[usize]) -> fuel_ir::Result<()> {
+        if !indices.windows(2).all(|w| w[0] < w[1]) {
+            fuel_ir::bail!(
+                "retain_indices: input must be sorted strictly ascending; got {indices:?}"
+            );
+        }
+        if !indices.iter().all(|&i| i < self.candidates.len()) {
+            fuel_ir::bail!(
+                "retain_indices: out-of-range index in {indices:?} (len={})",
+                self.candidates.len()
+            );
+        }
         // Build a new vec in-place via the standard retain pattern.
         // SmallVec doesn't have retain_indices, so we mark-and-sweep.
         let mut iter = indices.iter().copied().peekable();
@@ -211,6 +212,7 @@ impl AlternativeSet {
             idx += 1;
             keep
         });
+        Ok(())
     }
 
     /// Retain the **per-ending-device Pareto frontier**, backstopped by
@@ -364,7 +366,8 @@ impl AlternativeSet {
             device_buckets.len(),
         );
 
-        self.retain_indices(&keep_set);
+        self.retain_indices(&keep_set)
+            .expect("keep_set is sorted, distinct and in range by construction");
 
         // Re-rank so the arm-0 winner is back at index 0 (retention may
         // have reordered nothing, but `retain_indices` preserves the
@@ -431,28 +434,32 @@ impl AlternativeSet {
 
     /// Set the `static_cost` field of the candidate at `index`.
     /// Used by [`super::cost::compute_static_costs`] to populate
-    /// the field after enumeration. Panics in debug builds if
+    /// the field after enumeration. Returns an error if
     /// `index >= len`.
-    pub fn set_static_cost(&mut self, index: usize, cost: crate::fused::CostEstimate) {
-        debug_assert!(
-            index < self.candidates.len(),
-            "set_static_cost: index {index} out of range (len={})",
-            self.candidates.len(),
-        );
-        self.candidates[index].static_cost = cost;
+    pub fn set_static_cost(
+        &mut self,
+        index: usize,
+        cost: crate::fused::CostEstimate,
+    ) -> fuel_ir::Result<()> {
+        let len = self.candidates.len();
+        let Some(c) = self.candidates.get_mut(index) else {
+            fuel_ir::bail!("set_static_cost: index {index} out of range (len={len})");
+        };
+        c.static_cost = cost;
+        Ok(())
     }
 
     /// Set the Stage-2 inbound-transfer term of the candidate at
     /// `index`. Used by
-    /// [`super::cost::apply_inbound_transfer_costs`]. Panics in
-    /// debug builds if `index >= len`.
-    pub fn set_inbound_transfer_ns(&mut self, index: usize, ns: u64) {
-        debug_assert!(
-            index < self.candidates.len(),
-            "set_inbound_transfer_ns: index {index} out of range (len={})",
-            self.candidates.len(),
-        );
-        self.candidates[index].inbound_transfer_ns = ns;
+    /// [`super::cost::apply_inbound_transfer_costs`]. Returns an error
+    /// if `index >= len`.
+    pub fn set_inbound_transfer_ns(&mut self, index: usize, ns: u64) -> fuel_ir::Result<()> {
+        let len = self.candidates.len();
+        let Some(c) = self.candidates.get_mut(index) else {
+            fuel_ir::bail!("set_inbound_transfer_ns: index {index} out of range (len={len})");
+        };
+        c.inbound_transfer_ns = ns;
+        Ok(())
     }
 
     /// The current top candidate (first entry). After the full
@@ -764,7 +771,7 @@ mod tests {
     #[test]
     fn retain_indices_keeps_selected_entries() {
         let mut s = AlternativeSet::from_candidates((0..5).map(dummy_candidate).collect());
-        s.retain_indices(&[0, 2, 4]);
+        s.retain_indices(&[0, 2, 4]).unwrap();
         let flops: Vec<u64> = s
             .alternatives()
             .iter()
@@ -776,7 +783,7 @@ mod tests {
     #[test]
     fn retain_indices_empty_clears_set() {
         let mut s = AlternativeSet::from_candidates(vec![dummy_candidate(1), dummy_candidate(2)]);
-        s.retain_indices(&[]);
+        s.retain_indices(&[]).unwrap();
         assert!(s.is_empty());
     }
 
@@ -787,22 +794,42 @@ mod tests {
             dummy_candidate(2),
             dummy_candidate(3),
         ]);
-        s.retain_indices(&[0, 1, 2]);
+        s.retain_indices(&[0, 1, 2]).unwrap();
         assert_eq!(s.len(), 3);
     }
 
     #[test]
-    #[should_panic(expected = "sorted strictly ascending")]
-    fn retain_indices_unsorted_panics_in_debug() {
+    fn retain_indices_unsorted_is_a_typed_error() {
         let mut s = AlternativeSet::from_candidates(vec![dummy_candidate(1), dummy_candidate(2)]);
-        s.retain_indices(&[1, 0]);
+        let msg = s.retain_indices(&[1, 0]).expect_err("unsorted").to_string();
+        assert!(msg.contains("sorted strictly ascending"), "{msg}");
+        assert_eq!(s.len(), 2, "a declined call leaves the set unchanged");
     }
 
     #[test]
-    #[should_panic(expected = "out-of-range")]
-    fn retain_indices_out_of_range_panics_in_debug() {
+    fn retain_indices_out_of_range_is_a_typed_error() {
         let mut s = AlternativeSet::from_candidates(vec![dummy_candidate(1)]);
-        s.retain_indices(&[5]);
+        let msg = s
+            .retain_indices(&[5])
+            .expect_err("out of range")
+            .to_string();
+        assert!(msg.contains("out-of-range"), "{msg}");
+        assert_eq!(s.len(), 1, "a declined call leaves the set unchanged");
+    }
+
+    #[test]
+    fn set_static_cost_and_inbound_transfer_decline_an_index_past_the_end() {
+        let mut s = AlternativeSet::from_candidates(vec![dummy_candidate(1)]);
+        let cost = crate::fused::CostEstimate {
+            flops: 7,
+            bytes_moved: 0,
+            kernel_overhead_ns: 0,
+        };
+        s.set_static_cost(0, cost).expect("control: in range");
+        s.set_inbound_transfer_ns(0, 9).expect("control: in range");
+        assert_eq!(s.alternatives()[0].static_cost.flops, 7);
+        assert!(s.set_static_cost(1, cost).is_err());
+        assert!(s.set_inbound_transfer_ns(1, 9).is_err());
     }
 
     /// Context defaults to None, round-trips through `set_context`,
@@ -828,7 +855,7 @@ mod tests {
         s.set_context(ctx);
         assert_eq!(s.context(), Some(&ctx));
 
-        s.retain_indices(&[0, 2]);
+        s.retain_indices(&[0, 2]).unwrap();
         assert_eq!(s.context(), Some(&ctx), "context survives retain",);
     }
 

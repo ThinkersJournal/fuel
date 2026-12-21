@@ -93,7 +93,8 @@ pub fn apply_inbound_transfer_costs(
         for &(src, bytes) in inputs {
             total = total.saturating_add(estimator.estimate_transfer_ns(src, dst, bytes));
         }
-        set.set_inbound_transfer_ns(i, total);
+        set.set_inbound_transfer_ns(i, total)
+            .expect("i < set.len() by the loop bound");
     }
 }
 
@@ -254,7 +255,8 @@ pub fn compute_static_costs(
                 .unwrap_or_else(|_| (entry.cost)(shapes, dtypes, &op_params, caps)),
             None => (entry.cost)(shapes, dtypes, &op_params, caps),
         };
-        set.set_static_cost(i, cost);
+        set.set_static_cost(i, cost)
+            .expect("i < set.len() by the loop bound");
     }
 
     // Layer-2 refinement: if the Judge has data for this cell,
@@ -308,7 +310,8 @@ pub fn compute_static_costs(
                 bytes_moved: 0,
                 kernel_overhead_ns: overhead,
             },
-        );
+        )
+        .expect("i < set.len() by the loop bound");
     }
 }
 

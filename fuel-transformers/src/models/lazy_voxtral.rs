@@ -1048,7 +1048,7 @@ impl VoxtralWeights {
                 &token_embedding,
                 tcfg.vocab_size,
                 h,
-            ),
+            )?,
         };
 
         let text = VoxtralTextWeights {

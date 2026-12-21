@@ -10956,7 +10956,7 @@ fn vulkan_dispatch_conv2d_f32() {
 
     // CPU reference.
     let mut cpu_out = vec![0.0_f32; n_out];
-    conv2d_direct(&input, &weight, None, &shape, &mut cpu_out);
+    conv2d_direct(&input, &weight, None, &shape, &mut cpu_out).unwrap();
 
     // GPU dispatch.
     let in_storage = upload_f32(&backend, &input);
@@ -11080,7 +11080,7 @@ fn vulkan_dispatch_conv2d_bf16() {
     let weight_q: Vec<f32> = weight_bf16.iter().map(|x| x.to_f32()).collect();
 
     let mut cpu_out_f32 = vec![0.0_f32; n_out];
-    conv2d_direct(&input_q, &weight_q, None, &shape, &mut cpu_out_f32);
+    conv2d_direct(&input_q, &weight_q, None, &shape, &mut cpu_out_f32).unwrap();
     // Then round the CPU result to bf16 to match the kernel's downcast store.
     let cpu_ref: Vec<f32> = cpu_out_f32
         .iter()
@@ -11201,7 +11201,7 @@ fn vulkan_dispatch_conv2d_f16() {
     let weight_q: Vec<f32> = weight_f16.iter().map(|x| x.to_f32()).collect();
 
     let mut cpu_out_f32 = vec![0.0_f32; n_out];
-    conv2d_direct(&input_q, &weight_q, None, &shape, &mut cpu_out_f32);
+    conv2d_direct(&input_q, &weight_q, None, &shape, &mut cpu_out_f32).unwrap();
     let cpu_ref: Vec<f32> = cpu_out_f32
         .iter()
         .map(|&x| f16::from_f32(x).to_f32())

@@ -820,7 +820,7 @@ impl Phi3Weights {
                 &token_embedding,
                 cfg.vocab_size,
                 h,
-            )
+            )?
         } else {
             fuel_tensor::lazy::load_transposed_matrix_preserve_dtype(
                 st,

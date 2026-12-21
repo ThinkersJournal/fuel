@@ -345,7 +345,7 @@ pub fn from_gguf_content_and_bytes<'b>(
             &token_embedding,
             cfg.vocab_size,
             h,
-        )
+        )?
     } else {
         r.projection("output.weight", cfg.vocab_size, h)?
     };

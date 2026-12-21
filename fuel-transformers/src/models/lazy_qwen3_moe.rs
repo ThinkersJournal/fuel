@@ -775,7 +775,7 @@ impl Qwen3MoeWeights {
                 &token_embedding,
                 cfg.vocab_size,
                 h,
-            ),
+            )?,
         };
 
         Ok(Self {

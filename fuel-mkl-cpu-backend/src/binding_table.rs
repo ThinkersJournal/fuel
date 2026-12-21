@@ -676,21 +676,20 @@ fn conv2d_f32_mkl_cpu_wrapper(
     // plain Vec scratch if MKL_malloc can't satisfy the allocation;
     // never panic.
     match onemkl::service::AlignedBuffer::<f32>::new(s.im2col_len(), 64) {
-        Ok(mut patches) => {
-            run_mkl_conv2d_via_gemm(
-                x_view,
-                w_view,
-                bias_view,
-                &s,
-                out_view,
-                patches.as_mut_slice(),
-            );
-        }
+        Ok(mut patches) => run_mkl_conv2d_via_gemm(
+            x_view,
+            w_view,
+            bias_view,
+            &s,
+            out_view,
+            patches.as_mut_slice(),
+        ),
         Err(_) => {
             let mut patches = vec![0.0_f32; s.im2col_len()];
-            run_mkl_conv2d_via_gemm(x_view, w_view, bias_view, &s, out_view, &mut patches);
+            run_mkl_conv2d_via_gemm(x_view, w_view, bias_view, &s, out_view, &mut patches)
         }
     }
+    .map_err(|e| fuel_ir::Error::Msg(e.to_string()).bt())?;
     Ok(())
 }
 
@@ -704,7 +703,7 @@ fn run_mkl_conv2d_via_gemm(
     s: &fuel_conv::ConvShape,
     out: &mut [f32],
     patches: &mut [f32],
-) {
+) -> std::result::Result<(), fuel_conv::ConvError> {
     use onemkl::enums::{Layout as MklLayout, Transpose};
     use onemkl::matrix::{MatrixMut, MatrixRef};
     fuel_conv::conv2d_via_gemm(x, w, bias, s, out, patches, |m, n, k, a, b, c| {
@@ -724,7 +723,7 @@ fn run_mkl_conv2d_via_gemm(
             &mut c_mut,
         )
         .expect("onemkl::gemm in conv2d_via_gemm");
-    });
+    })
 }
 
 #[cfg(test)]

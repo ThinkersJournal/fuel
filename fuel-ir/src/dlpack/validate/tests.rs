@@ -952,6 +952,17 @@ fn v13_fail_negative_escapes_below_zero() {
     ));
 }
 
+#[test]
+fn v13_fail_shape_and_strides_of_different_lengths() {
+    // A shape of rank 2 with strides of rank 1 is a typed error; the
+    // equal-rank call is the control that the same arguments otherwise pass.
+    assert!(check_v13_signed_stride_oob(&[4, 4], &[4, 1], 0, 4, 64, "t").is_ok());
+    assert!(matches!(
+        check_v13_signed_stride_oob(&[4, 4], &[4], 0, 4, 64, "t"),
+        Err(FdxValidationError::ShapeStridesLengthMismatch { .. })
+    ));
+}
+
 // ─────────────────────────────────────────────────────────────────────────────
 // V14 — realize-time symbol bounds
 // ─────────────────────────────────────────────────────────────────────────────

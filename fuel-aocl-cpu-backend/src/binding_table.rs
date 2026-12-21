@@ -432,7 +432,8 @@ fn conv2d_f32_aocl_cpu_wrapper(
             aocl_blas::gemm(Trans::No, Trans::No, m, n, k, 1.0_f32, a, b, 0.0_f32, c)
                 .expect("aocl_blas::gemm in conv2d_via_gemm");
         },
-    );
+    )
+    .map_err(|e| Error::Msg(e.to_string()).bt())?;
     Ok(())
 }
 
