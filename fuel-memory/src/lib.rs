@@ -298,14 +298,16 @@ impl Storage {
     }
 
     /// Attach a bundle side-table to an existing single-output
-    /// Storage. Same validation as [`Self::new_bundled`]; panics in
-    /// debug mode if a bundle is already attached (re-bundling is a
+    /// Storage. Same validation as [`Self::new_bundled`]; returns an
+    /// error if a bundle is already attached (re-bundling is a
     /// contract bug).
     pub fn with_bundle(mut self, bundle: Arc<[OutputView]>) -> Result<Self> {
-        debug_assert!(
-            self.bundle.is_none(),
-            "Storage::with_bundle: bundle already attached",
-        );
+        if self.bundle.is_some() {
+            return Err(fuel_ir::Error::Msg(
+                "Storage::with_bundle: bundle already attached".into(),
+            )
+            .bt());
+        }
         Self::validate_bundle(self.dtype, &bundle)?;
         self.bundle = Some(bundle);
         Ok(self)
@@ -517,5 +519,29 @@ mod tests {
         let b = fuel_cpu_backend::CpuStorageBytes::from_zero_bytes(24);
         assert_eq!(a.len_bytes(), b.len_bytes());
         assert_eq!(a.bytes(), b.bytes());
+    }
+
+    /// Attaching a bundle to a storage that already has one is a typed `Err`
+    /// and leaves the first bundle in place.
+    #[test]
+    fn with_bundle_declines_a_second_bundle() {
+        use fuel_ir::{Layout, Shape};
+        let view = || OutputView {
+            byte_offset: 0,
+            len_elements: 2,
+            dtype: DType::F32,
+            shape: Shape::from_dims(&[2]),
+            layout: Layout::contiguous(Shape::from_dims(&[2])),
+            name: None,
+        };
+        let bs = BackendStorage::Cpu(CpuStorageBytes::from_zero_bytes(8));
+        let once = Storage::new(bs, DType::F32)
+            .with_bundle(Arc::from(vec![view()]))
+            .expect("first bundle attaches");
+        let msg = once
+            .with_bundle(Arc::from(vec![view()]))
+            .expect_err("second bundle must decline")
+            .to_string();
+        assert!(msg.contains("already attached"), "{msg}");
     }
 }
