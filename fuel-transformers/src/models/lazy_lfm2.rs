@@ -846,7 +846,7 @@ impl LFM2Weights {
                 &token_embedding,
                 cfg.vocab_size,
                 h,
-            ),
+            )?,
         };
 
         Ok(Self {

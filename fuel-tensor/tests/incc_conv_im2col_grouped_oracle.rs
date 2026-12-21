@@ -136,7 +136,8 @@ fn check_case(
         if bias { Some(b_data.as_slice()) } else { None },
         &s,
         &mut expected,
-    );
+    )
+    .unwrap();
 
     assert_eq!(got.len(), expected.len(), "{label}: output length");
     // Same rel bound as `via_gemm_matches_direct` (MatMul reorders the sum).

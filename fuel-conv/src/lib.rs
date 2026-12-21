@@ -42,6 +42,48 @@
 
 use num_traits::Float;
 
+/// Why a convolution entry point declined its inputs.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ConvError {
+    /// The [`ConvShape`] does not validate; the message names the first issue.
+    Shape(&'static str),
+    /// A buffer has a different element count than the shape implies.
+    Length {
+        /// Which buffer (`"x"`, `"weight"`, `"bias"`, `"out"`, `"patches"`).
+        what: &'static str,
+        /// The element count supplied.
+        got: usize,
+        /// The element count the shape implies.
+        expected: usize,
+    },
+}
+
+impl std::fmt::Display for ConvError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            ConvError::Shape(why) => write!(f, "conv shape does not validate: {why}"),
+            ConvError::Length {
+                what,
+                got,
+                expected,
+            } => write!(f, "conv {what} has {got} elements, expected {expected}"),
+        }
+    }
+}
+
+impl std::error::Error for ConvError {}
+
+fn check_len(what: &'static str, got: usize, expected: usize) -> Result<(), ConvError> {
+    if got != expected {
+        return Err(ConvError::Length {
+            what,
+            got,
+            expected,
+        });
+    }
+    Ok(())
+}
+
 /// Conv2d shape descriptor. Owned by this crate so consumers don't
 /// have to drag in `fuel-core-types::conv::ParamsConv2D` just to
 /// call [`conv2d_direct`] / [`im2col`]. Cheap to construct and pass
@@ -150,8 +192,8 @@ pub fn conv2d_direct<T: Float>(
     bias: Option<&[T]>,
     s: &ConvShape,
     out: &mut [T],
-) {
-    s.validate().expect("ConvShape::validate failed");
+) -> Result<(), ConvError> {
+    s.validate().map_err(ConvError::Shape)?;
     let h_out = s.h_out();
     let w_out = s.w_out();
     let cin_per_g = s.c_in_per_group();
@@ -159,15 +201,11 @@ pub fn conv2d_direct<T: Float>(
     let (stride_h, stride_w) = s.stride;
     let (pad_h, pad_w) = s.padding;
 
-    debug_assert_eq!(x.len(), s.batch * s.c_in * s.h * s.w, "x size mismatch");
-    debug_assert_eq!(
-        weight.len(),
-        s.c_out * cin_per_g * s.k_h * s.k_w,
-        "weight size"
-    );
-    debug_assert_eq!(out.len(), s.output_len(), "out size mismatch");
+    check_len("x", x.len(), s.batch * s.c_in * s.h * s.w)?;
+    check_len("weight", weight.len(), s.c_out * cin_per_g * s.k_h * s.k_w)?;
+    check_len("out", out.len(), s.output_len())?;
     if let Some(b) = bias {
-        debug_assert_eq!(b.len(), s.c_out, "bias len");
+        check_len("bias", b.len(), s.c_out)?;
     }
 
     for ni in 0..s.batch {
@@ -208,6 +246,7 @@ pub fn conv2d_direct<T: Float>(
             }
         }
     }
+    Ok(())
 }
 
 // =====================================================================
@@ -241,16 +280,16 @@ pub fn conv2d_direct<T: Float>(
 /// the same ordering the weight tensor uses for its inner three
 /// axes — so the per-group matmul's K-dimension lines up directly
 /// with the weight's "input channels × kernel area" reshape.
-pub fn im2col<T: Float>(x: &[T], s: &ConvShape, out: &mut [T]) {
-    s.validate().expect("ConvShape::validate failed");
+pub fn im2col<T: Float>(x: &[T], s: &ConvShape, out: &mut [T]) -> Result<(), ConvError> {
+    s.validate().map_err(ConvError::Shape)?;
     let h_out = s.h_out();
     let w_out = s.w_out();
     let cin_per_g = s.c_in_per_group();
     let (stride_h, stride_w) = s.stride;
     let (pad_h, pad_w) = s.padding;
 
-    debug_assert_eq!(x.len(), s.batch * s.c_in * s.h * s.w, "x size mismatch");
-    debug_assert_eq!(out.len(), s.im2col_len(), "out size mismatch");
+    check_len("x", x.len(), s.batch * s.c_in * s.h * s.w)?;
+    check_len("out", out.len(), s.im2col_len())?;
 
     // Patches axis = cin_per_g * k_h * k_w
     // Spatial axis = h_out * w_out
@@ -293,6 +332,7 @@ pub fn im2col<T: Float>(x: &[T], s: &ConvShape, out: &mut [T]) {
             }
         }
     }
+    Ok(())
 }
 
 /// Compose [`im2col`] + a caller-provided gemm into a full conv2d.
@@ -324,11 +364,12 @@ pub fn conv2d_via_gemm<T, F>(
     out: &mut [T],
     patches_scratch: &mut [T],
     mut gemm: F,
-) where
+) -> Result<(), ConvError>
+where
     T: Float,
     F: FnMut(usize, usize, usize, &[T], &[T], &mut [T]),
 {
-    s.validate().expect("ConvShape::validate failed");
+    s.validate().map_err(ConvError::Shape)?;
     let h_out = s.h_out();
     let w_out = s.w_out();
     let cin_per_g = s.c_in_per_group();
@@ -340,8 +381,14 @@ pub fn conv2d_via_gemm<T, F>(
     let out_per_bg = m * n;
     let patches_per_bg = k * n;
 
+    check_len("weight", weight.len(), s.c_out * cin_per_g * s.k_h * s.k_w)?;
+    check_len("out", out.len(), s.output_len())?;
+    if let Some(b) = bias {
+        check_len("bias", b.len(), s.c_out)?;
+    }
+
     // Step 1: rearrange the input into patches.
-    im2col(x, s, patches_scratch);
+    im2col(x, s, patches_scratch)?;
 
     // Step 2: per-group matmul.
     for ni in 0..s.batch {
@@ -363,9 +410,8 @@ pub fn conv2d_via_gemm<T, F>(
 
     // Step 3: bias add (if any).
     if let Some(b) = bias {
-        debug_assert_eq!(b.len(), s.c_out);
         for ni in 0..s.batch {
-            // b.len() == s.c_out (debug_assert above), so `enumerate` preserves
+            // b.len() == s.c_out (checked above), so `enumerate` preserves
             // the iteration count; `co` is still needed for `row_off`.
             for (co, &bv) in b.iter().enumerate() {
                 let row_off = (ni * s.c_out + co) * n;
@@ -375,6 +421,7 @@ pub fn conv2d_via_gemm<T, F>(
             }
         }
     }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -400,7 +447,7 @@ mod tests {
             groups: 1,
         };
         let mut out = vec![0.0_f32; s.output_len()];
-        conv2d_direct(&x, &w, None, &s, &mut out);
+        conv2d_direct(&x, &w, None, &s, &mut out).unwrap();
         // Output should be 2x2: [1+5, 2+6, 4+8, 5+9] = [6, 8, 12, 14]
         assert_eq!(out, vec![6.0, 8.0, 12.0, 14.0]);
     }
@@ -429,7 +476,7 @@ mod tests {
 
         let x: Vec<f32> = (1..=18).map(|i| i as f32).collect();
         let mut out = vec![0.0_f32; s.output_len()];
-        conv2d_direct(&x, &w, None, &s, &mut out);
+        conv2d_direct(&x, &w, None, &s, &mut out).unwrap();
         // Channel 0 output: identity → matches input channel 0 = [1..=9]
         // Channel 1 output: all zeros
         let expected_c0: Vec<f32> = (1..=9).map(|i| i as f32).collect();
@@ -456,7 +503,7 @@ mod tests {
             groups: 1,
         };
         let mut col = vec![0.0_f32; s.im2col_len()];
-        im2col(&x, &s, &mut col);
+        im2col(&x, &s, &mut col).unwrap();
         assert_eq!(col, x);
     }
 
@@ -485,7 +532,7 @@ mod tests {
         let bias: Vec<f32> = (0..s.c_out).map(|i| (i as f32) * 0.01).collect();
 
         let mut direct_out = vec![0.0_f32; s.output_len()];
-        conv2d_direct(&x, &w, Some(&bias), &s, &mut direct_out);
+        conv2d_direct(&x, &w, Some(&bias), &s, &mut direct_out).unwrap();
 
         let mut gemm_out = vec![0.0_f32; s.output_len()];
         let mut patches = vec![0.0_f32; s.im2col_len()];
@@ -509,7 +556,8 @@ mod tests {
                     }
                 }
             },
-        );
+        )
+        .unwrap();
 
         for (i, (&a, &b)) in direct_out.iter().zip(gemm_out.iter()).enumerate() {
             let denom = a.abs().max(b.abs()).max(f32::MIN_POSITIVE);
@@ -553,5 +601,60 @@ mod tests {
             .validate()
             .is_err()
         );
+    }
+
+    fn unit_shape() -> ConvShape {
+        ConvShape {
+            batch: 1,
+            c_in: 1,
+            c_out: 1,
+            h: 3,
+            w: 3,
+            k_h: 2,
+            k_w: 2,
+            stride: (1, 1),
+            padding: (0, 0),
+            groups: 1,
+        }
+    }
+
+    /// A buffer or bias of an unusable length, and a shape that does not
+    /// validate, are typed errors from all three entry points; correctly sized
+    /// buffers still convolve.
+    #[test]
+    fn buffers_of_an_unusable_length_are_typed_errors() {
+        let s = unit_shape();
+        let x = vec![1.0_f32; 9];
+        let w = vec![1.0_f32; 4];
+        let bias = vec![0.5_f32; 1];
+        let mut out = vec![0.0_f32; s.output_len()];
+        conv2d_direct(&x, &w, Some(&bias), &s, &mut out).expect("control: sized correctly");
+        assert!(conv2d_direct(&x[..8], &w, None, &s, &mut out).is_err());
+        assert!(conv2d_direct(&x, &w[..3], None, &s, &mut out).is_err());
+        assert!(conv2d_direct(&x, &w, Some(&[0.5, 0.5]), &s, &mut out).is_err());
+        let mut short_out = vec![0.0_f32; s.output_len() - 1];
+        assert!(conv2d_direct(&x, &w, None, &s, &mut short_out).is_err());
+
+        let mut patches = vec![0.0_f32; s.im2col_len()];
+        im2col(&x, &s, &mut patches).expect("control: sized correctly");
+        assert!(im2col(&x[..8], &s, &mut patches).is_err());
+        let mut short_patches = vec![0.0_f32; s.im2col_len() - 1];
+        assert!(im2col(&x, &s, &mut short_patches).is_err());
+
+        let gemm = |_m: usize, _n: usize, _k: usize, _a: &[f32], _b: &[f32], _c: &mut [f32]| {};
+        conv2d_via_gemm(&x, &w, Some(&bias), &s, &mut out, &mut patches, gemm)
+            .expect("control: sized correctly");
+        assert!(
+            conv2d_via_gemm(&x, &w, Some(&[0.5, 0.5]), &s, &mut out, &mut patches, gemm).is_err()
+        );
+        assert!(conv2d_via_gemm(&x, &w[..3], None, &s, &mut out, &mut patches, gemm).is_err());
+
+        let bad = ConvShape {
+            groups: 0,
+            ..unit_shape()
+        };
+        assert!(conv2d_direct(&x, &w, None, &bad, &mut out).is_err());
+        assert!(im2col(&x, &bad, &mut patches).is_err());
+        assert!(conv2d_via_gemm(&x, &w, None, &bad, &mut out, &mut patches, gemm).is_err());
     }
 }

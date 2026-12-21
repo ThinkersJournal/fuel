@@ -687,7 +687,7 @@ impl Qwen3VlTextWeights {
                 &token_embedding,
                 cfg.vocab_size,
                 h,
-            )
+            )?
         } else {
             load_transposed_matrix_preserve_dtype(st, "lm_head.weight", cfg.vocab_size, h)?
         };

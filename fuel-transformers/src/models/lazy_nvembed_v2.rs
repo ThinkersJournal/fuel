@@ -436,7 +436,7 @@ impl NvEmbedV2Weights {
             &token_embedding,
             bcfg.vocab_size,
             h,
-        );
+        )?;
         let backbone = MistralWeights {
             token_embedding,
             layers,

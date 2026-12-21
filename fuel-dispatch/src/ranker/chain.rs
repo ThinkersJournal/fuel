@@ -68,7 +68,7 @@ pub fn apply_filter_chain(
             _ => {}
         }
 
-        set.retain_indices(&keep_indices);
+        set.retain_indices(&keep_indices)?;
     }
     Ok(())
 }

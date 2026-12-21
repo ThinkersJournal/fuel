@@ -914,23 +914,18 @@ impl FusedOpRegistry {
         Self::default()
     }
 
-    /// Register an entry. Returns self for builder-style chaining.
-    /// Idempotent on (id, name); a duplicate id is a programming bug
-    /// (asserts in debug builds, last-writer-wins in release).
+    /// Register an entry. Returns self for builder-style chaining, or an
+    /// error if the entry's name or id is already registered.
     ///
     /// Pattern-hash indexing is reserved for step 4's declarative
     /// pattern engine; the `Declarative` arm wires into it then.
-    pub fn with_entry(mut self, entry: FusedOpEntry) -> Self {
-        debug_assert!(
-            !self.by_name.contains_key(entry.name),
-            "FusedOpRegistry: duplicate entry name {:?}",
-            entry.name
-        );
-        debug_assert!(
-            entry.id.0 as usize == self.entries.len() + 1 || self.entry(entry.id).is_none(),
-            "FusedOpRegistry: id {:?} already populated",
-            entry.id
-        );
+    pub fn with_entry(mut self, entry: FusedOpEntry) -> fuel_ir::Result<Self> {
+        if self.by_name.contains_key(entry.name) {
+            fuel_ir::bail!("FusedOpRegistry: duplicate entry name {:?}", entry.name);
+        }
+        if !(entry.id.0 as usize == self.entries.len() + 1 || self.entry(entry.id).is_none()) {
+            fuel_ir::bail!("FusedOpRegistry: id {:?} already populated", entry.id);
+        }
         self.by_name.insert(entry.name, entry.id);
         // Grow `entries` so direct id-indexing works. Slot 0 stays
         // reserved (FusedOpId::UNASSIGNED).
@@ -959,7 +954,7 @@ impl FusedOpRegistry {
             }
             self.entries.push(entry);
         }
-        self
+        Ok(self)
     }
 
     /// Look up an entry by id. Returns `None` for `FusedOpId::UNASSIGNED`
@@ -1356,38 +1351,42 @@ pub fn default_registry() -> &'static FusedOpRegistry {
     use std::sync::OnceLock;
     static REGISTRY: OnceLock<FusedOpRegistry> = OnceLock::new();
     REGISTRY.get_or_init(|| {
-        FusedOpRegistry::new()
-            .with_entry(softmax_last_dim::entry())
-            .with_entry(fused_linear::entry())
-            .with_entry(rms_norm_last_dim::entry())
-            .with_entry(layer_norm_last_dim::entry())
-            .with_entry(rope::entry())
-            .with_entry(conv2d::entry())
-            .with_entry(softmax_last_dim_backward::entry())
-            .with_entry(layer_norm_last_dim_backward::entry())
-            .with_entry(rms_norm_last_dim_backward::entry())
-            .with_entry(reduce_max_to_backward::entry())
-            .with_entry(conv_transpose_2d::entry())
-            .with_entry(flash_attn::entry())
-            .with_entry(flash_attn_backward::entry_q())
-            .with_entry(flash_attn_backward::entry_k())
-            .with_entry(flash_attn_backward::entry_v())
-            .with_entry(paged_attn::entry())
-            .with_entry(qmatmul::entry())
-            .with_entry(powi_backward::entry())
-            .with_entry(inplace_affine::entry())
-            .with_entry(fused_softmax_cross_entropy::entry())
-            .with_entry(causal_conv1d::entry())
-            .with_entry(selective_scan::entry())
-            .with_entry(ssd_chunk_scan::entry())
-            .with_entry(nf4_matmul::entry())
-            .with_entry(awq_matmul::entry())
-            .with_entry(row_scaled_matmul::entry())
-            .with_entry(top_k_last_dim::entry())
-            .with_entry(matmul_top_k::entry())
-            .with_entry(conv2d_epilogue::entry())
-            .with_entry(indexed_matmul::entry())
+        build_default_registry().expect("the static fused-op entries have distinct names and ids")
     })
+}
+
+fn build_default_registry() -> fuel_ir::Result<FusedOpRegistry> {
+    FusedOpRegistry::new()
+        .with_entry(softmax_last_dim::entry())?
+        .with_entry(fused_linear::entry())?
+        .with_entry(rms_norm_last_dim::entry())?
+        .with_entry(layer_norm_last_dim::entry())?
+        .with_entry(rope::entry())?
+        .with_entry(conv2d::entry())?
+        .with_entry(softmax_last_dim_backward::entry())?
+        .with_entry(layer_norm_last_dim_backward::entry())?
+        .with_entry(rms_norm_last_dim_backward::entry())?
+        .with_entry(reduce_max_to_backward::entry())?
+        .with_entry(conv_transpose_2d::entry())?
+        .with_entry(flash_attn::entry())?
+        .with_entry(flash_attn_backward::entry_q())?
+        .with_entry(flash_attn_backward::entry_k())?
+        .with_entry(flash_attn_backward::entry_v())?
+        .with_entry(paged_attn::entry())?
+        .with_entry(qmatmul::entry())?
+        .with_entry(powi_backward::entry())?
+        .with_entry(inplace_affine::entry())?
+        .with_entry(fused_softmax_cross_entropy::entry())?
+        .with_entry(causal_conv1d::entry())?
+        .with_entry(selective_scan::entry())?
+        .with_entry(ssd_chunk_scan::entry())?
+        .with_entry(nf4_matmul::entry())?
+        .with_entry(awq_matmul::entry())?
+        .with_entry(row_scaled_matmul::entry())?
+        .with_entry(top_k_last_dim::entry())?
+        .with_entry(matmul_top_k::entry())?
+        .with_entry(conv2d_epilogue::entry())?
+        .with_entry(indexed_matmul::entry())
 }
 
 #[cfg(test)]
@@ -1431,18 +1430,20 @@ mod tests {
             DType::F32
         }
 
-        let r = FusedOpRegistry::new().with_entry(FusedOpEntry {
-            destructive_input: None,
-            id: FusedOps::SOFTMAX_LAST_DIM,
-            name: "SoftmaxLastDim",
-            family: FusedOpFamily::Forward,
-            pattern: SubgraphPattern::Callable(dummy_pattern),
-            decompose: dummy_decompose,
-            backward: BackwardKind::NotDifferentiable,
-            shape_rule: dummy_shape,
-            dtype_rule: dummy_dtype,
-            output_views: None,
-        });
+        let r = FusedOpRegistry::new()
+            .with_entry(FusedOpEntry {
+                destructive_input: None,
+                id: FusedOps::SOFTMAX_LAST_DIM,
+                name: "SoftmaxLastDim",
+                family: FusedOpFamily::Forward,
+                pattern: SubgraphPattern::Callable(dummy_pattern),
+                decompose: dummy_decompose,
+                backward: BackwardKind::NotDifferentiable,
+                shape_rule: dummy_shape,
+                dtype_rule: dummy_dtype,
+                output_views: None,
+            })
+            .unwrap();
 
         assert_eq!(r.len(), 1);
         assert!(!r.is_empty());
@@ -1464,5 +1465,20 @@ mod tests {
         assert_eq!(k1.tag, 1);
         assert!(k1.bits.is_empty());
         assert!(k1.ints.is_empty());
+    }
+
+    /// Registering a name that is already present is a typed `Err`; the first
+    /// registration is the control that the entry itself is accepted.
+    #[test]
+    fn with_entry_declines_a_duplicate_name() {
+        let once = FusedOpRegistry::new()
+            .with_entry(softmax_last_dim::entry())
+            .expect("first registration");
+        let msg = once
+            .with_entry(softmax_last_dim::entry())
+            .map(|_| ())
+            .expect_err("a duplicate name must decline")
+            .to_string();
+        assert!(msg.contains("duplicate entry name"), "{msg}");
     }
 }

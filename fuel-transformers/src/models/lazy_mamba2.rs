@@ -376,7 +376,7 @@ impl Mamba2Weights {
                 &token_embedding,
                 v_padded,
                 d,
-            ),
+            )?,
         };
 
         Ok(Self {

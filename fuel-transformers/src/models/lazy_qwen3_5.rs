@@ -386,7 +386,7 @@ impl Qwen3_5Weights {
                 &token_embedding,
                 cfg.vocab_size,
                 h,
-            )
+            )?
         } else {
             projection(st, "lm_head.weight", cfg.vocab_size, h)?
         };

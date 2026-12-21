@@ -103,6 +103,12 @@ pub enum FdxValidationError {
         hi: i128,
         size_bytes: u64,
     },
+    #[error("shape has {shape_len} axes but strides has {strides_len} ({detail})")]
+    ShapeStridesLengthMismatch {
+        detail: &'static str,
+        shape_len: usize,
+        strides_len: usize,
+    },
 
     // ── V14 realize-time symbol bounds ───────────────────────────────────────
     #[error("extent out of range on axis {axis}: value {value} not in [{min}, {capacity}]")]
@@ -970,7 +976,13 @@ pub fn check_v13_signed_stride_oob(
     size_bytes: u64,
     detail: &'static str,
 ) -> R {
-    debug_assert_eq!(shape.len(), strides.len());
+    if shape.len() != strides.len() {
+        return Err(FdxValidationError::ShapeStridesLengthMismatch {
+            detail,
+            shape_len: shape.len(),
+            strides_len: strides.len(),
+        });
+    }
     let elem = elem_bytes as i128;
     let mut lo_elems: i128 = 0;
     let mut hi_elems: i128 = 0;

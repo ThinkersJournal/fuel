@@ -622,7 +622,7 @@ pub fn tied_lm_head_from_embeddings(
     token_embedding: &Arc<[f32]>,
     vocab_size: usize,
     hidden_size: usize,
-) -> fuel_tensor::lazy::WeightStorage {
+) -> fuel_ir::Result<fuel_tensor::lazy::WeightStorage> {
     // `apply_linear`'s convention is weight shape `[in_features,
     // out_features]` for a `(B, T, in) → (B, T, out)` projection.
     // Token embedding is stored as `[vocab_size, hidden]` i.e.
@@ -634,14 +634,19 @@ pub fn tied_lm_head_from_embeddings(
     // either orientation), we can reuse the embedding bytes ONLY by
     // performing a transpose copy. There's no zero-copy shortcut
     // because the matmul kernel needs contiguous `[in, out]`.
-    debug_assert_eq!(token_embedding.len(), vocab_size * hidden_size);
+    if token_embedding.len() != vocab_size * hidden_size {
+        fuel_ir::bail!(
+            "tied_lm_head_from_embeddings: token embedding has {} values, expected {vocab_size}x{hidden_size}",
+            token_embedding.len()
+        );
+    }
     let mut out = vec![0.0_f32; hidden_size * vocab_size];
     for v in 0..vocab_size {
         for h in 0..hidden_size {
             out[h * vocab_size + v] = token_embedding[v * hidden_size + h];
         }
     }
-    fuel_tensor::lazy::WeightStorage::F32(Arc::from(out))
+    Ok(fuel_tensor::lazy::WeightStorage::F32(Arc::from(out)))
 }
 
 /// Build a complete [`Llama3Model`] from parsed HF config + weights.
@@ -1134,7 +1139,12 @@ mod tests {
                 .map(|i| i as f32)
                 .collect::<Vec<_>>(),
         );
-        let lm = tied_lm_head_from_embeddings(&wte, vocab_size, hidden_size);
+        let lm = tied_lm_head_from_embeddings(&wte, vocab_size, hidden_size).unwrap();
+        let short: Arc<[f32]> = Arc::from(vec![0.0_f32; vocab_size * hidden_size - 1]);
+        let msg = tied_lm_head_from_embeddings(&short, vocab_size, hidden_size)
+            .expect_err("an embedding of an unusable length must decline")
+            .to_string();
+        assert!(msg.contains("token embedding has"), "{msg}");
         let lm_data = match &lm {
             fuel_tensor::lazy::WeightStorage::F32(a) => a.clone(),
             _ => panic!("expected F32"),

@@ -425,7 +425,7 @@ impl MptWeights {
                 &token_embedding,
                 cfg.vocab_size,
                 d,
-            ),
+            )?,
         };
 
         Ok(Self {

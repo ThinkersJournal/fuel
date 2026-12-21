@@ -62,6 +62,8 @@ enum Outcome {
         tail_untouched: usize,
     },
     Panic(String),
+    /// The entry point returned a typed error (the buffers were declined).
+    Declined(String),
 }
 
 // A hand-written `Debug` (not `derive`) so the report below really READS every
@@ -77,6 +79,7 @@ impl std::fmt::Debug for Outcome {
                 "Returned {{ wrote: {wrote:?}, tail_untouched: {tail_untouched:?} }}"
             ),
             Outcome::Panic(s) => write!(f, "Panic({s:?})"),
+            Outcome::Declined(s) => write!(f, "Declined({s:?})"),
         }
     }
 }
@@ -110,7 +113,7 @@ fn run(x_len: usize, w_len: usize, out_len: usize) -> Outcome {
     let prev = std::panic::take_hook();
     std::panic::set_hook(Box::new(|_| {}));
     let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        conv2d_direct(&x, &w, None, &s, &mut out);
+        conv2d_direct(&x, &w, None, &s, &mut out)
     }));
     std::panic::set_hook(prev);
 
@@ -123,7 +126,8 @@ fn run(x_len: usize, w_len: usize, out_len: usize) -> Outcome {
                 .unwrap_or_else(|| "<non-string panic>".to_string());
             Outcome::Panic(msg.lines().next().unwrap_or("").to_string())
         }
-        Ok(()) => Outcome::Returned {
+        Ok(Err(e)) => Outcome::Declined(e.to_string()),
+        Ok(Ok(())) => Outcome::Returned {
             wrote: out.iter().filter(|v| **v != SENTINEL).count(),
             tail_untouched: out.iter().filter(|v| **v == SENTINEL).count(),
         },

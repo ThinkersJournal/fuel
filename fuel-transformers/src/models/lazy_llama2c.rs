@@ -659,7 +659,7 @@ pub fn load_llama2c_bin<R: std::io::Read>(r: &mut R) -> Result<Llama2cModel> {
             &token_embedding,
             vocab_size,
             dim,
-        ),
+        )?,
     };
 
     let weights = LlamaWeights {

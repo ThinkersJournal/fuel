@@ -355,7 +355,7 @@ impl GraniteWeights {
                 &token_embedding,
                 cfg.vocab_size,
                 h,
-            ),
+            )?,
         };
         Ok(Self {
             token_embedding,

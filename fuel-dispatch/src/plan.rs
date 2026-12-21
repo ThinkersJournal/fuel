@@ -935,10 +935,10 @@ pub fn compile_plan(
             if keep.len() < set.len() {
                 let off_keep: Vec<usize> = (0..set.len()).filter(|i| !keep.contains(i)).collect();
                 let mut off = set.clone();
-                off.retain_indices(&off_keep);
+                off.retain_indices(&off_keep)?;
                 off.retain_per_device_frontier(KEEP_PER_DEVICE);
                 off_device_map.insert(id, off);
-                set.retain_indices(&keep);
+                set.retain_indices(&keep)?;
             }
             // PR-B2: retire the fixed top-N. The set is now pruned to
             // the DP-committed single device, so the per-ending-device
@@ -1726,10 +1726,10 @@ fn finalize_node_greedy(
             // Keep the pruned-off candidates (see `ExecutionPlan::off_device`).
             let off_keep: Vec<usize> = (0..set.len()).filter(|i| !keep.contains(i)).collect();
             let mut off = set.clone();
-            off.retain_indices(&off_keep);
+            off.retain_indices(&off_keep)?;
             off.retain_per_device_frontier(KEEP_PER_DEVICE);
             *off_device_out = Some(off);
-            set.retain_indices(&keep);
+            set.retain_indices(&keep)?;
         }
     }
 
@@ -1749,7 +1749,7 @@ fn finalize_node_greedy(
     // would let a dispatch-time selector pick a candidate whose
     // inputs were never copied to its device.
     if from_fallback && set.len() > 1 {
-        set.retain_indices(&[0]);
+        set.retain_indices(&[0])?;
     }
 
     // After retention an empty set is the surfaceable error
@@ -3847,7 +3847,8 @@ mod tests {
         // Force a non-contiguous layout on lhs by setting a custom
         // stride via the graph's layout side-table.
         let strides: StrideVec = smallvec![2isize];
-        g.set_layout(lhs, Layout::new(Shape::from_dims(&[6]), strides, 0));
+        g.set_layout(lhs, Layout::new(Shape::from_dims(&[6]), strides, 0))
+            .unwrap();
         let rhs = g.push(Node {
             op: Op::Const,
             inputs: vec![],

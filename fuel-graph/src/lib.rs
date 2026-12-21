@@ -2057,26 +2057,27 @@ impl Graph {
     /// Record an explicit [`Layout`] for `id`. The Layout's
     /// `shape()` must equal `nodes[id].shape` — otherwise the
     /// graph becomes incoherent (downstream ops were validated
-    /// against `node.shape`). Panics in `debug_assertions` mode
-    /// on mismatch; in release the mismatch is silently kept
-    /// because the alternative would require this method to
-    /// return `Result`, which would break call ergonomics in
-    /// graph-construction code.
+    /// against `node.shape`). Returns an error, leaving the
+    /// side-table unchanged, on a mismatch or an id that is not
+    /// in the graph.
     ///
     /// Set this exactly when an op produces a strided / offset
     /// view over upstream Storage. For the common case
     /// (contiguous kernel output), don't call this at all —
     /// [`Graph::layout`] returns `Layout::contiguous(shape)`
     /// as the implicit fallback.
-    pub fn set_layout(&mut self, id: NodeId, layout: Layout) {
-        assert!(id.0 < self.nodes.len(), "set_layout: id out of bounds");
-        debug_assert_eq!(
-            layout.shape(),
-            &self.nodes[id.0].shape,
-            "set_layout: Layout shape disagrees with Node shape \
-             (Layout sets strides/offset, not the visible shape)",
-        );
+    pub fn set_layout(&mut self, id: NodeId, layout: Layout) -> fuel_ir::Result<()> {
+        let Some(node) = self.nodes.get(id.0) else {
+            fuel_ir::bail!("set_layout: id out of bounds");
+        };
+        if layout.shape() != &node.shape {
+            fuel_ir::bail!(
+                "set_layout: Layout shape disagrees with Node shape \
+                 (Layout sets strides/offset, not the visible shape)"
+            );
+        }
         self.layouts.insert(id, layout);
+        Ok(())
     }
 
     /// Whether `id` has an explicit Layout entry in the side-table
@@ -2434,7 +2435,8 @@ impl Graph {
         {
             let input_layout = self.layout(input_id);
             if let Ok(out_layout) = derive_view_output_layout(&op, &input_layout) {
-                self.set_layout(id, out_layout);
+                self.set_layout(id, out_layout)
+                    .expect("a derived view layout has the node's shape");
             }
         }
         id
@@ -3499,7 +3501,7 @@ impl NodeHandle {
         // slot has a strided layout OR a non-zero composed offset
         // (slot 1+ in any bundle).
         if effective_layout != Layout::contiguous(slot_shape) {
-            graph_w.set_layout(id, effective_layout);
+            graph_w.set_layout(id, effective_layout)?;
         }
         drop(graph_w);
         Ok(NodeHandle {
@@ -4287,18 +4289,17 @@ impl NodeHandle {
         storage: Arc<RwLock<Storage>>,
         shape: impl Into<Shape>,
         dtype: DType,
-    ) -> Self {
+    ) -> Result<Self, fuel_ir::Error> {
         let shape = shape.into();
-        // Sanity-check the slot's dtype matches the declared dtype.
+        // Check the slot's dtype matches the declared dtype.
         // The slot's bytes don't carry a logical shape — that's the
         // node's job — so we don't validate elem_count here.
-        debug_assert_eq!(
-            storage.read().unwrap().dtype(),
-            dtype,
-            "NodeHandle::from_storage: declared dtype {:?} does not match storage dtype {:?}",
-            dtype,
-            storage.read().unwrap().dtype(),
-        );
+        let actual = storage.read().unwrap().dtype();
+        if actual != dtype {
+            fuel_ir::bail!(
+                "NodeHandle::from_storage: declared dtype {dtype:?} does not match storage dtype {actual:?}"
+            );
+        }
         let graph = Arc::new(RwLock::new(Graph::new()));
         let id = {
             let mut g = graph.write().unwrap();
@@ -4311,7 +4312,7 @@ impl NodeHandle {
             g.set_storage(id, storage);
             id
         };
-        Self { graph, id }
+        Ok(Self { graph, id })
     }
 
     /// Build a second `Const` tensor that lives on the same graph as
@@ -4517,15 +4518,14 @@ impl NodeHandle {
         storage: Arc<RwLock<Storage>>,
         shape: impl Into<Shape>,
         dtype: DType,
-    ) -> Self {
+    ) -> Result<Self, fuel_ir::Error> {
         let shape = shape.into();
-        debug_assert_eq!(
-            storage.read().unwrap().dtype(),
-            dtype,
-            "NodeHandle::const_like_from_storage: declared dtype {:?} does not match storage dtype {:?}",
-            dtype,
-            storage.read().unwrap().dtype(),
-        );
+        let actual = storage.read().unwrap().dtype();
+        if actual != dtype {
+            fuel_ir::bail!(
+                "NodeHandle::const_like_from_storage: declared dtype {dtype:?} does not match storage dtype {actual:?}"
+            );
+        }
         let id = {
             let mut g = self.graph.write().unwrap();
             let id = g.push(Node {
@@ -4537,10 +4537,10 @@ impl NodeHandle {
             g.set_storage(id, storage);
             id
         };
-        Self {
+        Ok(Self {
             graph: self.graph.clone(),
             id,
-        }
+        })
     }
 
     /// Append an `Add` node `self + other` to the shared graph and return
@@ -13024,7 +13024,7 @@ mod tests {
             fuel_ir::StrideVec::from_slice(&[1_isize, 3]),
             0,
         );
-        g.set_layout(id, l);
+        g.set_layout(id, l).unwrap();
         assert!(g.has_explicit_layout(id));
         assert_eq!(g.explicit_layout_count(), 1);
         assert_eq!(g.layout(id).stride(), &[1, 3]);
@@ -13042,11 +13042,13 @@ mod tests {
             shape: Shape::from_dims(&[2]),
             dtype: DType::F32,
         });
-        g.set_layout(id, Layout::contiguous(Shape::from_dims(&[2])));
+        g.set_layout(id, Layout::contiguous(Shape::from_dims(&[2])))
+            .unwrap();
         g.set_layout(
             id,
             Layout::new(Shape::from_dims(&[2]), StrideVec::from_slice(&[3_isize]), 1),
-        );
+        )
+        .unwrap();
         assert_eq!(g.layout(id).start_offset(), 1);
         assert_eq!(g.explicit_layout_count(), 1);
     }
@@ -17849,6 +17851,54 @@ mod tests {
         assert!(
             reachable.contains(&nc) && reachable.contains(&h),
             "body nodes must be reachable from Op::Scan via inputs (no effective_roots edit needed)"
+        );
+    }
+
+    /// An explicit layout whose shape disagrees with the node's, or an id past
+    /// the end, is a typed `Err` from `set_layout`; a matching layout is the
+    /// control that the call itself works.
+    #[test]
+    fn set_layout_declines_a_mismatched_shape_and_an_unknown_id() {
+        let mut g = Graph::new();
+        let id = g.push(Node {
+            op: Op::Transpose,
+            inputs: vec![],
+            shape: Shape::from_dims(&[2]),
+            dtype: DType::F32,
+        });
+        g.set_layout(id, Layout::contiguous(Shape::from_dims(&[2])))
+            .expect("control: matching shape");
+        assert!(
+            g.set_layout(id, Layout::contiguous(Shape::from_dims(&[3])))
+                .is_err()
+        );
+        assert!(
+            g.set_layout(NodeId(7), Layout::contiguous(Shape::from_dims(&[2])))
+                .is_err()
+        );
+    }
+
+    /// A declared dtype that differs from the storage's dtype is a typed `Err`
+    /// from both storage-backed constructors.
+    #[test]
+    fn from_storage_declines_a_dtype_that_differs_from_the_storage() {
+        let make = || {
+            let dev = cpu_dev();
+            let b = dev
+                .zeros_impl_dyn(&Shape::from_dims(&[4]), DType::F32)
+                .expect("zeros");
+            Arc::new(RwLock::new(Storage::from_dyn(b)))
+        };
+        let h = NodeHandle::from_storage(make(), Shape::from_dims(&[4]), DType::F32)
+            .expect("control: dtype matches");
+        assert!(
+            h.const_like_from_storage(make(), Shape::from_dims(&[4]), DType::F32)
+                .is_ok()
+        );
+        assert!(NodeHandle::from_storage(make(), Shape::from_dims(&[4]), DType::F64).is_err());
+        assert!(
+            h.const_like_from_storage(make(), Shape::from_dims(&[4]), DType::F64)
+                .is_err()
         );
     }
 }

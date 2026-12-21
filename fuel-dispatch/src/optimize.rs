@@ -1501,7 +1501,8 @@ mod tests {
         let r = f32_node(&mut g, Op::Relu, vec![a]);
         // Make `a`'s effective layout non-contiguous (non-zero start_offset),
         // so the strided-rejecting Relu needs a Contiguize on its input.
-        g.set_layout(a, Layout::contiguous_with_offset(Shape::from_dims(&[4]), 1));
+        g.set_layout(a, Layout::contiguous_with_offset(Shape::from_dims(&[4]), 1))
+            .unwrap();
 
         let _optimized = optimize_graph(&mut g, &[r], &table, &cpu_opts())
             .expect("optimize_graph with a strided input");
