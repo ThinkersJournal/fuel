@@ -610,11 +610,13 @@ impl ConvNextWeights {
         st: &fuel_formats::safetensors::MmapedSafetensors,
         cfg: &ConvNextConfig,
     ) -> fuel_ir::error::Result<Self> {
-        assert_eq!(
-            cfg.dims.len(),
-            cfg.depths.len(),
-            "dims and depths must match length"
-        );
+        if cfg.dims.len() != cfg.depths.len() {
+            fuel_ir::bail!(
+                "ConvNeXt config: dims has {} stages but depths has {}; dims and depths must agree in count",
+                cfg.dims.len(),
+                cfg.depths.len()
+            );
+        }
         let n_stages = cfg.dims.len();
 
         // Stem: Conv2d keeps kernel layout as-is for the reshape-based
@@ -1093,5 +1095,38 @@ mod tests {
         let cfg = ConvNextConfig::v2_atto();
         assert_eq!(cfg.dims, vec![40, 80, 160, 320]);
         assert_eq!(cfg.depths, vec![2, 2, 6, 2]);
+    }
+
+    /// A config whose stage widths and stage depths differ in count is a typed
+    /// `Err` before any tensor is read; a consistent config gets past that check
+    /// (and then declines on the tensor the file does not hold).
+    #[test]
+    fn load_from_mmapped_declines_mismatched_dims_and_depths() {
+        let bytes = 0.0_f32.to_le_bytes().to_vec();
+        let view = safetensors::tensor::TensorView::new(safetensors::Dtype::F32, vec![1], &bytes)
+            .expect("TensorView::new");
+        let mut tensors = std::collections::HashMap::new();
+        tensors.insert("unrelated".to_string(), view);
+        let serialized = safetensors::serialize(&tensors, None).expect("serialize");
+        let tmp = std::env::temp_dir().join(format!(
+            "fuel_convnext_dims_depths_{}.safetensors",
+            std::process::id()
+        ));
+        std::fs::write(&tmp, &serialized).expect("write tmp");
+        let st = unsafe { fuel_formats::safetensors::MmapedSafetensors::new(&tmp) }
+            .expect("MmapedSafetensors::new");
+
+        let good = ConvNextConfig::tiny();
+        let msg = ConvNextWeights::load_from_mmapped(&st, &good)
+            .expect_err("control: the file holds no stem tensor")
+            .to_string();
+        assert!(!msg.contains("dims and depths"), "{msg}");
+        let mut bad = good;
+        bad.depths.pop();
+        let msg = ConvNextWeights::load_from_mmapped(&st, &bad)
+            .expect_err("must decline")
+            .to_string();
+        assert!(msg.contains("dims and depths"), "{msg}");
+        let _ = std::fs::remove_file(&tmp);
     }
 }

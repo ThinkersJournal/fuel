@@ -227,8 +227,19 @@ impl SdUnet {
     ) -> fuel_ir::error::Result<Tensor> {
         let cfg = &self.config;
         let c_in = cfg.in_channels;
-        assert_eq!(latent.len(), c_in * h_lat * w_lat);
-        assert_eq!(text_emb.len(), 1 * 77 * cfg.cross_attention_dim);
+        if latent.len() != c_in * h_lat * w_lat {
+            fuel_ir::bail!(
+                "SD UNet forward: latent has {} values, expected {c_in}x{h_lat}x{w_lat}",
+                latent.len()
+            );
+        }
+        if text_emb.len() != 77 * cfg.cross_attention_dim {
+            fuel_ir::bail!(
+                "SD UNet forward: text encoding has {} values, expected 77x{}",
+                text_emb.len(),
+                cfg.cross_attention_dim
+            );
+        }
 
         // --- timestep embedding ----------------------------------
         let c_first = cfg.block_out_channels[0];
@@ -1105,5 +1116,78 @@ mod tests {
         let emb = sinusoidal_timestep_embedding(100.0, 320);
         assert_eq!(emb.len(), 320);
         assert!(emb.iter().all(|v| v.is_finite()));
+    }
+
+    fn empty() -> Arc<[f32]> {
+        Arc::from(Vec::<f32>::new())
+    }
+
+    fn empty_resnet() -> UResnetWeights {
+        UResnetWeights {
+            n1_g: empty(),
+            n1_b: empty(),
+            c1_w: empty(),
+            c1_b: empty(),
+            te_w: empty(),
+            te_b: empty(),
+            n2_g: empty(),
+            n2_b: empty(),
+            c2_w: empty(),
+            c2_b: empty(),
+            shortcut_w: None,
+            shortcut_b: None,
+        }
+    }
+
+    /// A latent or text encoding of the wrong length is a typed `Err` naming it,
+    /// before any weight is read; correctly sized inputs get past both checks.
+    #[test]
+    fn forward_declines_a_latent_or_text_encoding_of_an_unusable_length() {
+        let config = SdUnetConfig::sd_v1();
+        let weights = SdUnetWeights {
+            time_mlp_1_w: empty(),
+            time_mlp_1_b: empty(),
+            time_mlp_2_w: empty(),
+            time_mlp_2_b: empty(),
+            conv_in_w: empty(),
+            conv_in_b: empty(),
+            down_blocks: Vec::new(),
+            mid_resnet_1: empty_resnet(),
+            mid_attn: SpatialTransformerWeights {
+                norm_g: empty(),
+                norm_b: empty(),
+                proj_in_w: empty(),
+                proj_in_b: empty(),
+                blocks: Vec::new(),
+                proj_out_w: empty(),
+                proj_out_b: empty(),
+            },
+            mid_resnet_2: empty_resnet(),
+            up_blocks: Vec::new(),
+            conv_norm_out_g: empty(),
+            conv_norm_out_b: empty(),
+            conv_out_w: empty(),
+            conv_out_b: empty(),
+        };
+        let unet = SdUnet { config, weights };
+        let (h, w) = (2_usize, 2_usize);
+        let latent = vec![0.0_f32; 4 * h * w];
+        let text = vec![0.0_f32; 77 * 768];
+        // Control: the sizes are right, so whatever the empty weights do next, it
+        // is not a length complaint.
+        if let Err(e) = unet.forward(&latent, 1.0, &text, h, w) {
+            let msg = e.to_string();
+            assert!(!msg.contains("values, expected"), "{msg}");
+        }
+        let err = unet
+            .forward(&latent[..latent.len() - 1], 1.0, &text, h, w)
+            .expect_err("must decline")
+            .to_string();
+        assert!(err.contains("latent has"), "{err}");
+        let err = unet
+            .forward(&latent, 1.0, &text[..text.len() - 1], h, w)
+            .expect_err("must decline")
+            .to_string();
+        assert!(err.contains("text encoding has"), "{err}");
     }
 }

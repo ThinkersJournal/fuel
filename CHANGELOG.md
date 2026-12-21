@@ -3,6 +3,10 @@ This documents the main changes to the `fuel` workspace.
 
 > **0.42.0 is not a `main` version.** It is reserved for a seam-only crates.io release (`fuel-kernel-seam-types` and `fuel-kernel-seam` on `unpopped-vocab` ^0.43.2) cut from the branch `seam-vocab-043`. Versions on `main` go 0.41.x, then 0.43.0 (the vocabulary bump); do not stamp 0.42.0 on `main`.
 
+## 0.102.3 — typed errors in the SD UNet forward and the ConvNeXt loader
+
+- Changed (`fuel-transformers`): `SdUnet::forward` returns a typed error for a latent or text encoding of an unusable length, and the ConvNeXt loader returns one when the config's stage widths and depths differ in count.
+
 ## 0.102.2 — typed errors for unusable lengths in YOLOv8, the SD VAE, the SAM MLP, Segformer and Voxtral
 
 - Changed (`fuel-transformers`): YOLOv8 `forward` and the Stable Diffusion VAE `decode` return a typed error for an input of an unusable length; the SAM mask-decoder MLP and Segformer return a typed error when their weight lists disagree in length with each other or with the config; Voxtral returns a typed error for an audio length whose projector reshape does not divide.
