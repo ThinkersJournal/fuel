@@ -5074,6 +5074,11 @@ fn gemm_parallelism(work: usize) -> gemm::Parallelism {
     }
 }
 
+/// Threads the pool offers a sliced contraction: the most slices worth running at once.
+pub fn matmul_k_split_workers() -> usize {
+    rayon::current_num_threads()
+}
+
 /// Row-major f32 matmul `[batch, m, k] x [batch, k, n]` computed as `k_slices` partial products
 /// over equal slices of the contraction axis, added in ascending slice order.
 ///

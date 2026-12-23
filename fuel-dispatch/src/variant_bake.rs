@@ -436,6 +436,17 @@ fn node_layer1_cost(
             let dtypes = [node.dtype, node.dtype];
             Some(cost_flash_decoding_cuda(&[], &dtypes, &op_params, caps))
         }
+        // The sliced-contraction matmul (row 172 item 4). It is offered only where the planner's
+        // measured rule found it faster than the whole matmul (1.45x to 2.90x on the offered
+        // shapes), so it is priced at half the whole matmul's flops: a fixed ordering that lets
+        // the offered arm win its branch, not a prediction of the speedup.
+        Op::Fused(fid, FusedOpParams::MatMulKSplit { .. }) if *fid == FusedOps::MATMUL_K_SPLIT => {
+            let op_params = matmul_op_params(graph, node)?;
+            let dtypes = [node.dtype, node.dtype, node.dtype];
+            let mut cost = cost_matmul_cpu(&[], &dtypes, &op_params, caps);
+            cost.flops /= 2;
+            Some(cost)
+        }
         // MatMul — the dominant decode-region cost; geometry from shapes.
         Op::MatMul => {
             let op_params = matmul_op_params(graph, node)?;

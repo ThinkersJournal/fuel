@@ -125,6 +125,7 @@ pub mod jit_adopt;
 pub mod jit_carrier;
 #[cfg(feature = "jit")]
 mod jit_ingest;
+mod k_split_pathfinder;
 #[cfg(feature = "jit")]
 pub use jit_ingest::{
     CandidateKernel, FlagReport, IngestOutcome, IngestionConfig, IngestionService,
