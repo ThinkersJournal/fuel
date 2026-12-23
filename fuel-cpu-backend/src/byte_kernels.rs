@@ -15732,4 +15732,130 @@ mod tests {
         // [[1,2],[3,4]] @ [[5,6],[7,8]] = [[19,22],[43,50]]
         assert_eq!(out.as_slice::<f32>().unwrap(), &[19.0, 22.0, 43.0, 50.0]);
     }
+
+    /// Deterministic values in `[-1, 1)` for the sliced-contraction tests.
+    fn k_split_fill(len: usize, seed: u32) -> Vec<f32> {
+        let mut x = seed.wrapping_mul(2_654_435_761).wrapping_add(12_345);
+        (0..len)
+            .map(|_| {
+                x = x.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                (x >> 8) as f32 / (1u32 << 23) as f32 - 1.0
+            })
+            .collect()
+    }
+
+    /// Worst `|got - want|` over the sum of the absolute products behind each element, in
+    /// units of f32 epsilon. The sum of absolute products is what bounds a reordered sum.
+    fn k_split_worst_eps(
+        got: &[f32],
+        want: &[f32],
+        a: &[f32],
+        b: &[f32],
+        dims: (usize, usize, usize, usize),
+    ) -> f64 {
+        let (batch, m, n, k) = dims;
+        let mut worst = 0.0f64;
+        for bi in 0..batch {
+            for i in 0..m {
+                for j in 0..n {
+                    let scale: f64 = (0..k)
+                        .map(|t| {
+                            (a[bi * m * k + i * k + t] as f64 * b[bi * k * n + t * n + j] as f64)
+                                .abs()
+                        })
+                        .sum();
+                    let at = bi * m * n + i * n + j;
+                    let d = (got[at] as f64 - want[at] as f64).abs();
+                    worst = worst.max(d / scale / f32::EPSILON as f64);
+                }
+            }
+        }
+        worst
+    }
+
+    /// Every slice count that divides K lands within a few epsilon (of the sum of absolute
+    /// products) of the unsplit matmul, and a result with one slice left out does not: the
+    /// bound is calibrated against that sabotage, not inherited.
+    #[test]
+    fn matmul_k_split_f32_is_within_a_calibrated_bound_of_the_unsplit_matmul() {
+        let (batch, m, n, k) = (2usize, 3usize, 5usize, 512usize);
+        let a_v = k_split_fill(batch * m * k, 1);
+        let b_v = k_split_fill(batch * k * n, 2);
+        let a = CpuStorageBytes::from_slice(&a_v);
+        let b = CpuStorageBytes::from_slice(&b_v);
+        let mut want = CpuStorageBytes::from_slice(&vec![0.0f32; batch * m * n]);
+        matmul_f32(&a, &b, &mut want, &[batch], &[batch], m, n, k).expect("unsplit matmul");
+        let want_v = want.as_slice::<f32>().unwrap().to_vec();
+        for s in [1usize, 2, 4, 8, 16, 32] {
+            let mut out = CpuStorageBytes::from_slice(&vec![7.0f32; batch * m * n]);
+            matmul_k_split_f32(&a, &b, &mut out, batch, m, n, k, s).expect("split matmul");
+            let worst = k_split_worst_eps(
+                out.as_slice::<f32>().unwrap(),
+                &want_v,
+                &a_v,
+                &b_v,
+                (batch, m, n, k),
+            );
+            assert!(
+                worst <= 8.0,
+                "{s} slices: worst difference {worst} eps of the absolute-product sum"
+            );
+        }
+        // Sabotage: the same split with its last slice left out. The bound must refuse it.
+        let len = k / 4;
+        let mut cut = vec![0.0f32; batch * m * n];
+        for bi in 0..batch {
+            for i in 0..m {
+                for j in 0..n {
+                    cut[bi * m * n + i * n + j] = (0..k - len)
+                        .map(|t| a_v[bi * m * k + i * k + t] * b_v[bi * k * n + t * n + j])
+                        .sum();
+                }
+            }
+        }
+        let worst = k_split_worst_eps(&cut, &want_v, &a_v, &b_v, (batch, m, n, k));
+        assert!(
+            worst > 8.0,
+            "a dropped slice must break the bound, got {worst}"
+        );
+    }
+
+    /// The partials are added slice 0 first. Products `1e8, -1e8, 1` add to `1` in ascending
+    /// order and to `0` in descending order, so only the stated order passes.
+    #[test]
+    fn matmul_k_split_f32_adds_slices_in_ascending_order() {
+        let a = CpuStorageBytes::from_slice(&[1.0f32, 1.0, 1.0]);
+        let b = CpuStorageBytes::from_slice(&[1.0e8f32, -1.0e8, 1.0]);
+        let mut out = CpuStorageBytes::from_slice(&[7.0f32]);
+        matmul_k_split_f32(&a, &b, &mut out, 1, 1, 1, 3, 3).expect("split matmul");
+        assert_eq!(out.as_slice::<f32>().unwrap(), &[1.0f32]);
+        // The retained sabotage sibling: folding the same three partials from the last slice
+        // gives a different number, so this input does tell the two orders apart.
+        let partials = [1.0e8f32, -1.0e8, 1.0];
+        let ascending = (partials[0] + partials[1]) + partials[2];
+        let descending = (partials[2] + partials[1]) + partials[0];
+        assert_eq!(ascending, 1.0);
+        assert_ne!(ascending, descending);
+    }
+
+    /// A slice count that is zero or does not divide K, and a buffer of the wrong size, are
+    /// typed errors that leave the output untouched.
+    #[test]
+    fn matmul_k_split_f32_declines_an_unusable_slice_count_or_length() {
+        let a = CpuStorageBytes::from_slice(&[1.0f32; 6]); // [1, 2, 3]? m=2, k=3
+        let b = CpuStorageBytes::from_slice(&[1.0f32; 3]); // k=3, n=1
+        for s in [0usize, 2, 4] {
+            let mut out = CpuStorageBytes::from_slice(&[7.0f32; 2]);
+            assert!(
+                matmul_k_split_f32(&a, &b, &mut out, 1, 2, 1, 3, s).is_err(),
+                "s={s}"
+            );
+            assert_eq!(out.as_slice::<f32>().unwrap(), &[7.0, 7.0]);
+        }
+        let mut out = CpuStorageBytes::from_slice(&[7.0f32; 2]);
+        matmul_k_split_f32(&a, &b, &mut out, 1, 2, 1, 3, 3).expect("a usable count runs");
+        assert_eq!(out.as_slice::<f32>().unwrap(), &[3.0, 3.0]);
+        let mut short = CpuStorageBytes::from_slice(&[7.0f32; 1]);
+        assert!(matmul_k_split_f32(&a, &b, &mut short, 1, 2, 1, 3, 3).is_err());
+    }
 }
