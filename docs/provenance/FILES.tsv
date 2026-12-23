@@ -982,6 +982,7 @@ fuel-graph/src/registry/indexed_matmul.rs	own		no lineage; 0 of 84 lines verbati
 fuel-graph/src/registry/inplace_affine.rs	own		no lineage; 0 of 130 lines verbatim in candle (0%)
 fuel-graph/src/registry/layer_norm_last_dim.rs	own		no lineage; 1 of 236 lines verbatim in candle (0%)
 fuel-graph/src/registry/layer_norm_last_dim_backward.rs	own		no lineage; 0 of 128 lines verbatim in candle (0%)
+fuel-graph/src/registry/matmul_k_split.rs	own		no lineage; 0 of 283 lines verbatim in candle (0%)
 fuel-graph/src/registry/matmul_top_k.rs	own		no lineage; 2 of 146 lines verbatim in candle (1%)
 fuel-graph/src/registry/nf4_matmul.rs	own		no lineage; 0 of 400 lines verbatim in candle (0%)
 fuel-graph/src/registry/paged_attn.rs	own		no lineage; 0 of 397 lines verbatim in candle (0%)
