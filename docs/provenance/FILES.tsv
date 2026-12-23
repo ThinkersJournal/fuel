@@ -80,7 +80,7 @@ docs/design-notes/2026-11-26-row175-gguf-encoder-embeddings.md	own		no lineage; 
 docs/design-notes/2026-12-04-gap415-cuda-read-decline.md	own		no lineage; 0 of 16 lines verbatim in candle (0%)
 docs/design-notes/2026-12-10-row180-sparse-expert-dispatch.md	own		no lineage; 0 of 44 lines verbatim in candle (0%)
 docs/design-notes/2026-12-13-laguna-borrowed-expert-weights.md	own		no lineage; 0 of 26 lines verbatim in candle (0%)
-docs/design-notes/2026-12-22-row172-item4-plan-level-k-split.md	own		no lineage; 0 of 81 lines verbatim in candle (0%)
+docs/design-notes/2026-12-22-row172-item4-plan-level-k-split.md	own		no lineage; 0 of 117 lines verbatim in candle (0%)
 docs/design/facade-inversion-recipe.md	own		no lineage; 0 of 216 lines verbatim in candle (0%)
 docs/design/gaps-status-conversion-table.md	own		no lineage; 0 of 80 lines verbatim in candle (0%)
 docs/design/gaps-status-vocabulary.md	own		no lineage; 0 of 213 lines verbatim in candle (0%)
@@ -282,6 +282,7 @@ fuel-cpu-backend/LICENSE-MIT	copy		byte-identical packaged copy of the root LICE
 fuel-cpu-backend/README.md	own		no lineage; 0 of 2 lines verbatim in candle (0%)
 fuel-cpu-backend/THIRD-PARTY-NOTICES.md	copy		byte-identical packaged copy of the root THIRD-PARTY-NOTICES.md
 fuel-cpu-backend/examples/half_matvec_speed.rs	own		no lineage; 0 of 27 lines verbatim in candle (0%)
+fuel-cpu-backend/examples/k_split_speed.rs	own		no lineage; 0 of 130 lines verbatim in candle (0%)
 fuel-cpu-backend/src/accelerate.rs	candle	candle-core/src/accelerate.rs	rename/copy 99%; 99% of 98 lines verbatim
 fuel-cpu-backend/src/byte_kernels.rs	own		no lineage; 4 of 7084 lines verbatim in candle (0%)
 fuel-cpu-backend/src/byte_storage.rs	own		no lineage; 1 of 162 lines verbatim in candle (1%)

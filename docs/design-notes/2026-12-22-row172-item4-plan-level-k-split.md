@@ -70,6 +70,42 @@ pm-kernels TASK `resume-row-172-item-4`: a plan-level `k_split` the planner offe
 4. The CPU kernel, contract, probe, ledger, pins.
 5. The `KSplitArm` pathfinder, with the thresholds from step 3.
 
+## Measured (2026-12-23, step 3)
+
+`cargo run --release -p fuel-cpu-backend --example k_split_speed` at `3f450e389` plus the example:
+32 rayon threads, f32, median of 15 runs, 32 slices, whole = `matmul_f32` (`gemm` over Rayon above
+`2^20` work), split = 32 concurrent single-thread `gemm` slices into their own partials, added in
+ascending order (partial allocation included). `max rel` = max `|whole - split| / max(|whole|, 1)`.
+
+| m | n | k | whole ms | split ms | whole / split | max rel |
+|---:|---:|---:|---:|---:|---:|---:|
+| 1 | 64 | 8192 | 0.067 | 0.089 | 0.75 | 9.0e-7 |
+| 1 | 256 | 8192 | 0.271 | 0.106 | 2.55 | 1.2e-6 |
+| 1 | 1024 | 8192 | 1.603 | 0.948 | 1.69 | 9.1e-7 |
+| 4 | 64 | 16384 | 0.257 | 0.089 | 2.90 | 0 |
+| 8 | 128 | 16384 | 0.882 | 0.356 | 2.48 | 0 |
+| 16 | 256 | 8192 | 0.861 | 0.595 | 1.45 | 4.2e-7 |
+| 64 | 64 | 8192 | 0.828 | 0.477 | 1.74 | 5.7e-7 |
+| 256 | 256 | 2048 | 1.684 | 4.366 | 0.39 | 7.9e-7 |
+| 512 | 512 | 512 | 1.238 | 9.954 | 0.12 | 2.3e-6 |
+
+Reading: seven of the nine shapes have `M * N <= 4096`. Six of those seven also have
+`M * N * K >= 2^20`, and all six win (1.45x to 2.90x). The seventh (`1 x 64 x 8192`) has
+`M * N * K` of only about `2^19`, below the size where the whole matmul is itself threaded, and it
+loses (0.75x). Both shapes with `M * N >= 65536` lose (0.39x, 0.12x). The break-even between `M * N = 4096` and `65536` was NOT measured, and only `s = 32`
+was measured.
+
+Limits of this reading: one run on a shared box that other lanes build on (the numbers move with
+load); one dtype; one slice count. So the first rule is conservative and every number in it is one
+of the measured points:
+
+- offer the arm only when `M * N <= 4096`, `M * N * K >= 2^20` and a divisor `s` of `K` exists
+  with `2 <= s <= workers` and `K / s >= 256` (the shortest slice measured);
+- `s` = the largest such divisor.
+
+Widening the rule needs a new measurement at the new point. The cost estimate on the candidate is
+taken from this table, not guessed.
+
 ## Open questions
 
 - Worker count: which runtime knob names the CPU workers the planner may assume? To be read at
