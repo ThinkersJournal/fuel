@@ -5074,6 +5074,112 @@ fn gemm_parallelism(work: usize) -> gemm::Parallelism {
     }
 }
 
+/// Row-major f32 matmul `[batch, m, k] x [batch, k, n]` computed as `k_slices` partial products
+/// over equal slices of the contraction axis, added in ascending slice order.
+///
+/// Each slice is one single-threaded `gemm` into its own partial buffer and the slices run
+/// concurrently, so a product with few output elements and a long contraction axis uses the
+/// whole pool where one `gemm` call cannot. The slice count is chosen by the planner; this
+/// kernel only carries it out. The result is within a few ULP of the unsplit product, not
+/// bit-equal to it, because the additions are grouped by slice.
+///
+/// `k_slices` must be at least 1 and divide `k`; a byte length that does not match the
+/// shapes is also a typed error.
+pub fn matmul_k_split_f32(
+    lhs: &CpuStorageBytes,
+    rhs: &CpuStorageBytes,
+    out: &mut CpuStorageBytes,
+    batch: usize,
+    m: usize,
+    n: usize,
+    k: usize,
+    k_slices: usize,
+) -> Result<()> {
+    use rayon::prelude::*;
+    if k_slices == 0 || !k.is_multiple_of(k_slices) {
+        return Err(Error::Msg(format!(
+            "matmul_k_split_f32: k_slices ({k_slices}) must be at least 1 and divide k ({k})",
+        ))
+        .bt());
+    }
+    let elem = std::mem::size_of::<f32>();
+    let need_lhs = batch
+        .saturating_mul(m)
+        .saturating_mul(k)
+        .saturating_mul(elem);
+    let need_rhs = batch
+        .saturating_mul(k)
+        .saturating_mul(n)
+        .saturating_mul(elem);
+    let need_out = batch
+        .saturating_mul(m)
+        .saturating_mul(n)
+        .saturating_mul(elem);
+    if lhs.len_bytes() != need_lhs || rhs.len_bytes() != need_rhs || out.len_bytes() != need_out {
+        return Err(Error::Msg(format!(
+            "matmul_k_split_f32: byte lengths (lhs={}, rhs={}, out={}) do not match \
+             batch={batch}, m={m}, n={n}, k={k} (f32)",
+            lhs.len_bytes(),
+            rhs.len_bytes(),
+            out.len_bytes(),
+        ))
+        .bt());
+    }
+    let lhs_view: &[f32] = lhs.as_slice()?;
+    let rhs_view: &[f32] = rhs.as_slice()?;
+    let out_view: &mut [f32] = out.as_slice_mut()?;
+    let mn = m * n;
+    if mn == 0 {
+        return Ok(());
+    }
+    let len = k / k_slices;
+    let mut partials = vec![0.0f32; k_slices * mn];
+    for b in 0..batch {
+        let lhs_b = &lhs_view[b * m * k..(b + 1) * m * k];
+        let rhs_b = &rhs_view[b * k * n..(b + 1) * k * n];
+        partials
+            .par_chunks_mut(mn)
+            .enumerate()
+            .for_each(|(i, part)| {
+                // SAFETY: slice `i` reads columns `i*len..(i+1)*len` of each lhs row (row stride
+                // `k`) and rows `i*len..(i+1)*len` of rhs; both are inside the per-batch views
+                // whose lengths were checked above. `part` holds exactly `m * n` elements, is
+                // row-major contiguous, and aliases neither input.
+                unsafe {
+                    gemm::gemm(
+                        m,
+                        n,
+                        len,
+                        part.as_mut_ptr(),
+                        1,
+                        n as isize,
+                        false,
+                        lhs_b[i * len..].as_ptr(),
+                        1,
+                        k as isize,
+                        rhs_b[i * len * n..].as_ptr(),
+                        1,
+                        n as isize,
+                        0.0f32,
+                        1.0f32,
+                        false,
+                        false,
+                        false,
+                        gemm::Parallelism::None,
+                    );
+                }
+            });
+        let dst = &mut out_view[b * mn..(b + 1) * mn];
+        dst.copy_from_slice(&partials[..mn]);
+        for part in partials[mn..].chunks_exact(mn) {
+            for (d, p) in dst.iter_mut().zip(part) {
+                *d += *p;
+            }
+        }
+    }
+    Ok(())
+}
+
 /// Batched row-major matmul for half-float types (bf16/f16) with
 /// f32 accumulation. The kernel widens each input element to f32,
 /// accumulates the inner-product sum in f32, then narrows the

@@ -592,6 +592,8 @@ pub static CPU_SSM_ENTRY_POINTS: &[(&str, KernelRef)] = &[
     ep!("matmul_top_k", "f64", matmul_top_k_f64_cpu_wrapper),
     ep!("matmul_top_k", "bf16", matmul_top_k_bf16_cpu_wrapper),
     ep!("matmul_top_k", "f16", matmul_top_k_f16_cpu_wrapper),
+    // MatMulKSplit (row 172 item 4): key [F32, F32, F32].
+    ep!("matmul_k_split", "f32", matmul_k_split_f32_cpu_wrapper),
     // TopKLastDim (row 172 item 2): key [T, T] (x + the bundle's primary slot).
     ep!("top_k_last_dim", "f32", top_k_last_dim_f32_cpu_wrapper),
     ep!("top_k_last_dim", "f64", top_k_last_dim_f64_cpu_wrapper),
@@ -1557,6 +1559,8 @@ pub static CPU_FUSED_LINEAR_QUANT_ENTRY_POINTS: &[(&str, KernelRef)] = &[
     fep!("matmul_top_k_cpu_f64", matmul_top_k_f64_cpu_wrapper),
     fep!("matmul_top_k_cpu_bf16", matmul_top_k_bf16_cpu_wrapper),
     fep!("matmul_top_k_cpu_f16", matmul_top_k_f16_cpu_wrapper),
+    // MATMUL_K_SPLIT (row 172 item 4): key [F32, F32, F32].
+    fep!("matmul_k_split_cpu", matmul_k_split_f32_cpu_wrapper),
     // TOP_K_LAST_DIM (row 172 item 2): bundle, 1 input + primary slot -> key [T, T]; 4 dtypes.
     fep!("top_k_last_dim_cpu_f32", top_k_last_dim_f32_cpu_wrapper),
     fep!("top_k_last_dim_cpu_f64", top_k_last_dim_f64_cpu_wrapper),

@@ -576,6 +576,10 @@ pub enum OpKind {
     /// last axis; geometry rides in `OpParams::MatMulTopK`. See
     /// `FusedOps::MATMUL_TOP_K`.
     MatMulTopK,
+    /// `a @ b` summed over `k_slices` slices of the contracted axis (ROADMAP row 172 item 4).
+    /// Inputs `[a, b]` (equal batch dims); geometry and the slice count ride in
+    /// `OpParams::MatMulKSplit`. See `FusedOps::MATMUL_K_SPLIT`.
+    MatMulKSplit,
     /// Conv2D with an elementwise epilogue recipe as one node (ROADMAP row 172 item 3);
     /// the recipe rides in `OpParams::Conv2DEpilogue`. See `FusedOps::CONV2D_EPILOGUE`.
     Conv2DEpilogue,
@@ -718,6 +722,7 @@ impl OpKind {
             OpKind::IndexedMatMul => "indexed_matmul",
             OpKind::TopKLastDim => "top_k_last_dim",
             OpKind::MatMulTopK => "matmul_top_k",
+            OpKind::MatMulKSplit => "matmul_k_split",
             OpKind::Conv2DEpilogue => "conv2d_epilogue",
             OpKind::RuntimeFused => "runtime_fused",
             OpKind::NonZeroIndices => "nonzero_indices",

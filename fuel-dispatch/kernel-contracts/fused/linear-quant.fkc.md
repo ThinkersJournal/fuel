@@ -461,6 +461,74 @@ determinism: same_hardware_bitwise
 
 ---
 
+## matmul_k_split  (matmul as ordered partial products over slices of k)
+
+One-line: `a @ b` summed over `k_slices` ascending slices of the contracted axis; f32; contiguous.
+
+`FusedOps::MATMUL_K_SPLIT` (id 31; `fuel-graph/src/registry/matmul_k_split.rs`, ROADMAP row 172 item 4). Inputs `a [.., M, K]`, `b [.., K, N]` (equal batch dims); output `[.., M, N]`. `k_slices` rides in `FusedOpParams::MatMulKSplit { k_slices }` and is chosen by the planner. `decompose` lowers to `Slice`, `MatMul` and `Add` in ascending slice order, which is the reference the kernel is checked against.
+
+```fkc
+kernel: matmul_k_split
+fused_op: MATMUL_K_SPLIT
+blurb: "Matmul as ordered partial products over slices of k; f32; contiguous."
+backend: Cpu
+kernel_source: "portable-cpu"
+entry_point: "fuel_dispatch::dispatch::matmul_k_split_cpu"
+kernel_revision_hash: auto
+
+accept:
+  inputs:
+    - name: a
+      dtypes: [F32]
+      layout: { contiguous: required, strided: rejected, broadcast_stride0: rejected, start_offset: rejected, reverse_strides: rejected }
+      rank: "2.."
+      shape_constraint: "dim[-1]=k"
+    - name: b
+      dtypes: [F32]
+      layout: { contiguous: required, strided: rejected, broadcast_stride0: rejected, start_offset: rejected, reverse_strides: rejected }
+      rank: "2.."
+      shape_constraint: "dim[-2]=k; same_rank=a"
+  op_params:
+    variant: MatMulKSplit                  # FusedOpParams::MatMulKSplit (fused namespace; §3.7)
+    fields:
+      k_slices: { kind: usize, note: ">= 1 and divides K; static" }
+
+return:
+  outputs:
+    - name: out
+      dtype_rule: passthrough(a)
+      shape_rule: from_params(m, n)
+      layout_guarantee: contiguous
+      aliasing: none
+
+caps:
+  awkward_layout_strategy: requires_contiguous
+  fast_paths: []
+  in_place: false
+  alignment_bytes: 64
+  access_granularity_bits: 32
+
+cost:
+  provenance: judge_measured
+  class: gemm_like
+  flops: "2 * batch * m * n * k"
+  bytes_moved: "(batch * m * k + batch * k * n + batch * m * n) * 4"
+  overhead_ns: ~
+  memory: { device_bytes: 0, host_bytes: "k_slices * m * n * 4", disk_bytes: 0 }
+
+precision:
+  bit_stable_on_same_hardware: true
+  max_ulp: ~
+  max_relative: ~
+  max_absolute: ~
+  audited: true
+  notes: "Each slice is accumulated in the gemm's own order, then the slices are added ascending from slice 0. Not bit-equal to the unsplit matmul."
+
+determinism: same_hardware_bitwise
+```
+
+---
+
 ## matmul_top_k  (matmul + top-k epilogue, `TopKLastDim(a @ b)`)
 
 One-line: `TopKLastDim(a @ b)` as one node over float dtypes; equal batch dims; contiguous; bundled `[values ; U32 indices]`.

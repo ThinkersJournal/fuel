@@ -1005,6 +1005,74 @@ determinism: same_hardware_bitwise
 
 ---
 
+## matmul_k_split_f32  (matmul as ordered partial products over slices of k, f32)
+
+`a @ b` as `k_slices` partial products over equal slices of the contracted axis, added in ascending slice order (ROADMAP row 172 item 4; `fuel_cpu_backend::byte_kernels::matmul_k_split_f32`). Inputs `a [batch, m, k]`, `b [batch, k, n]` (equal batch counts, contiguous); output `[batch, m, n]`. Each slice is one single-threaded product and the slices run concurrently. `k_slices` must be at least 1 and divide `k`. Within a few ULP of the unsplit product, not bit-equal to it: the additions are grouped by slice.
+
+```fkc
+kernel: matmul_k_split_f32
+op_kind: MatMulKSplit
+blurb: "Matmul as ordered partial products over slices of k (f32); equal batch dims; contiguous."
+backend: Cpu
+kernel_source: "portable-cpu"
+entry_point: "fuel_cpu_backend::byte_kernels::matmul_k_split_f32"
+kernel_revision_hash: auto
+
+accept:
+  inputs:
+    - name: a
+      dtypes: [F32]
+      layout: { contiguous: required, strided: rejected, broadcast_stride0: rejected, start_offset: rejected, reverse_strides: rejected }
+      rank: "2.."
+      shape_constraint: "dim[-1]=k"
+    - name: b
+      dtypes: [F32]
+      layout: { contiguous: required, strided: rejected, broadcast_stride0: rejected, start_offset: rejected, reverse_strides: rejected }
+      rank: "2.."
+      shape_constraint: "dim[-2]=k; same_rank=a"
+  op_params:
+    variant: MatMulKSplit
+    fields:
+      batch:    { kind: usize, constraint: "== product of a.dims[..-2] == product of b.dims[..-2]" }
+      m:        { kind: usize, constraint: "== a.dim[-2]" }
+      n:        { kind: usize, constraint: "== b.dim[-1]" }
+      k:        { kind: usize, constraint: "== a.dim[-1] == b.dim[-2]" }
+      k_slices: { kind: usize, constraint: ">= 1 and divides k" }
+
+return:
+  outputs:
+    - name: out
+      dtype_rule: passthrough(a)
+      shape_rule: from_params(m, n)
+      layout_guarantee: contiguous
+      aliasing: none
+
+caps:
+  awkward_layout_strategy: requires_contiguous
+  fast_paths:
+    - { when: "all_inputs_contiguous", class: gemm_like }
+  in_place: false
+  alignment_bytes: 64
+  access_granularity_bits: 32
+
+cost:
+  provenance: judge_measured
+  class: gemm_like
+  flops: "2 * batch * m * n * k"
+
+precision:
+  bit_stable_on_same_hardware: true
+  max_ulp: ~
+  max_relative: ~
+  max_absolute: ~
+  audited: true
+  notes: "Each slice is accumulated in the gemm's own order, then the slices are added ascending from slice 0. Deterministic on same hardware whatever the thread count; not bit-equal to the unsplit matmul."
+
+determinism: same_hardware_bitwise
+```
+
+---
+
 ## indexed_qmatmul_f32  (matmul picking a quantized weight per row)
 
 `indexed_matmul_f32` over a stack of Q4_K or Q6_K weights (ROADMAP row 180; `fuel_cpu_backend::byte_kernels::indexed_qmatmul_q4_k_m_f32` and `indexed_qmatmul_q6k_f32`). Reuses `OpParams::QMatMul`: `batch_count` is the stack size and `m` the row count. An id of the stack size or more is an error. The same binding takes a BF16 stack (row 181) under `OpParams::IndexedBf16MatMul`: `w` holds the `[E, n, k]` BF16 elements, run by `indexed_bf16_matmul_f32`.

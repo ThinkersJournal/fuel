@@ -3992,6 +3992,9 @@ pub(crate) fn op_to_op_kind(op: &Op) -> Option<OpKind> {
         Op::Fused(fid, _) if *fid == fuel_graph::registry::FusedOps::MATMUL_TOP_K => {
             Some(OpKind::MatMulTopK)
         }
+        Op::Fused(fid, _) if *fid == fuel_graph::registry::FusedOps::MATMUL_K_SPLIT => {
+            Some(OpKind::MatMulKSplit)
+        }
         Op::Fused(fid, _) if *fid == fuel_graph::registry::FusedOps::RMS_NORM_LAST_DIM => {
             Some(OpKind::RmsNormLastDim)
         }
@@ -4821,6 +4824,50 @@ fn op_to_op_params(
                 n,
                 k,
                 top_k: *top_k,
+            }
+        }
+        // MatMulKSplit (row 172 item 4): a [.., m, k] @ b [.., k, n], equal batch dims, summed
+        // over `k_slices` slices of k.
+        Op::Fused(fid, fp) if *fid == fuel_graph::registry::FusedOps::MATMUL_K_SPLIT => {
+            let fuel_graph::registry::FusedOpParams::MatMulKSplit { k_slices } = fp else {
+                return Err(Error::Msg(format!(
+                    "MatMulKSplit: expected FusedOpParams::MatMulKSplit, got {fp:?}"
+                ))
+                .bt());
+            };
+            if node.inputs.len() != 2 {
+                return Err(Error::Msg(format!(
+                    "MatMulKSplit expects 2 inputs (a, b), got {}",
+                    node.inputs.len()
+                ))
+                .bt());
+            }
+            let a = input_layout(node.inputs[0]);
+            let b = input_layout(node.inputs[1]);
+            let (ad, bd) = (a.shape().dims(), b.shape().dims());
+            if ad.len() < 2 || ad.len() != bd.len() || ad[..ad.len() - 2] != bd[..bd.len() - 2] {
+                return Err(Error::Msg(format!(
+                    "MatMulKSplit: a {ad:?} and b {bd:?} need equal rank >= 2 and equal batch dims"
+                ))
+                .bt());
+            }
+            let r = ad.len();
+            let (m, k) = (ad[r - 2], ad[r - 1]);
+            let (k2, n) = (bd[r - 2], bd[r - 1]);
+            if k != k2 {
+                return Err(Error::Msg(format!(
+                    "MatMulKSplit: contracting dims disagree (a trailing [{m}, {k}], b trailing [{k2}, {n}])"
+                ))
+                .bt());
+            }
+            fuel_graph::registry::matmul_k_split::validate_k_slices(*k_slices, k)
+                .map_err(|e| Error::Msg(e).bt())?;
+            OpParams::MatMulKSplit {
+                batch: ad[..r - 2].iter().product::<usize>().max(1),
+                m,
+                n,
+                k,
+                k_slices: *k_slices,
             }
         }
         // AwqMatmul: (batch, m, n, k) from activations [..., m, k] and the
