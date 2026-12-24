@@ -91,8 +91,13 @@ pub trait GgmlType: Sized + Clone + Send + Sync + bytemuck::Pod {
     fn zeros() -> Self {
         <Self as bytemuck::Zeroable>::zeroed()
     }
+    /// Unchecked: `ys` must hold `xs.len() * Self::BLCK_SIZE` elements and the type must have a
+    /// decoder. [`to_float_checked`] checks both.
     fn to_float(xs: &[Self], ys: &mut [f32]);
+    /// Unchecked: `xs` must hold `ys.len() * Self::BLCK_SIZE` elements and the type must have a
+    /// quantizer. [`from_float_checked`] checks both.
     fn from_float(xs: &[f32], ys: &mut [Self]);
+    /// Unchecked; [`from_float_imatrix_checked`] states and checks what the input must satisfy.
     fn from_float_imatrix(
         _xs: &[f32],
         _ys: &mut [Self],
@@ -142,8 +147,9 @@ pub fn from_float_checked<T: GgmlType>(xs: &[f32], ys: &mut [T]) -> Result<()> {
 }
 
 /// [`GgmlType::from_float_imatrix`] with its input checked: `T` must be one of `Q2K` to `Q6K`,
-/// `xs` must hold exactly `ys.len() * T::BLCK_SIZE` elements, `n_per_row` must be at least
-/// [`QK_K`], and `imatrix_weights` must cover every weight row that is read.
+/// `xs` must hold exactly `ys.len() * T::BLCK_SIZE` elements, `n_per_row` must be a non-zero
+/// multiple of [`QK_K`], and `imatrix_weights` must cover every weight row that is read. Empty
+/// `xs` and `ys` succeed without reading the weights.
 pub fn from_float_imatrix_checked<T: GgmlType>(
     xs: &[f32],
     ys: &mut [T],
@@ -164,10 +170,15 @@ pub fn from_float_imatrix_checked<T: GgmlType>(
         ys.len(),
         xs.len(),
     )?;
-    let rows = n_per_row / QK_K;
-    if rows == 0 {
-        fuel_ir::bail!("from_float_imatrix {dtype:?}: n_per_row {n_per_row} is below {QK_K}");
+    if ys.is_empty() {
+        return Ok(());
     }
+    if n_per_row == 0 || !n_per_row.is_multiple_of(QK_K) {
+        fuel_ir::bail!(
+            "from_float_imatrix {dtype:?}: n_per_row {n_per_row} is not a multiple of {QK_K}"
+        );
+    }
+    let rows = n_per_row / QK_K;
     let needed = rows.min(ys.len()) * QK_K;
     if imatrix_weights.len() < needed {
         fuel_ir::bail!(
@@ -2009,6 +2020,41 @@ mod checked_tests {
         let mut q4 = [BlockQ4_0::zeros(); 8];
         let r = from_float_imatrix_checked(&xs, &mut q4, &[1.0; QK_K], QK_K);
         assert!(message(r).contains("no importance-matrix quantizer"));
+    }
+
+    #[test]
+    fn checked_imatrix_refuses_a_partial_weight_row() {
+        let xs = [0f32; QK_K];
+        let mut ys = [BlockQ4K::zeros(); 1];
+        let r = from_float_imatrix_checked(&xs, &mut ys, &[1.0; 2 * QK_K], 384);
+        assert!(message(r).contains("not a multiple"));
+        from_float_imatrix_checked::<BlockQ4K>(&[], &mut [], &[], 0).unwrap();
+    }
+
+    #[test]
+    fn checked_imatrix_needs_only_the_weight_rows_it_reads() {
+        let weights = [1.0; QK_K];
+        let mut one = [BlockQ4K::zeros(); 1];
+        from_float_imatrix_checked(&[0.5; QK_K], &mut one, &weights, 2 * QK_K).unwrap();
+        let mut two = [BlockQ4K::zeros(); 2];
+        let r = from_float_imatrix_checked(&[0.5; 2 * QK_K], &mut two, &weights, 2 * QK_K);
+        assert!(message(r).contains("importance weights"));
+    }
+
+    #[test]
+    fn checked_from_float_declines_a_decode_only_type() {
+        use crate::tq_mx_types::BlockTq1_0;
+        let mut ys = [BlockTq1_0::zeros(); 1];
+        let xs = [0f32; <BlockTq1_0 as GgmlType>::BLCK_SIZE];
+        assert!(message(from_float_checked(&xs, &mut ys)).contains("no quantizer"));
+    }
+
+    #[test]
+    fn boxed_try_from_float_names_a_length_mismatch() {
+        let mut q = crate::cpu::cpu_zeros(GgmlDType::Q4K, QK_K);
+        assert!(message(q.try_from_float(&[0.0; 32])).contains("do not match"));
+        let r = q.try_from_float_imatrix(&[0.0; 32], &[1.0; QK_K], QK_K);
+        assert!(message(r).contains("do not match"));
     }
 
     #[test]

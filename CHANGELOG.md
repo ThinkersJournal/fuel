@@ -6,6 +6,7 @@ This documents the main changes to the `fuel` workspace.
 ## Unreleased — checked entry points for quantized conversions
 
 - Added (`fuel-quantized`): `to_float_checked`, `from_float_checked`, `from_float_imatrix_checked`, and `QuantizedType::try_from_float` / `try_from_float_imatrix` return an error that names the problem when given input they cannot use. The CPU, CUDA and Metal quantize and dequantize paths use them.
+- Fixed (`fuel-tensor-tools`): requantizing a tensor that is not a whole number of target blocks returns an error.
 
 ## 0.103.1 — additive: the sliced-contraction matmul fused op, a CPU f32 kernel and a planner arm
 
