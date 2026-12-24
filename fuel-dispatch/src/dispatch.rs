@@ -4913,6 +4913,45 @@ cpu_matmul_top_k_wrapper!(
     fuel_cpu_backend::byte_kernels::matmul_top_k_f16
 );
 
+/// MatMulKSplit dispatch wrapper (row 172 item 4). Inputs `a`, `b`; one output `[batch, m, n]`.
+pub(crate) fn matmul_k_split_f32_cpu_wrapper(
+    inputs: &[Arc<RwLock<Storage>>],
+    outputs: &mut [Arc<RwLock<Storage>>],
+    _layouts: &[Layout],
+    params: &OpParams,
+) -> Result<()> {
+    if inputs.len() != 2 || outputs.len() != 1 {
+        return Err(Error::Msg(format!(
+            "matmul_k_split wrapper expects 2 inputs and 1 output, got {} and {}",
+            inputs.len(),
+            outputs.len(),
+        ))
+        .bt());
+    }
+    let OpParams::MatMulKSplit {
+        batch,
+        m,
+        n,
+        k,
+        k_slices,
+    } = params
+    else {
+        return Err(Error::Msg(format!(
+            "matmul_k_split wrapper expects OpParams::MatMulKSplit, got {params:?}",
+        ))
+        .bt());
+    };
+    let lhs_guard = read_storage(&inputs[0])?;
+    let rhs_guard = read_storage(&inputs[1])?;
+    let mut out_guard = write_storage(&outputs[0])?;
+    let lhs_cpu = cpu_input(&lhs_guard)?;
+    let rhs_cpu = cpu_input(&rhs_guard)?;
+    let out_cpu = cpu_output(&mut out_guard)?;
+    fuel_cpu_backend::byte_kernels::matmul_k_split_f32(
+        lhs_cpu, rhs_cpu, out_cpu, *batch, *m, *n, *k, *k_slices,
+    )
+}
+
 cpu_selective_scan_wrapper!(
     selective_scan_f32_cpu_wrapper,
     fuel_cpu_backend::byte_kernels::selective_scan_f32

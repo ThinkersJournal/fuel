@@ -205,6 +205,7 @@ pub(crate) fn lower_op_kind(s: &str, section: &str) -> Result<OpKind, FkcError> 
         "IndexedMatMul" => Some(OpKind::IndexedMatMul),
         "TopKLastDim" => Some(OpKind::TopKLastDim),
         "MatMulTopK" => Some(OpKind::MatMulTopK),
+        "MatMulKSplit" => Some(OpKind::MatMulKSplit),
         "Conv2DEpilogue" => Some(OpKind::Conv2DEpilogue),
         "FlashAttn" => Some(OpKind::FlashAttn),
         "FlashAttnBackwardQ" => Some(OpKind::FlashAttnBackwardQ),
@@ -370,6 +371,7 @@ pub(crate) fn fused_op_id_for_const_name(s: &str) -> Option<FusedOpId> {
         "ROW_SCALED_MATMUL" => FusedOps::ROW_SCALED_MATMUL,
         "TOP_K_LAST_DIM" => FusedOps::TOP_K_LAST_DIM,
         "MATMUL_TOP_K" => FusedOps::MATMUL_TOP_K,
+        "MATMUL_K_SPLIT" => FusedOps::MATMUL_K_SPLIT,
         "CONV2D_EPILOGUE" => FusedOps::CONV2D_EPILOGUE,
         "INDEXED_MATMUL" => FusedOps::INDEXED_MATMUL,
         _ => return None,
@@ -2096,6 +2098,7 @@ return:
             "ROW_SCALED_MATMUL",
             "TOP_K_LAST_DIM",
             "MATMUL_TOP_K",
+            "MATMUL_K_SPLIT",
             "CONV2D_EPILOGUE",
             "INDEXED_MATMUL",
         ]

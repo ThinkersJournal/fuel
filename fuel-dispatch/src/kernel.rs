@@ -805,6 +805,16 @@ pub enum OpParams {
         top_k: usize,
     },
 
+    /// MatMulKSplit execution parameters (row 172 item 4). `a [batch, m, k]`, `b [batch, k, n]`
+    /// (equal batch counts); `k` is a multiple of `k_slices`. The output is `[batch, m, n]`.
+    MatMulKSplit {
+        batch: usize,
+        m: usize,
+        n: usize,
+        k: usize,
+        k_slices: usize,
+    },
+
     /// A **runtime fused op's** live scalar args (the `extract:` values from
     /// `FusedOpParams::Runtime { scalars }`), in the region's pattern
     /// pre-order — the same canonical slot order the synthesized kernel's

@@ -84,6 +84,8 @@ enum Family {
     TopKLastDim,
     /// MatMulTopK (row 172 item 2 step B): 2 inputs, `OpParams::MatMulTopK`, bundled output.
     MatMulTopK,
+    /// MatMulKSplit (row 172 item 4): 2 inputs, `OpParams::MatMulKSplit`, one output.
+    MatMulKSplit,
     /// IndexedMatMul (row 180): 3 inputs (a, ids, w), `OpParams::Matmul`.
     IndexedMatMul,
     QMatMul,
@@ -183,6 +185,11 @@ const TARGETS: &[(FusedOpId, Family, &str)] = &[
         "top_k_last_dim",
     ),
     (FusedOps::MATMUL_TOP_K, Family::MatMulTopK, "matmul_top_k"),
+    (
+        FusedOps::MATMUL_K_SPLIT,
+        Family::MatMulKSplit,
+        "matmul_k_split",
+    ),
     (
         FusedOps::INDEXED_MATMUL,
         Family::IndexedMatMul,
@@ -462,6 +469,36 @@ fn build_probe(family: Family, dtypes: &[DType], seed: u64) -> Option<Probe> {
                 },
                 out_dtype: dt,
                 out_shape: vec![total / esz],
+                out_seed: None,
+            })
+        }
+        Family::MatMulKSplit => {
+            if dtypes.len() != 3 {
+                return None;
+            }
+            let dt = dtypes[0];
+            let (batch, m, n, k, k_slices) = (2usize, 2usize, 3usize, 8usize, 4usize);
+            let lhs = ht(
+                dt,
+                vec![batch * m * k],
+                &fill_deterministic(batch * m * k, seed),
+            )?;
+            let rhs = ht(
+                dt,
+                vec![batch * k * n],
+                &fill_deterministic(batch * k * n, seed ^ 0x1234),
+            )?;
+            Some(Probe {
+                inputs: vec![lhs, rhs],
+                params: OpParams::MatMulKSplit {
+                    batch,
+                    m,
+                    n,
+                    k,
+                    k_slices,
+                },
+                out_dtype: dt,
+                out_shape: vec![batch * m * n],
                 out_seed: None,
             })
         }
@@ -2459,7 +2496,8 @@ mod tests {
         // TopKLastDim sections, +4 PREDICTED; 633 -> 637 is step B's 4 MatMulTopK
         // sections, +4 PREDICTED; 637 -> 645 is the Conv2DEpilogue sections (4 dtypes x no-bias|bias);
         // 645 -> 646 is row 180's one IndexedMatMul section, f32; 646 -> 647 is its
-        // quantized-stack section.)
+        // quantized-stack section; 647 -> 648 is row 172 item 4's one MatMulKSplit section, f32,
+        // +1 PREDICTED before the run.)
         //
         // ⚠️ THIS PIN IS NOW A RATCHET RATHER THAN A PROGRESS MARKER, and it
         // still discriminates: a new registration lands in `nothing` until a
@@ -2497,8 +2535,8 @@ mod tests {
         );
         assert_eq!(
             total - nothing,
-            647,
-            "expected all 647 contract-derived entries backed WITHOUT the fill. This table              is built by `register_into`, which does not apply              `fill_unset_cpu_precision` — so this count IS the post-fill-retirement              number for these entries, and a drop means the backing did not actually              move from the fill to contract + record."
+            648,
+            "expected all 648 contract-derived entries backed WITHOUT the fill. This table              is built by `register_into`, which does not apply              `fill_unset_cpu_precision` — so this count IS the post-fill-retirement              number for these entries, and a drop means the backing did not actually              move from the fill to contract + record."
         );
         assert_eq!(
             neither, nothing,

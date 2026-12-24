@@ -1252,6 +1252,24 @@ pub(crate) fn build_primitive_probe(op: OpKind, dtypes: &[DType], seed: u64) -> 
             })
         }
 
+        // MatMulKSplit (row 172 item 4): 2 inputs, one `[batch, m, n]` output. Four slices of a
+        // contracted axis of 8, so the ascending addition has more than one term to reorder.
+        OpKind::MatMulKSplit => {
+            if dtypes.len() != 3 {
+                return None;
+            }
+            let (batch, m, n, k, k_slices) = (2usize, 2usize, 3usize, 8usize, 4usize);
+            let lhs = ht(dt, vec![batch * m * k], &fill_deterministic(batch * m * k, seed))?;
+            let rhs = ht(dt, vec![batch * k * n], &fill_deterministic(batch * k * n, seed ^ 0x1234))?;
+            Some(Probe {
+                inputs: vec![lhs, rhs],
+                params: OpParams::MatMulKSplit { batch, m, n, k, k_slices },
+                out_dtype: dt,
+                out_shape: vec![batch * m * n],
+                out_seed: None,
+            })
+        }
+
         // TopKLastDim (row 172 item 2): 1 input, bundled [values ; indices] output.
         OpKind::TopKLastDim => {
             if dtypes.len() != 2 {
