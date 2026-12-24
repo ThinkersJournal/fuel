@@ -46,9 +46,9 @@ fn run<T: GgmlType>(label: &str, (m, k, n): (usize, usize, usize)) {
     let x = fill(m * k, 11);
     let blk = T::BLCK_SIZE;
     let mut blocks = vec![T::zeros(); n * k / blk];
-    T::from_float(&w, &mut blocks);
+    fuel_quantized::from_float_checked(&w, &mut blocks).unwrap();
     let mut deq = vec![0f32; n * k];
-    T::to_float(&blocks, &mut deq);
+    fuel_quantized::to_float_checked(&blocks, &mut deq).unwrap();
     let mut got = vec![0f32; m * n];
     for _ in 0..3 {
         matmul((m, k, n), &x, &blocks, &mut got).expect("matmul");

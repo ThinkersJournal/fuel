@@ -47,7 +47,7 @@ fn dropping_a_backend_with_an_open_batch_does_not_crash() {
         .map(|i| ((i as f32 + 1.0) * 0.009).cos() * 0.35)
         .collect();
     let mut w_blocks = vec![BlockQ8_0::zeros(); n * (k / BlockQ8_0::BLCK_SIZE)];
-    BlockQ8_0::from_float(&w, &mut w_blocks);
+    fuel_quantized::from_float_checked(&w, &mut w_blocks).unwrap();
     // SAFETY: a block is a `#[repr(C)]` plain-old-data struct; this reads its bytes.
     let w_bytes: Vec<u8> = unsafe {
         std::slice::from_raw_parts(

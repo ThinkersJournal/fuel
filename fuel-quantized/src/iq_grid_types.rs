@@ -332,7 +332,7 @@ mod tests {
 
     fn one<T: GgmlType>(b: T) -> Vec<f32> {
         let mut y = vec![0f32; QK_K];
-        T::to_float(&[b], &mut y);
+        crate::k_quants::to_float_checked(&[b], &mut y).unwrap();
         y
     }
 

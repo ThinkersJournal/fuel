@@ -146,9 +146,9 @@ fn assert_close(name: &str, got: &[f32], want: &[f64]) {
 fn quantized<T: GgmlType>(stack: usize, n: usize, k: usize) -> (Vec<u8>, Vec<f32>) {
     let source = data(stack * n * k, 11);
     let mut blocks = vec![T::zeros(); source.len() / T::BLCK_SIZE];
-    T::from_float(&source, &mut blocks);
+    fuel_quantized::from_float_checked(&source, &mut blocks).unwrap();
     let mut dense = vec![0.0; source.len()];
-    T::to_float(&blocks, &mut dense);
+    fuel_quantized::to_float_checked(&blocks, &mut dense).unwrap();
     (bytemuck::cast_slice(&blocks).to_vec(), dense)
 }
 

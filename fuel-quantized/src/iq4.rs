@@ -206,7 +206,7 @@ mod tests {
             qs,
         };
         let mut y = [0f32; 32];
-        BlockIq4Nl::to_float(&[blk], &mut y);
+        crate::k_quants::to_float_checked(&[blk], &mut y).unwrap();
         assert_eq!(y[0], -63.5);
         assert_eq!(y[15], 56.5);
         assert_eq!(y[16], 56.5); // high nibble of byte 0 is 15
@@ -227,7 +227,7 @@ mod tests {
         blk.qs[0] = 0x80; // sub-block 0, j=0: lo code 0 (-127), hi code 8 (1)
         blk.qs[16] = 0x0F; // sub-block 1, j=0: lo code 15 (113), hi code 0 (-127)
         let mut y = vec![0f32; QK_K];
-        BlockIq4Xs::to_float(&[blk], &mut y);
+        crate::k_quants::to_float_checked(&[blk], &mut y).unwrap();
         assert_eq!(y[0], 2.0 * -127.0);
         assert_eq!(y[16], 2.0 * 1.0);
         assert_eq!(y[32], -4.0 * 113.0);
@@ -250,17 +250,17 @@ mod tests {
             let amax = x.iter().fold(0f32, |m, v| m.max(v.abs()));
 
             let mut nl = vec![BlockIq4Nl::zeros(); QK_K / QK4_NL];
-            BlockIq4Nl::from_float(&x, &mut nl);
+            crate::k_quants::from_float_checked(&x, &mut nl).unwrap();
             let mut y = vec![0f32; QK_K];
-            BlockIq4Nl::to_float(&nl, &mut y);
+            crate::k_quants::to_float_checked(&nl, &mut y).unwrap();
             let nl_err = x
                 .iter()
                 .zip(&y)
                 .fold(0f32, |m, (a, b)| m.max((a - b).abs()));
 
             let mut xs = vec![BlockIq4Xs::zeros()];
-            BlockIq4Xs::from_float(&x, &mut xs);
-            BlockIq4Xs::to_float(&xs, &mut y);
+            crate::k_quants::from_float_checked(&x, &mut xs).unwrap();
+            crate::k_quants::to_float_checked(&xs, &mut y).unwrap();
             let xs_err = x
                 .iter()
                 .zip(&y)
@@ -278,9 +278,9 @@ mod tests {
     fn all_zero_input_quantizes_to_zero() {
         let x = vec![0f32; QK_K];
         let mut xs = vec![BlockIq4Xs::zeros()];
-        BlockIq4Xs::from_float(&x, &mut xs);
+        crate::k_quants::from_float_checked(&x, &mut xs).unwrap();
         let mut y = vec![1f32; QK_K];
-        BlockIq4Xs::to_float(&xs, &mut y);
+        crate::k_quants::to_float_checked(&xs, &mut y).unwrap();
         assert!(y.iter().all(|v| *v == 0.0));
     }
 
@@ -291,9 +291,9 @@ mod tests {
         let x = wave(QK_K);
         let a: Vec<f32> = wave(QK_K).iter().map(|v| v * 0.5 + 0.1).collect();
         let mut w = vec![BlockIq4Nl::zeros(); QK_K / QK4_NL];
-        BlockIq4Nl::from_float(&x, &mut w);
+        crate::k_quants::from_float_checked(&x, &mut w).unwrap();
         let mut wf = vec![0f32; QK_K];
-        BlockIq4Nl::to_float(&w, &mut wf);
+        crate::k_quants::to_float_checked(&w, &mut wf).unwrap();
         let want: f32 = wf.iter().zip(&a).map(|(p, r)| p * r).sum();
         let mut got = [0f32; 1];
         crate::k_quants::matmul((1, QK_K, 1), &a, &w, &mut got).expect("matmul");

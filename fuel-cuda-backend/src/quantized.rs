@@ -387,7 +387,7 @@ impl QCudaStorage {
         /// `T`, so the blocks are read by value rather than borrowed as a
         /// `&[T]`. Borrowing them in place was undefined behaviour even at a
         /// correct length.
-        fn deq<T: GgmlType>(buffer: &[u8], n: usize, dst: &mut [f32]) {
+        fn deq<T: GgmlType>(buffer: &[u8], n: usize, dst: &mut [f32]) -> Result<()> {
             let size = std::mem::size_of::<T>();
             // At most `n` whole blocks. `blocks_from_bytes_cow` borrows when
             // `buffer` happens to be aligned for `T` and copies into an aligned
@@ -396,7 +396,7 @@ impl QCudaStorage {
             // `chunks_exact(size).take(n)` it replaces did.
             let take = buffer.len().min(n.saturating_mul(size));
             let blocks = fuel_quantized::blocks_from_bytes_cow::<T>(&buffer[..take]);
-            T::to_float(&blocks, dst)
+            Ok(fuel_quantized::to_float_checked(&blocks, dst)?)
         }
 
         self.dtype
@@ -481,7 +481,7 @@ impl QCudaStorage {
             GgmlDType::Nvfp4 => {
                 deq::<fuel_quantized::tq_mx_types::BlockNvfp4>(&buffer, block_len, &mut out)
             }
-        }
+        }?;
 
         self.device
             .storage_from_cpu_storage(&fuel_ir::HostBuffer::F32(out))
@@ -497,8 +497,8 @@ impl QCudaStorage {
         self.dtype.check_quantize()?;
         let mut qcpu = fuel_quantized::cpu_zeros(self.dtype, src.len());
         match imatrix {
-            None => qcpu.from_float(src),
-            Some((iw, n_per_row)) => qcpu.from_float_imatrix(src, iw, n_per_row),
+            None => qcpu.try_from_float(src)?,
+            Some((iw, n_per_row)) => qcpu.try_from_float_imatrix(src, iw, n_per_row)?,
         }
         let data_ptr = qcpu.as_ptr();
         let data_len = qcpu.storage_size_in_bytes();

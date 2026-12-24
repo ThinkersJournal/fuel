@@ -106,6 +106,79 @@ pub trait GgmlType: Sized + Clone + Send + Sync + bytemuck::Pod {
     }
 }
 
+fn check_lengths(
+    op: &str,
+    dtype: GgmlDType,
+    block: usize,
+    blocks: usize,
+    elems: usize,
+) -> Result<()> {
+    if blocks.checked_mul(block) != Some(elems) {
+        fuel_ir::bail!(
+            "{op} {dtype:?}: {blocks} blocks of {block} elements do not match {elems} elements"
+        );
+    }
+    Ok(())
+}
+
+/// [`GgmlType::to_float`] with its input checked: `ys` must hold exactly
+/// `xs.len() * T::BLCK_SIZE` elements, and `T` must have a decoder.
+pub fn to_float_checked<T: GgmlType>(xs: &[T], ys: &mut [f32]) -> Result<()> {
+    if T::DTYPE == GgmlDType::Q8_1 {
+        fuel_ir::bail!("to_float Q8_1: no decoder (GAP-125)");
+    }
+    check_lengths("to_float", T::DTYPE, T::BLCK_SIZE, xs.len(), ys.len())?;
+    T::to_float(xs, ys);
+    Ok(())
+}
+
+/// [`GgmlType::from_float`] with its input checked: `T` must have a quantizer, and `xs` must
+/// hold exactly `ys.len() * T::BLCK_SIZE` elements.
+pub fn from_float_checked<T: GgmlType>(xs: &[f32], ys: &mut [T]) -> Result<()> {
+    T::DTYPE.check_quantize()?;
+    check_lengths("from_float", T::DTYPE, T::BLCK_SIZE, ys.len(), xs.len())?;
+    T::from_float(xs, ys);
+    Ok(())
+}
+
+/// [`GgmlType::from_float_imatrix`] with its input checked: `T` must be one of `Q2K` to `Q6K`,
+/// `xs` must hold exactly `ys.len() * T::BLCK_SIZE` elements, `n_per_row` must be at least
+/// [`QK_K`], and `imatrix_weights` must cover every weight row that is read.
+pub fn from_float_imatrix_checked<T: GgmlType>(
+    xs: &[f32],
+    ys: &mut [T],
+    imatrix_weights: &[f32],
+    n_per_row: usize,
+) -> Result<()> {
+    let dtype = T::DTYPE;
+    if !matches!(
+        dtype,
+        GgmlDType::Q2K | GgmlDType::Q3K | GgmlDType::Q4K | GgmlDType::Q5K | GgmlDType::Q6K
+    ) {
+        fuel_ir::bail!("from_float_imatrix {dtype:?}: no importance-matrix quantizer");
+    }
+    check_lengths(
+        "from_float_imatrix",
+        dtype,
+        T::BLCK_SIZE,
+        ys.len(),
+        xs.len(),
+    )?;
+    let rows = n_per_row / QK_K;
+    if rows == 0 {
+        fuel_ir::bail!("from_float_imatrix {dtype:?}: n_per_row {n_per_row} is below {QK_K}");
+    }
+    let needed = rows.min(ys.len()) * QK_K;
+    if imatrix_weights.len() < needed {
+        fuel_ir::bail!(
+            "from_float_imatrix {dtype:?}: {} importance weights, {needed} needed",
+            imatrix_weights.len()
+        );
+    }
+    T::from_float_imatrix(xs, ys, imatrix_weights, n_per_row);
+    Ok(())
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
 #[repr(C)]
 /// One `BlockQ4_0` quantization block: 32 elements in GGUF's on-disk layout. `#[repr(C)]` and `Pod`, so a block slice is the file's bytes; the fields are crate-private.
@@ -1890,5 +1963,58 @@ mod matmul_tests {
                 "matmul_f16 {g} vs {w}"
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod checked_tests {
+    use super::*;
+
+    fn message<T>(r: Result<T>) -> String {
+        match r {
+            Ok(_) => panic!("expected an error"),
+            Err(e) => e.to_string(),
+        }
+    }
+
+    #[test]
+    fn checked_conversions_accept_matching_lengths() {
+        let xs = [0.5f32; QK_K];
+        let mut ys = [BlockQ4K::zeros(); 1];
+        from_float_checked(&xs, &mut ys).unwrap();
+        from_float_imatrix_checked(&xs, &mut ys, &[1.0; QK_K], QK_K).unwrap();
+        let mut back = [0f32; QK_K];
+        to_float_checked(&ys, &mut back).unwrap();
+    }
+
+    #[test]
+    fn checked_conversions_name_a_length_mismatch() {
+        let mut ys = [BlockQ6K::zeros(); 2];
+        let xs = [0f32; QK_K];
+        assert!(message(from_float_checked(&xs, &mut ys)).contains("do not match"));
+        let r = from_float_imatrix_checked(&xs, &mut ys, &[1.0; QK_K], QK_K);
+        assert!(message(r).contains("do not match"));
+        let mut out = [0f32; QK_K];
+        assert!(message(to_float_checked(&ys, &mut out)).contains("do not match"));
+    }
+
+    #[test]
+    fn checked_imatrix_names_unusable_weights() {
+        let xs = [0f32; QK_K];
+        let mut ys = [BlockQ6K::zeros(); 1];
+        let r = from_float_imatrix_checked(&xs, &mut ys, &[1.0; 16], QK_K);
+        assert!(message(r).contains("importance weights"));
+        let r = from_float_imatrix_checked(&xs, &mut ys, &[1.0; QK_K], 16);
+        assert!(message(r).contains("n_per_row"));
+        let mut q4 = [BlockQ4_0::zeros(); 8];
+        let r = from_float_imatrix_checked(&xs, &mut q4, &[1.0; QK_K], QK_K);
+        assert!(message(r).contains("no importance-matrix quantizer"));
+    }
+
+    #[test]
+    fn checked_conversions_decline_a_missing_codec() {
+        let mut out = [0f32; QK8_1];
+        let r = to_float_checked(&[BlockQ8_1::zeros()], &mut out);
+        assert!(message(r).contains("no decoder"));
     }
 }

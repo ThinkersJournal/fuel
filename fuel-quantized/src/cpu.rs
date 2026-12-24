@@ -36,6 +36,24 @@ pub trait QuantizedType: Send + Sync {
     fn from_float(&mut self, xs: &[f32]);
     #[allow(clippy::wrong_self_convention)]
     fn from_float_imatrix(&mut self, xs: &[f32], imatrix_weights: &[f32], n_per_row: usize);
+    /// [`Self::from_float`] with a typed error for input it cannot use.
+    fn try_from_float(&mut self, xs: &[f32]) -> Result<()> {
+        let _ = xs;
+        fuel_ir::bail!("try_from_float: not implemented for {:?}", self.dtype())
+    }
+    /// [`Self::from_float_imatrix`] with a typed error for input it cannot use.
+    fn try_from_float_imatrix(
+        &mut self,
+        xs: &[f32],
+        imatrix_weights: &[f32],
+        n_per_row: usize,
+    ) -> Result<()> {
+        let _ = (xs, imatrix_weights, n_per_row);
+        fuel_ir::bail!(
+            "try_from_float_imatrix: not implemented for {:?}",
+            self.dtype()
+        )
+    }
     fn size(&self) -> usize;
 }
 
@@ -55,6 +73,17 @@ impl<T: GgmlType + Send + Sync> QuantizedType for Vec<T> {
     fn from_float_imatrix(&mut self, xs: &[f32], imatrix_weights: &[f32], n_per_row: usize) {
         T::from_float_imatrix(xs, self, imatrix_weights, n_per_row)
     }
+    fn try_from_float(&mut self, xs: &[f32]) -> Result<()> {
+        k_quants::from_float_checked(xs, self.as_mut_slice())
+    }
+    fn try_from_float_imatrix(
+        &mut self,
+        xs: &[f32],
+        imatrix_weights: &[f32],
+        n_per_row: usize,
+    ) -> Result<()> {
+        k_quants::from_float_imatrix_checked(xs, self.as_mut_slice(), imatrix_weights, n_per_row)
+    }
     fn dtype(&self) -> GgmlDType {
         T::DTYPE
     }
@@ -67,7 +96,7 @@ impl<T: GgmlType + Send + Sync> QuantizedType for Vec<T> {
         // `debug_assert`s the block multiple).
         T::DTYPE.check_dequant_count("dequantize", elem_count, self.storage_size_in_bytes())?;
         let mut ys = vec![0.0f32; elem_count];
-        T::to_float(self.as_slice(), &mut ys);
+        k_quants::to_float_checked(&self[..elem_count / T::BLCK_SIZE], &mut ys)?;
         Ok(HostBuffer::F32(ys))
     }
     fn storage_size_in_bytes(&self) -> usize {

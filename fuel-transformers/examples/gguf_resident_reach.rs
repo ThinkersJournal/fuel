@@ -309,7 +309,7 @@ mod probe {
             .map(|i| ((i as f32) * 0.021).sin() * 0.7)
             .collect();
         let mut blocks = vec![B::zeros(); n * k / B::BLCK_SIZE];
-        B::from_float(&w_f32, &mut blocks);
+        fuel_quantized::from_float_checked(&w_f32, &mut blocks).unwrap();
         let bytes = fuel_quantized::blocks_as_bytes(&blocks).to_vec();
         let w_u32: Vec<u32> = bytes
             .as_chunks::<4>()
@@ -356,7 +356,7 @@ mod probe {
             .map(|i| ((i as f32) * 0.021).sin() * 0.7)
             .collect();
         let mut blocks = vec![B::zeros(); n * k / B::BLCK_SIZE];
-        B::from_float(&w_f32, &mut blocks);
+        fuel_quantized::from_float_checked(&w_f32, &mut blocks).unwrap();
         let bytes = fuel_quantized::blocks_as_bytes(&blocks).to_vec();
         let w_u32: Vec<u32> = bytes
             .as_chunks::<4>()

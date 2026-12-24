@@ -3,6 +3,10 @@ This documents the main changes to the `fuel` workspace.
 
 > **0.42.0 is not a `main` version.** It is reserved for a seam-only crates.io release (`fuel-kernel-seam-types` and `fuel-kernel-seam` on `unpopped-vocab` ^0.43.2) cut from the branch `seam-vocab-043`. Versions on `main` go 0.41.x, then 0.43.0 (the vocabulary bump); do not stamp 0.42.0 on `main`.
 
+## Unreleased — checked entry points for quantized conversions
+
+- Added (`fuel-quantized`): `to_float_checked`, `from_float_checked`, `from_float_imatrix_checked`, and `QuantizedType::try_from_float` / `try_from_float_imatrix` return an error that names the problem when given input they cannot use. The CPU, CUDA and Metal quantize and dequantize paths use them.
+
 ## 0.103.1 — additive: the sliced-contraction matmul fused op, a CPU f32 kernel and a planner arm
 
 - Additive (`fuel-graph`, `fuel-dispatch`, `fuel-cpu-backend`, `fuel-ir`): a fused sliced-contraction matmul op with a CPU f32 kernel and a planner arm with measured thresholds; the price rule for the op is a fixed ordering.

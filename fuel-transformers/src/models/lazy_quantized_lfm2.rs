@@ -558,7 +558,7 @@ fn quantize_in_out_to_q4_0(
 
     let n_blocks = out_features * in_features / QK4_0;
     let mut blocks: Vec<BlockQ4_0> = vec![BlockQ4_0::zeros(); n_blocks];
-    BlockQ4_0::from_float(&f32_out_in, &mut blocks);
+    fuel_quantized::from_float_checked(&f32_out_in, &mut blocks)?;
 
     let bytes_len = n_blocks * std::mem::size_of::<BlockQ4_0>();
     let byte_slice: &[u8] = fuel_quantized::blocks_as_bytes(&blocks);
