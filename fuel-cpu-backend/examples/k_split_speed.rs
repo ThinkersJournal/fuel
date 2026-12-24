@@ -39,7 +39,10 @@ fn median_ms(mut f: impl FnMut()) -> f64 {
 
 /// The largest divisor of `k` that is at most `cap` (1 when none is larger).
 fn largest_divisor_up_to(k: usize, cap: usize) -> usize {
-    (1..=cap.min(k)).rev().find(|d| k % d == 0).unwrap_or(1)
+    (1..=cap.min(k))
+        .rev()
+        .find(|d| k.is_multiple_of(*d))
+        .unwrap_or(1)
 }
 
 /// `a[m, k] x b[k, n]` as `s` concurrent slices; partials added in ascending slice order.
@@ -114,8 +117,10 @@ fn main() {
         let split_ms = median_ms(|| split(&a, &b, (m, n, k), s, &mut got));
         let want: Vec<f32> = whole_out
             .bytes()
-            .chunks_exact(4)
-            .map(|c| f32::from_le_bytes([c[0], c[1], c[2], c[3]]))
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|c| f32::from_le_bytes(*c))
             .collect();
         let max_rel = want
             .iter()
