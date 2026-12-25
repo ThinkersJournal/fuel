@@ -241,8 +241,11 @@ fn run_kv_context_decode_and_compare(
             "<|im_start|>user\n{}<|im_end|>\n<|im_start|>assistant\n",
             reference_run.prompt
         );
-        let encoding = tokenizer.encode(formatted, true).expect("encode");
-        let prompt_tokens = encoding.get_ids().to_vec();
+        let encoding = tokenizer
+            .encode(formatted, &tokenizers::EncodeOptions::default())
+            .wait()
+            .expect("encode");
+        let prompt_tokens = encoding[0].ids().to_vec();
 
         let max_seq_len = prompt_tokens.len() + DECODE_LEN;
         let mut cache = KvCache::with_capacity(
@@ -448,8 +451,11 @@ fn m1_cuda_speed_harness() {
         fuel_tensor::cuda_backend::new_device(0).expect("fuel_tensor::cuda_backend::new_device(0)");
     let prompt = PROMPTS[0];
     let formatted = format!("<|im_start|>user\n{prompt}<|im_end|>\n<|im_start|>assistant\n");
-    let encoding = tokenizer.encode(formatted, true).expect("encode");
-    let prompt_tokens = encoding.get_ids().to_vec();
+    let encoding = tokenizer
+        .encode(formatted, &tokenizers::EncodeOptions::default())
+        .wait()
+        .expect("encode");
+    let prompt_tokens = encoding[0].ids().to_vec();
     let max_seq_len = prompt_tokens.len() + DECODE_LEN;
 
     // Reports THREE durations rather than two (Sourcery + PM, 2026-10-07):

@@ -20,8 +20,8 @@ extern crate accelerate_src;
 
 use anyhow::{Error as E, Result};
 use clap::Parser;
+use fuel_examples::tokenizer_ext::TokenizerExt;
 use std::io::Write;
-use tokenizers::Tokenizer;
 
 use fuel::lazy_lfm2::{LFM2BlockType, LFM2Config};
 use fuel::lazy_quantized_lfm2::QuantizedLFM2Model;
@@ -272,7 +272,7 @@ fn main() -> anyhow::Result<()> {
         .map_err(|e| E::msg(format!("from_gguf: {e}")))?;
     println!("model built in {:.2}s total", start.elapsed().as_secs_f32());
 
-    let tokenizer = Tokenizer::from_file(&args.tokenizer).map_err(anyhow::Error::msg)?;
+    let tokenizer = tokenizers::from_file(&args.tokenizer).map_err(anyhow::Error::msg)?;
     let mut tos = TokenOutputStream::new(tokenizer);
     let prompt_str = args
         .prompt
@@ -282,9 +282,9 @@ fn main() -> anyhow::Result<()> {
 
     let encoded = tos
         .tokenizer()
-        .encode(prompt_str.as_str(), true)
+        .encode_one(prompt_str.as_str(), true)
         .map_err(anyhow::Error::msg)?;
-    let tokens = encoded.get_ids().to_vec();
+    let tokens = encoded.ids().to_vec();
     if tokens.is_empty() {
         return Err(E::msg("tokenizer produced an empty token sequence"));
     }
@@ -343,12 +343,11 @@ fn main() -> anyhow::Result<()> {
 
     // Decode loop.
     let eos_id = {
-        let vocab = tos.tokenizer().get_vocab(true);
-        vocab
-            .get("</s>")
-            .or_else(|| vocab.get("<|endoftext|>"))
-            .or_else(|| vocab.get("<|im_end|>"))
-            .copied()
+        let tokenizer = tos.tokenizer();
+        tokenizer
+            .token_to_id("</s>")
+            .or_else(|| tokenizer.token_to_id("<|endoftext|>"))
+            .or_else(|| tokenizer.token_to_id("<|im_end|>"))
     };
     let start_post_prompt = std::time::Instant::now();
     let mut sampled = 0;

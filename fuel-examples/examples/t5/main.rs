@@ -2,8 +2,10 @@
 
 #[cfg(feature = "accelerate")]
 extern crate accelerate_src;
+use fuel_examples::tokenizer_ext::TokenizerExt;
 use std::io::Write;
 use std::path::PathBuf;
+use tokenizers::EncodeOptions;
 
 use anyhow::{Error as E, Result};
 use clap::{Parser, ValueEnum};
@@ -249,7 +251,7 @@ impl T5ModelBuilder {
         };
         let config_json = std::fs::read_to_string(config_filename)?;
         let loaded = parse_t5_config(&config_json)?;
-        let tokenizer = Tokenizer::from_file(tokenizer_filename).map_err(E::msg)?;
+        let tokenizer = tokenizers::from_file(tokenizer_filename).map_err(E::msg)?;
         Ok((
             Self {
                 loaded,
@@ -291,17 +293,13 @@ fn main() -> Result<()> {
     let _ = args.cpu;
     let _ = args.disable_cache;
 
-    let (builder, mut tokenizer) = T5ModelBuilder::load(&args)?;
-    let tokenizer = tokenizer
-        .with_padding(None)
-        .with_truncation(None)
-        .map_err(E::msg)?;
+    let (builder, tokenizer) = T5ModelBuilder::load(&args)?;
     match args.prompt.clone() {
         Some(prompt) => {
             let tokens: Vec<u32> = tokenizer
-                .encode(prompt, true)
+                .encode_unpadded(prompt)
                 .map_err(E::msg)?
-                .get_ids()
+                .ids()
                 .to_vec();
             if !args.decode {
                 let model = builder.build()?;
@@ -324,9 +322,14 @@ fn main() -> Result<()> {
                     print!("{decoder_prompt}");
                     output_token_ids.extend(
                         tokenizer
-                            .encode(decoder_prompt.to_string(), false)
+                            .encode_with(
+                                decoder_prompt.to_string(),
+                                &EncodeOptions::no_specials()
+                                    .without_padding()
+                                    .without_truncation(),
+                            )
                             .map_err(E::msg)?
-                            .get_ids()
+                            .ids()
                             .to_vec(),
                     );
                 }
@@ -406,9 +409,9 @@ fn main() -> Result<()> {
             let mut all_embeddings: Vec<Vec<f32>> = Vec::with_capacity(n_sentences);
             for sentence in sentences {
                 let tokens: Vec<u32> = tokenizer
-                    .encode(sentence, true)
+                    .encode_unpadded(sentence)
                     .map_err(E::msg)?
-                    .get_ids()
+                    .ids()
                     .to_vec();
                 let embeddings = model
                     .forward_encoder(&tokens)

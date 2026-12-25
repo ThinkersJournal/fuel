@@ -6,6 +6,7 @@ extern crate accelerate_src;
 
 use anyhow::{Error as E, Result, bail};
 use clap::Parser;
+use fuel_examples::tokenizer_ext::TokenizerExt;
 use std::io::Write;
 use std::path::Path;
 use std::time::Instant;
@@ -101,8 +102,6 @@ struct Args {
 }
 
 fn main() -> Result<()> {
-    use tokenizers::Tokenizer;
-
     let args = Args::parse();
     init_tracing(args.tracing);
     let _ = fuel_examples::device(args.cpu)?;
@@ -147,13 +146,13 @@ fn main() -> Result<()> {
         weights,
     };
 
-    let tokenizer = Tokenizer::from_file(tokenizer_filename).map_err(E::msg)?;
+    let tokenizer = tokenizers::from_file(tokenizer_filename).map_err(E::msg)?;
     let user_prompt = args.prompt.as_ref().map_or(DEFAULT_PROMPT, |p| p.as_str());
     let chat_prompt = build_chat_prompt(user_prompt);
     let mut tokens = tokenizer
-        .encode(chat_prompt, true)
+        .encode_one(chat_prompt, true)
         .map_err(E::msg)?
-        .get_ids()
+        .ids()
         .to_vec();
 
     println!("Starting the inference loop:");
@@ -192,7 +191,7 @@ fn main() -> Result<()> {
         if next_token == eos_token_id {
             break;
         }
-        let tok = tokenizer.decode(&[next_token], true).map_err(E::msg)?;
+        let tok = tokenizer.decode_ids(&[next_token], true).map_err(E::msg)?;
         print!("{tok}");
         std::io::stdout().flush()?;
     }

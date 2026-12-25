@@ -5,6 +5,7 @@
 // attention masks, which lazy BERT doesn't expose. The single-prompt
 // path is preserved end-to-end.
 
+use fuel_examples::tokenizer_ext::TokenizerExt;
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -14,7 +15,6 @@ use fuel::Shape;
 use fuel::lazy::{Tensor, load_tensor_as_f32, load_transposed_matrix};
 use fuel::lazy_bert::{BertConfig, BertModel, BertWeights};
 use fuel_hub::{Repo, RepoType, api::sync::Api};
-use tokenizers::Tokenizer;
 
 #[derive(Parser, Debug)]
 #[command(author, version, about, long_about = None)]
@@ -154,7 +154,7 @@ fn main() -> Result<()> {
     let config_str = std::fs::read_to_string(config_filename)?;
     let config: BertConfig =
         BertConfig::from_hf_json_str(&config_str).map_err(|e| anyhow!("{e}"))?;
-    let tokenizer = Tokenizer::from_file(tokenizer_filename).map_err(E::msg)?;
+    let tokenizer = tokenizers::from_file(tokenizer_filename).map_err(E::msg)?;
     let _device = fuel_examples::device(args.cpu)?;
 
     let st = unsafe { fuel::safetensors::MmapedSafetensors::multi(&[weights_filename]) }
@@ -166,8 +166,10 @@ fn main() -> Result<()> {
     let prompt = args
         .prompt
         .unwrap_or_else(|| "The cat sits outside, listening for the postman.".to_string());
-    let encoded = tokenizer.encode(prompt.as_str(), true).map_err(E::msg)?;
-    let tokens: Vec<u32> = encoded.get_ids().to_vec();
+    let encoded = tokenizer
+        .encode_one(prompt.as_str(), true)
+        .map_err(E::msg)?;
+    let tokens: Vec<u32> = encoded.ids().to_vec();
 
     // Encoder forward → MLM logits → log(1 + relu(logits)) → max over seq.
     let hidden = model.forward(&tokens).map_err(|e| anyhow!("{e}"))?;
@@ -184,7 +186,7 @@ fn main() -> Result<()> {
     let top_k = 20.min(idxs.len());
     let top: Vec<u32> = idxs[..top_k].iter().map(|&i| i as u32).collect();
     let decoded = tokenizer
-        .decode(top.as_slice(), true)
+        .decode_ids(top.as_slice(), true)
         .unwrap_or_else(|_| "<decode failed>".into());
     println!("top {top_k} SPLADE terms for: {prompt}");
     println!("  {decoded}");

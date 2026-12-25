@@ -5,6 +5,7 @@ extern crate accelerate_src;
 
 use anyhow::Error as E;
 use clap::{Parser, ValueEnum};
+use fuel_examples::tokenizer_ext::TokenizerExt;
 use std::io::Write;
 use tokenizers::Tokenizer;
 
@@ -114,7 +115,7 @@ impl Args {
                 api.get("tokenizer.json")?
             }
         };
-        Tokenizer::from_file(tokenizer_path).map_err(anyhow::Error::msg)
+        tokenizers::from_file(tokenizer_path).map_err(anyhow::Error::msg)
     }
 
     fn model(&self) -> anyhow::Result<std::path::PathBuf> {
@@ -409,9 +410,9 @@ fn main() -> anyhow::Result<()> {
     print!("{}", prompt_str);
     let tokens = tos
         .tokenizer()
-        .encode(prompt_str, true)
+        .encode_one(prompt_str, true)
         .map_err(anyhow::Error::msg)?;
-    let tokens = tokens.get_ids().to_vec();
+    let tokens = tokens.ids().to_vec();
     let to_sample = args.sample_len.saturating_sub(1);
     let mut all_tokens = vec![];
     let mut logits_processor = {
@@ -447,11 +448,7 @@ fn main() -> anyhow::Result<()> {
         print!("{t}");
         std::io::stdout().flush()?;
     }
-    let eos_token = *tos
-        .tokenizer()
-        .get_vocab(true)
-        .get("<|endoftext|>")
-        .unwrap();
+    let eos_token = tos.tokenizer().token_to_id("<|endoftext|>").unwrap();
     let start_post_prompt = std::time::Instant::now();
     let mut sampled = 0;
     for index in 0..to_sample {

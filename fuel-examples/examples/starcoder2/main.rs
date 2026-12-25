@@ -5,6 +5,7 @@ extern crate accelerate_src;
 
 use anyhow::{Error as E, Result};
 use clap::Parser;
+use fuel_examples::tokenizer_ext::TokenizerExt;
 use std::io::Write;
 use std::sync::Arc;
 
@@ -13,7 +14,6 @@ use fuel::lazy_starcoder2::{
     StarCoder2Config, StarCoder2LayerWeights, StarCoder2Model, StarCoder2Weights,
 };
 use fuel_hub::{Repo, RepoType, api::sync::Api};
-use tokenizers::Tokenizer;
 
 #[derive(Parser, Debug)]
 #[command(author, version, about, long_about = None)]
@@ -131,7 +131,7 @@ fn main() -> Result<()> {
             .collect::<Vec<_>>(),
         None => vec![repo.get("model.safetensors")?],
     };
-    let tokenizer = Tokenizer::from_file(tokenizer_file).map_err(E::msg)?;
+    let tokenizer = tokenizers::from_file(tokenizer_file).map_err(E::msg)?;
 
     let config_json = std::fs::read_to_string(&config_file)?;
     let cfg = starcoder2_config_from_hf_json_str(&config_json)?;
@@ -151,9 +151,9 @@ fn main() -> Result<()> {
     std::io::stdout().flush()?;
     let mut tokens = tok_stream
         .tokenizer()
-        .encode(args.prompt.clone(), true)
+        .encode_one(args.prompt.clone(), true)
         .map_err(E::msg)?
-        .get_ids()
+        .ids()
         .to_vec();
 
     let mut generated_tokens: usize = 0;

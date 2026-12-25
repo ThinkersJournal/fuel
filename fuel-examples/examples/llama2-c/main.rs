@@ -5,6 +5,7 @@
 extern crate accelerate_src;
 
 use clap::{Parser, Subcommand};
+use fuel_examples::tokenizer_ext::TokenizerExt;
 
 use anyhow::{Error as E, Result};
 use fuel::lazy_llama2c::{Llama2cModel, load_llama2c_bin_path};
@@ -117,7 +118,7 @@ impl Args {
                 api.get("tokenizer.json")?
             }
         };
-        Tokenizer::from_file(tokenizer_path).map_err(E::msg)
+        tokenizers::from_file(tokenizer_path).map_err(E::msg)
     }
 }
 
@@ -191,9 +192,9 @@ fn run_inference(args: &InferenceCmd, common_args: &Args) -> Result<()> {
 
     print!("{}", args.prompt);
     let mut tokens = tokenizer
-        .encode(args.prompt.clone(), true)
+        .encode_one(args.prompt.clone(), true)
         .map_err(E::msg)?
-        .get_ids()
+        .ids()
         .to_vec();
     let mut tokenizer = fuel_examples::token_output_stream::TokenOutputStream::new(tokenizer);
     if tokens.is_empty() {

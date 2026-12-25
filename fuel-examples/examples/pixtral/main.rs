@@ -5,6 +5,7 @@ extern crate accelerate_src;
 
 use anyhow::{Error as E, Result};
 use clap::Parser;
+use fuel_examples::tokenizer_ext::TokenizerExt;
 use std::io::Write;
 use std::sync::Arc;
 
@@ -16,7 +17,6 @@ use fuel::lazy_pixtral::{
 };
 use fuel::{Device, Shape};
 use fuel_hub::{Repo, RepoType, api::sync::Api};
-use tokenizers::Tokenizer;
 
 #[derive(Parser, Debug)]
 #[command(author, version, about, long_about = None)]
@@ -242,7 +242,7 @@ fn main() -> Result<()> {
         return Ok(());
     }
 
-    let tokenizer = Tokenizer::from_file(tokenizer_filename).map_err(E::msg)?;
+    let tokenizer = tokenizers::from_file(tokenizer_filename).map_err(E::msg)?;
     let start = std::time::Instant::now();
     let weights = PixtralWeights::load_from_mmapped(&st, &config)
         .map_err(|e| E::msg(format!("load weights: {e}")))?;
@@ -261,9 +261,9 @@ fn main() -> Result<()> {
     print!("{}", args.prompt);
     std::io::stdout().flush()?;
     let mut tokens = tokenizer
-        .encode(args.prompt.clone(), true)
+        .encode_one(args.prompt.clone(), true)
         .map_err(E::msg)?
-        .get_ids()
+        .ids()
         .to_vec();
 
     let eos_token_id = tokenizer.token_to_id("</s>");
@@ -295,7 +295,7 @@ fn main() -> Result<()> {
         if Some(next_token) == eos_token_id {
             break;
         }
-        let tok = tokenizer.decode(&[next_token], true).map_err(E::msg)?;
+        let tok = tokenizer.decode_ids(&[next_token], true).map_err(E::msg)?;
         print!("{tok}");
         std::io::stdout().flush()?;
     }

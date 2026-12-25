@@ -5,12 +5,12 @@ extern crate accelerate_src;
 
 use anyhow::{Error as E, Result};
 use clap::Parser;
+use fuel_examples::tokenizer_ext::TokenizerExt;
 use std::io::Write;
 
 use fuel::lazy_smollm3::{SmolLm3Config, SmolLm3Model, SmolLm3Weights};
 use fuel_hub::{Repo, RepoType, api::sync::Api};
 use fuel_model_llama::{LlamaConfig, LlamaWeights};
-use tokenizers::Tokenizer;
 
 const DEFAULT_PROMPT: &str = "Write a Rust function to calculate the factorial of a given number.";
 
@@ -112,7 +112,7 @@ fn main() -> Result<()> {
         None => fuel_examples::hub_load_safetensors(&repo, "model.safetensors.index.json")?,
     };
 
-    let tokenizer = Tokenizer::from_file(tokenizer_filename).map_err(E::msg)?;
+    let tokenizer = tokenizers::from_file(tokenizer_filename).map_err(E::msg)?;
 
     let config_file = repo.get("config.json")?;
     let config_json = std::fs::read_to_string(&config_file)?;
@@ -159,9 +159,9 @@ fn main() -> Result<()> {
     std::io::stdout().flush()?;
     let mut tokens = tok_stream
         .tokenizer()
-        .encode(prompt.clone(), true)
+        .encode_one(prompt.clone(), true)
         .map_err(E::msg)?
-        .get_ids()
+        .ids()
         .to_vec();
 
     let mut generated_tokens: usize = 0;

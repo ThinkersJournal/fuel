@@ -1072,7 +1072,7 @@ pub struct BertTokenizer {
 impl BertTokenizer {
     /// Load a tokenizer from a `tokenizer.json` on disk.
     pub fn from_file<P: AsRef<std::path::Path>>(path: P) -> fuel_ir::error::Result<Self> {
-        let inner = tokenizers::Tokenizer::from_file(path)
+        let inner = tokenizers::from_file(path)
             .map_err(|e| fuel_ir::error::Error::Msg(format!("bert tokenizer: {e}")))?;
         let cls_id = inner.token_to_id("[CLS]");
         let sep_id = inner.token_to_id("[SEP]");
@@ -1102,16 +1102,23 @@ impl BertTokenizer {
     pub fn encode(&self, text: &str, add_special_tokens: bool) -> fuel_ir::error::Result<Vec<u32>> {
         let encoding = self
             .inner
-            .encode(text, add_special_tokens)
+            .encode(
+                text,
+                &tokenizers::EncodeOptions::default().with_add_special_tokens(add_special_tokens),
+            )
+            .wait()
             .map_err(|e| fuel_ir::error::Error::Msg(format!("bert tokenize: {e}")))?;
-        Ok(encoding.get_ids().to_vec())
+        Ok(encoding.iter().flat_map(|e| e.ids()).copied().collect())
     }
 
     /// Decode IDs back to a string (rarely needed for an encoder but
     /// useful for round-trip debugging).
     pub fn decode(&self, ids: &[u32], skip_special_tokens: bool) -> fuel_ir::error::Result<String> {
         self.inner
-            .decode(ids, skip_special_tokens)
+            .decode(
+                ids,
+                &tokenizers::DecodeOptions::default().with_skip_special_tokens(skip_special_tokens),
+            )
             .map_err(|e| fuel_ir::error::Error::Msg(format!("bert decode: {e}")))
     }
 

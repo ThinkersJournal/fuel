@@ -7,8 +7,10 @@ use anyhow::{Error as E, Result};
 use clap::Parser;
 use fuel::lazy_mistral::MistralConfig;
 use fuel::lazy_nvembed_v2::{NvEmbedV2Config, NvEmbedV2Model, NvEmbedV2Weights};
+use fuel_examples::tokenizer_ext::TokenizerExt;
+use fuel_examples::tokenizer_ext::attention_mask;
 use fuel_hub::{Repo, RepoType, api::sync::Api};
-use tokenizers::{PaddingDirection, PaddingParams, Tokenizer, TruncationParams};
+use tokenizers::{EncodeOptions, Tokenizer, TruncationParams};
 
 #[derive(Parser, Debug)]
 #[command(author, version, about, long_about = None)]
@@ -68,18 +70,7 @@ fn build_model_and_tokenizer(args: &Args) -> Result<(NvEmbedV2Model, Tokenizer)>
 
     let _device = fuel_examples::device(args.cpu)?;
 
-    let mut tokenizer = Tokenizer::from_file(tokenizer_file).map_err(E::msg)?;
-    let _ = tokenizer
-        .with_padding(Some(PaddingParams {
-            direction: PaddingDirection::Right,
-            pad_id: 2,
-            pad_token: "</s>".to_string(),
-            ..Default::default()
-        }))
-        .with_truncation(Some(TruncationParams {
-            max_length: 32_768,
-            ..Default::default()
-        }));
+    let tokenizer = tokenizers::from_file(tokenizer_file).map_err(E::msg)?;
 
     // Build NvEmbedV2Config — either from explicit config.json, fetched
     // config.json on the hub, or the preset.
@@ -128,10 +119,12 @@ fn encode(
     examples: Vec<String>,
     instruction: &str,
 ) -> Result<Vec<Vec<f32>>> {
-    let eos_token = tokenizer
-        .get_padding()
-        .map(|p| p.pad_token.clone())
-        .unwrap_or_default();
+    let eos_token = "</s>";
+    let mut truncation = TruncationParams::default();
+    truncation.max_length = 32_768;
+    let options = EncodeOptions::no_specials()
+        .without_padding()
+        .with_truncation(truncation);
     let bos = "<s>".to_string();
     let input_texts: Vec<String> = examples
         .iter()
@@ -142,17 +135,19 @@ fn encode(
     let instruction_lens = if instruction.is_empty() {
         0
     } else {
-        let encoded_instruction = tokenizer.encode(instruction, false).map_err(E::msg)?;
-        encoded_instruction.get_tokens().len()
+        let encoded_instruction = tokenizer
+            .encode_with(instruction, &options)
+            .map_err(E::msg)?;
+        encoded_instruction.len()
     };
 
     let mut out: Vec<Vec<f32>> = Vec::with_capacity(input_texts.len());
     for text in input_texts {
-        let encoding = tokenizer.encode(text, false).map_err(E::msg)?;
-        let tokens: Vec<u32> = encoding.get_ids().to_vec();
+        let encoding = tokenizer.encode_with(text, &options).map_err(E::msg)?;
+        let tokens: Vec<u32> = encoding.ids().to_vec();
         // Build the attention mask, then zero out the leading
         // `instruction_lens` slots (pool-mask approximation).
-        let mut mask: Vec<u32> = encoding.get_attention_mask().to_vec();
+        let mut mask: Vec<u32> = attention_mask(&encoding);
         let zero_through = instruction_lens.min(mask.len());
         for m in mask.iter_mut().take(zero_through) {
             *m = 0;
@@ -160,7 +155,7 @@ fn encode(
         // Defensive: if instruction zeroed everything, skip masking
         // so the lazy forward's "sum mask > 0" assertion stays happy.
         if mask.iter().all(|&m| m == 0) {
-            mask = encoding.get_attention_mask().to_vec();
+            mask = attention_mask(&encoding);
         }
         let emb = model
             .forward(&tokens, &mask)

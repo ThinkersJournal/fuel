@@ -662,7 +662,7 @@ impl SdTextTokenizer {
         path: P,
         cfg: &ClipTextConfig,
     ) -> fuel_ir::error::Result<Self> {
-        let inner = tokenizers::Tokenizer::from_file(path)
+        let inner = tokenizers::from_file(path)
             .map_err(|e| fuel_ir::error::Error::Msg(format!("clip tokenizer: {e}")))?;
         Ok(Self {
             inner,
@@ -707,9 +707,13 @@ impl SdTextTokenizer {
     pub fn encode_padded(&self, text: &str) -> fuel_ir::error::Result<Vec<u32>> {
         let encoding = self
             .inner
-            .encode(text, true)
+            .encode(
+                text,
+                &tokenizers::EncodeOptions::default().with_add_special_tokens(true),
+            )
+            .wait()
             .map_err(|e| fuel_ir::error::Error::Msg(format!("clip encode: {e}")))?;
-        let mut ids: Vec<u32> = encoding.get_ids().to_vec();
+        let mut ids: Vec<u32> = encoding.iter().flat_map(|e| e.ids()).copied().collect();
         if ids.len() >= self.max_len {
             ids.truncate(self.max_len - 1);
             ids.push(self.eos_id);

@@ -5,6 +5,7 @@ extern crate accelerate_src;
 
 use anyhow::{Error as E, Result};
 use clap::Parser;
+use fuel_examples::tokenizer_ext::attention_mask;
 use std::sync::Arc;
 
 use fuel::lazy::{load_tensor_as_f32, load_transposed_matrix_preserve_dtype};
@@ -12,7 +13,7 @@ use fuel::lazy_nomic_bert::{
     NomicBertActivation, NomicBertConfig, NomicBertLayerWeights, NomicBertModel, NomicBertWeights,
 };
 use fuel_hub::{Repo, RepoType, api::sync::Api};
-use tokenizers::{PaddingParams, Tokenizer};
+use tokenizers::EncodeOptions;
 
 #[derive(Parser, Debug)]
 #[command(author, version, about, long_about = None)]
@@ -267,7 +268,7 @@ fn main() -> Result<()> {
 
     let config_json = std::fs::read_to_string(&config_filename)?;
     let config: NomicBertConfig = nomic_bert_config_from_hf_json_str(&config_json)?;
-    let mut tokenizer = Tokenizer::from_file(tokenizer_filename).map_err(E::msg)?;
+    let tokenizer = tokenizers::from_file(tokenizer_filename).map_err(E::msg)?;
 
     let st = unsafe { fuel::safetensors::MmapedSafetensors::multi(&[weights_filename]) }
         .map_err(|e| E::msg(format!("mmap safetensors: {e}")))?;
@@ -306,22 +307,16 @@ fn main() -> Result<()> {
     // Configure padding for batch processing — we still pad to share a
     // common attention-mask shape, but the lazy forward runs each sample
     // individually so we only need padding-derived attention masks.
-    if let Some(pp) = tokenizer.get_padding_mut() {
-        pp.strategy = tokenizers::PaddingStrategy::BatchLongest;
-    } else {
-        let pp = PaddingParams {
-            strategy: tokenizers::PaddingStrategy::BatchLongest,
-            ..Default::default()
-        };
-        tokenizer.with_padding(Some(pp));
-    }
+    let mut padding = tokenizer.get_padding().cloned().unwrap_or_default();
+    padding.strategy = tokenizers::PaddingStrategy::BatchLongest;
+    let options = EncodeOptions::default().with_padding(padding);
 
     let start = std::time::Instant::now();
-    let tokens = tokenizer.encode_batch(texts, true).map_err(E::msg)?;
+    let tokens = tokenizer.encode(texts, &options).wait().map_err(E::msg)?;
     println!(
         "Tokenized {} sentences (seq_len={}) in {:?}",
         tokens.len(),
-        tokens.first().map(|t| t.get_ids().len()).unwrap_or(0),
+        tokens.first().map(|t| t.ids().len()).unwrap_or(0),
         start.elapsed()
     );
 
@@ -329,8 +324,8 @@ fn main() -> Result<()> {
     let mut embeddings: Vec<Vec<f32>> = Vec::with_capacity(tokens.len());
     let n_embd = config.n_embd;
     for enc in &tokens {
-        let ids: Vec<u32> = enc.get_ids().to_vec();
-        let mask: Vec<u32> = enc.get_attention_mask().to_vec();
+        let ids: Vec<u32> = enc.ids().to_vec();
+        let mask: Vec<u32> = attention_mask(enc);
         // Build a (1, 1, seq, seq) additive mask: 0 for keep, -inf for masked.
         let seq = ids.len();
         let mut additive = vec![0.0_f32; seq * seq];

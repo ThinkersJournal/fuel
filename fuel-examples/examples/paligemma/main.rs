@@ -5,6 +5,7 @@ extern crate accelerate_src;
 
 use anyhow::{Error as E, Result};
 use clap::Parser;
+use fuel_examples::tokenizer_ext::TokenizerExt;
 use std::io::Write;
 use std::sync::Arc;
 
@@ -14,7 +15,6 @@ use fuel::lazy_paligemma::{PaligemmaConfig, PaligemmaModel, PaligemmaWeights};
 use fuel::lazy_siglip::SiglipVisionConfig;
 use fuel::{Device, Shape};
 use fuel_hub::{Repo, RepoType, api::sync::Api};
-use tokenizers::Tokenizer;
 
 #[derive(Parser, Debug)]
 #[command(author, version, about, long_about = None)]
@@ -151,7 +151,7 @@ fn main() -> Result<()> {
         None => fuel_examples::hub_load_safetensors(&repo, "model.safetensors.index.json")?,
     };
     println!("retrieved the files in {:?}", start.elapsed());
-    let tokenizer = Tokenizer::from_file(tokenizer_filename).map_err(E::msg)?;
+    let tokenizer = tokenizers::from_file(tokenizer_filename).map_err(E::msg)?;
 
     let config = paligemma_3b_224_config();
     let img_size = config.vision_config.image_size;
@@ -179,9 +179,9 @@ fn main() -> Result<()> {
     print!("{prompt}");
     std::io::stdout().flush()?;
     let mut tokens = tokenizer
-        .encode(prompt, true)
+        .encode_one(prompt, true)
         .map_err(E::msg)?
-        .get_ids()
+        .ids()
         .to_vec();
     let prompt_len = tokens.len();
     let np = config.vision_config.num_patches();
@@ -216,7 +216,7 @@ fn main() -> Result<()> {
         if Some(next_token) == eos_token_id {
             break;
         }
-        let tok = tokenizer.decode(&[next_token], true).map_err(E::msg)?;
+        let tok = tokenizer.decode_ids(&[next_token], true).map_err(E::msg)?;
         print!("{tok}");
         std::io::stdout().flush()?;
     }

@@ -19,6 +19,7 @@
 #[cfg(feature = "accelerate")]
 extern crate accelerate_src;
 
+use fuel_examples::tokenizer_ext::TokenizerExt;
 use std::fmt::Display;
 use std::path::PathBuf;
 
@@ -124,15 +125,16 @@ fn resolve_files(args: &Args) -> Result<(PathBuf, PathBuf, PathBuf)> {
 
 /// Tokenize a single sentence with no padding / no truncation.
 fn tokenize(tokenizer: &Tokenizer, sentence: &str) -> Result<(Vec<u32>, Vec<String>, Vec<u32>)> {
-    let mut tk = tokenizer.clone();
-    let tk = tk
-        .with_padding(None)
-        .with_truncation(None)
-        .map_err(E::msg)?;
-    let enc = tk.encode(sentence, true).map_err(E::msg)?;
-    let ids = enc.get_ids().to_vec();
-    let tokens = enc.get_tokens().to_vec();
-    let special_mask = enc.get_special_tokens_mask().to_vec();
+    let enc = tokenizer.encode_unpadded(sentence).map_err(E::msg)?;
+    let ids = enc.ids().to_vec();
+    let tokens = ids
+        .iter()
+        .map(|&id| tokenizer.id_to_token(id).unwrap_or_default())
+        .collect();
+    let special_mask = ids
+        .iter()
+        .map(|&id| u32::from(tokenizer.is_special(id)))
+        .collect();
     Ok((ids, tokens, special_mask))
 }
 
@@ -351,7 +353,7 @@ fn run_fill_mask(
                 .enumerate()
                 .max_by(|(_, a), (_, b)| a.total_cmp(b))
                 .ok_or_else(|| E::msg("empty vocabulary"))?;
-            row.push(tokenizer.decode(&[best as u32], true).map_err(E::msg)?);
+            row.push(tokenizer.decode_ids(&[best as u32], true).map_err(E::msg)?);
         }
         results.push(row);
     }
@@ -371,7 +373,7 @@ fn main() -> Result<()> {
     let config_json = std::fs::read_to_string(&config_path)?;
     let cfg = DebertaV2Config::from_hf_json_str(&config_json)
         .map_err(|e| E::msg(format!("parsing config.json: {e}")))?;
-    let tokenizer = Tokenizer::from_file(&tokenizer_path).map_err(E::msg)?;
+    let tokenizer = tokenizers::from_file(&tokenizer_path).map_err(E::msg)?;
     println!("Loaded config + tokenizer in {:?}", load_t0.elapsed());
 
     match args.task {

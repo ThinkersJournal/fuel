@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
+use crate::tokenizer_ext::TokenizerExt;
 use fuel::Result;
 
 /// This is a wrapper around a tokenizer to ensure that tokens can be returned to the user in a
@@ -25,7 +26,7 @@ impl TokenOutputStream {
     }
 
     fn decode(&self, tokens: &[u32]) -> Result<String> {
-        match self.tokenizer.decode(tokens, true) {
+        match self.tokenizer.decode_ids(tokens, true) {
             Ok(str) => Ok(str),
             Err(err) => fuel::bail!("cannot decode: {err}"),
         }
@@ -72,7 +73,7 @@ impl TokenOutputStream {
     }
 
     pub fn get_token(&self, token_s: &str) -> Option<u32> {
-        self.tokenizer.get_vocab(true).get(token_s).copied()
+        self.tokenizer.token_to_id(token_s)
     }
 
     pub fn tokenizer(&self) -> &tokenizers::Tokenizer {

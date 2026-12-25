@@ -34,6 +34,7 @@ extern crate accelerate_src;
 
 use anyhow::{Error as E, Result, bail};
 use clap::Parser;
+use fuel_examples::tokenizer_ext::TokenizerExt;
 
 use fuel::lazy::Tensor;
 use fuel::lazy_mixformer::{MixFormerActivation, MixFormerConfig};
@@ -44,7 +45,6 @@ use fuel::lazy_moondream::{
 use fuel::safetensors::MmapedSafetensors;
 use fuel::{Device, Shape};
 use std::sync::Arc;
-use tokenizers::Tokenizer;
 
 #[derive(Parser)]
 struct Args {
@@ -214,7 +214,7 @@ async fn main() -> anyhow::Result<()> {
         None => repo.get("tokenizer.json")?,
     };
     println!("retrieved the files in {:?}", start.elapsed());
-    let tokenizer = Tokenizer::from_file(tokenizer).map_err(E::msg)?;
+    let tokenizer = tokenizers::from_file(tokenizer).map_err(E::msg)?;
 
     let start = std::time::Instant::now();
     let cfg = moondream_v2_lazy_config();
@@ -249,26 +249,29 @@ async fn main() -> anyhow::Result<()> {
     );
 
     let prompt = format!("\n\nQuestion: {0}\n\nAnswer:", args.prompt);
-    let encoded = tokenizer.encode(prompt.as_str(), true).map_err(E::msg)?;
-    if encoded.get_ids().is_empty() {
+    let encoded = tokenizer
+        .encode_one(prompt.as_str(), true)
+        .map_err(E::msg)?;
+    if encoded.ids().is_empty() {
         bail!("Empty prompts are not supported in the Moondream model.")
     }
     if args.verbose_prompt {
-        for (token, id) in encoded.get_tokens().iter().zip(encoded.get_ids().iter()) {
+        for &id in encoded.ids() {
+            let token = tokenizer.id_to_token(id).unwrap_or_default();
             let token = token.replace('▁', " ").replace("<0x0A>", "\n");
             println!("{id:7} -> '{token}'");
         }
     }
 
     // Moondream tokenizer bos_token and eos_token is "<|endoftext|>".
-    let special_token = match tokenizer.get_vocab(true).get("<|endoftext|>") {
-        Some(token) => *token,
+    let special_token = match tokenizer.token_to_id("<|endoftext|>") {
+        Some(token) => token,
         None => bail!("cannot find the special token"),
     };
     let (bos_token, eos_token) = (special_token, special_token);
 
     let mut tokens: Vec<u32> = std::iter::once(bos_token)
-        .chain(encoded.get_ids().iter().copied())
+        .chain(encoded.ids().iter().copied())
         .collect();
     let mut generated_tokens = 0_usize;
 
@@ -301,7 +304,7 @@ async fn main() -> anyhow::Result<()> {
         if next_token == eos_token || tokens.ends_with(&[27, 10619, 29] /* <END> */) {
             break;
         }
-        let token_str = tokenizer.decode(&[next_token], true).map_err(E::msg)?;
+        let token_str = tokenizer.decode_ids(&[next_token], true).map_err(E::msg)?;
         print!("{token_str}");
         std::io::stdout().flush()?;
     }

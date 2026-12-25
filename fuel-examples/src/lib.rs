@@ -6,6 +6,7 @@ pub mod coco_classes;
 pub mod imagenet;
 pub mod mnist_train;
 pub mod token_output_stream;
+pub mod tokenizer_ext;
 pub mod wav;
 use fuel::utils::{cuda_is_available, metal_is_available};
 use fuel::{Device, Result};

@@ -5,6 +5,7 @@ extern crate accelerate_src;
 
 use anyhow::{Error as E, Result};
 use clap::{Parser, ValueEnum};
+use fuel_examples::tokenizer_ext::TokenizerExt;
 
 use fuel_examples::token_output_stream::TokenOutputStream;
 
@@ -51,18 +52,23 @@ impl TextGeneration {
         let tokens = self
             .tokenizer
             .tokenizer()
-            .encode(prompt, true)
+            .encode_one(prompt, true)
             .map_err(E::msg)?;
         if tokens.is_empty() {
             anyhow::bail!("Empty prompts are not supported in the phi model.")
         }
         if self.verbose_prompt {
-            for (token, id) in tokens.get_tokens().iter().zip(tokens.get_ids().iter()) {
+            for &id in tokens.ids() {
+                let token = self
+                    .tokenizer
+                    .tokenizer()
+                    .id_to_token(id)
+                    .unwrap_or_default();
                 let token = token.replace('▁', " ").replace("<0x0A>", "\n");
                 println!("{id:7} -> '{token}'");
             }
         }
-        let mut tokens = tokens.get_ids().to_vec();
+        let mut tokens = tokens.ids().to_vec();
         let mut generated_tokens = 0usize;
         let eos_token = match self.tokenizer.get_token("<|endoftext|>") {
             Some(token) => token,
@@ -264,7 +270,7 @@ fn main() -> Result<()> {
         None => repo.get("tokenizer.json")?,
     };
     println!("retrieved the files in {:?}", start.elapsed());
-    let tokenizer = Tokenizer::from_file(tokenizer_filename).map_err(E::msg)?;
+    let tokenizer = tokenizers::from_file(tokenizer_filename).map_err(E::msg)?;
 
     let start = std::time::Instant::now();
     let _device = fuel_examples::device(args.cpu)?;
@@ -348,8 +354,10 @@ fn mmlu<P: AsRef<std::path::Path>>(
                 "{} {theme}.\n{question}\nA. {answer_a}\nB. {answer_b}\nC. {answer_c}\nD. {answer_d}\nAnswer:\n",
                 "The following are multiple choice questions (with answers) about"
             );
-            let tokens = tokenizer.encode(prompt.as_str(), true).map_err(E::msg)?;
-            let token_ids = tokens.get_ids().to_vec();
+            let tokens = tokenizer
+                .encode_one(prompt.as_str(), true)
+                .map_err(E::msg)?;
+            let token_ids = tokens.ids().to_vec();
             // Lazy forward: returns Tensor of shape (1, seq, vocab).
             let logits_lazy = model.forward(&token_ids, 0)?;
             let logits_flat = logits_lazy.realize_f32();

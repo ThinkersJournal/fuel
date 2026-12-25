@@ -5,6 +5,7 @@ extern crate accelerate_src;
 
 use anyhow::{Error as E, Result};
 use clap::Parser;
+use fuel_examples::tokenizer_ext::TokenizerExt;
 use std::io::Write;
 
 use fuel::lazy_gemma::GemmaActivation;
@@ -12,7 +13,6 @@ use fuel::lazy_gemma4_text::{
     Gemma4LayerType, Gemma4TextConfig, Gemma4TextModel, Gemma4TextWeights,
 };
 use fuel_hub::{Repo, RepoType, api::sync::Api};
-use tokenizers::Tokenizer;
 
 #[derive(Parser, Debug)]
 #[command(author, version, about, long_about = None)]
@@ -145,7 +145,7 @@ fn main() -> Result<()> {
         None => fuel_examples::hub_load_safetensors(&repo, "model.safetensors.index.json")?,
     };
     println!("retrieved the files in {:?}", start.elapsed());
-    let tokenizer = Tokenizer::from_file(tokenizer_filename).map_err(E::msg)?;
+    let tokenizer = tokenizers::from_file(tokenizer_filename).map_err(E::msg)?;
 
     let start = std::time::Instant::now();
     let _ = fuel_examples::device(args.cpu)?;
@@ -170,9 +170,9 @@ fn main() -> Result<()> {
     print!("{}", args.prompt);
     std::io::stdout().flush()?;
     let mut tokens = tokenizer
-        .encode(args.prompt.as_str(), true)
+        .encode_one(args.prompt.as_str(), true)
         .map_err(E::msg)?
-        .get_ids()
+        .ids()
         .to_vec();
 
     let eos_token_id = eos_token_id
@@ -206,7 +206,7 @@ fn main() -> Result<()> {
         if Some(next_token) == eos_token_id || Some(next_token) == eot_token_id {
             break;
         }
-        let tok = tokenizer.decode(&[next_token], true).map_err(E::msg)?;
+        let tok = tokenizer.decode_ids(&[next_token], true).map_err(E::msg)?;
         print!("{tok}");
         std::io::stdout().flush()?;
     }

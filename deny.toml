@@ -19,6 +19,9 @@ all-features = false
 # date re-run `cargo deny check` and either remove the ignore (a fix or a replacement exists) or renew it
 # with a new reason and a new date.
 ignore = [
+    # EXPIRES 2027-01-24. `fxhash` 0.2.1 is unmaintained, no fixed version. Reached only through `tokenizers` 1.x
+    # (`tk-encode` -> `ptr_hash`), so Fuel cannot drop it by a feature while it uses that line.
+    { id = "RUSTSEC-2025-0057", reason = "fxhash is unmaintained; no fix; path tokenizers 1.0.1 -> tk-encode -> ptr_hash -> fxhash; added 2026-12-25, expires 2027-01-24, ROADMAP re-check row" },
     # EXPIRES 2027-01-16 (renewed 2026-12-16; still flagged unmaintained with no fixed version, re-run `cargo deny check` with the ignores removed). `paste` 1.0.15 is unmaintained, no fixed version. Reached through the model and
     # tokenizer stack; a macro crate with no runtime surface. Replacement: `pastey` is already in the tree.
     { id = "RUSTSEC-2024-0436", reason = "paste is unmaintained; no fix; proc-macro only; pastey (maintained fork) already in the tree; renewed 2026-12-16, still no fix, expires 2027-01-16" },

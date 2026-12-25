@@ -12,6 +12,7 @@ extern crate accelerate_src;
 
 use anyhow::{Error as E, Result, bail};
 use clap::{Parser, ValueEnum};
+use fuel_examples::tokenizer_ext::TokenizerExt;
 
 use fuel::lazy_llama_full::{Llama3Model, LlamaEosToks, LlamaFullConfig, build_llama3_model};
 use fuel_hub::{Repo, RepoType, api::sync::Api};
@@ -122,7 +123,6 @@ struct Args {
 }
 
 fn main() -> Result<()> {
-    use tokenizers::Tokenizer;
     use tracing_chrome::ChromeLayerBuilder;
     use tracing_subscriber::prelude::*;
 
@@ -228,16 +228,16 @@ fn main() -> Result<()> {
         eos_token_id: llama.eos_token_id,
     };
 
-    let tokenizer = Tokenizer::from_file(tokenizer_filename).map_err(E::msg)?;
+    let tokenizer = tokenizers::from_file(tokenizer_filename).map_err(E::msg)?;
     let eos_token_id: Option<LlamaEosToks> = full_cfg
         .eos_token_id
         .clone()
         .or_else(|| tokenizer.token_to_id(EOS_TOKEN).map(LlamaEosToks::Single));
     let prompt = args.prompt.as_ref().map_or(DEFAULT_PROMPT, |p| p.as_str());
     let mut tokens = tokenizer
-        .encode(prompt, true)
+        .encode_one(prompt, true)
         .map_err(E::msg)?
-        .get_ids()
+        .ids()
         .to_vec();
     let mut tokenizer = fuel_examples::token_output_stream::TokenOutputStream::new(tokenizer);
 

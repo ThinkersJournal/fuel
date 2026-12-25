@@ -6,11 +6,11 @@ extern crate accelerate_src;
 
 use anyhow::{Error as E, Result};
 use clap::Parser;
+use fuel_examples::tokenizer_ext::TokenizerExt;
 use std::io::Write;
 
 use fuel::lazy_falcon::{FalconConfig, FalconModel, FalconWeights};
 use fuel_hub::{Repo, RepoType, api::sync::Api};
-use tokenizers::Tokenizer;
 
 #[derive(Parser, Debug)]
 #[command(author, version, about, long_about = None)]
@@ -72,7 +72,7 @@ fn main() -> Result<()> {
     let tokenizer_filename = repo.get("tokenizer.json")?;
     let filenames = fuel_examples::hub_load_safetensors(&repo, "model.safetensors.index.json")?;
     println!("retrieved the files in {:?}", start.elapsed());
-    let tokenizer = Tokenizer::from_file(tokenizer_filename).map_err(E::msg)?;
+    let tokenizer = tokenizers::from_file(tokenizer_filename).map_err(E::msg)?;
 
     let start = std::time::Instant::now();
     let config = FalconConfig::falcon_7b();
@@ -88,9 +88,9 @@ fn main() -> Result<()> {
 
     println!("starting the inference loop");
     let mut tokens = tokenizer
-        .encode(args.prompt.as_str(), true)
+        .encode_one(args.prompt.as_str(), true)
         .map_err(E::msg)?
-        .get_ids()
+        .ids()
         .to_vec();
 
     let mut new_tokens = vec![];
@@ -122,7 +122,7 @@ fn main() -> Result<()> {
             "{} token: {} '{}'",
             index + 1,
             next_token,
-            tokenizer.decode(&[next_token], true).map_err(E::msg)?
+            tokenizer.decode_ids(&[next_token], true).map_err(E::msg)?
         );
     }
     let dt = start_gen.elapsed();
@@ -130,7 +130,7 @@ fn main() -> Result<()> {
         "{} tokens generated ({} token/s)\n----\n{}\n----",
         args.sample_len,
         args.sample_len as f64 / dt.as_secs_f64(),
-        tokenizer.decode(&new_tokens, true).map_err(E::msg)?
+        tokenizer.decode_ids(&new_tokens, true).map_err(E::msg)?
     );
     std::io::stdout().flush()?;
     Ok(())

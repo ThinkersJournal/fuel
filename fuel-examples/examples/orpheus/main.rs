@@ -5,6 +5,7 @@ extern crate accelerate_src;
 
 use anyhow::{Error as E, Result};
 use clap::Parser;
+use fuel_examples::tokenizer_ext::TokenizerExt;
 
 use fuel::Shape;
 use fuel::lazy::Tensor;
@@ -257,7 +258,7 @@ impl Model {
             None => repo.get("tokenizer.json")?,
         };
         println!("retrieved the files in {:?}", start.elapsed());
-        let tokenizer = Tokenizer::from_file(tokenizer_path).map_err(E::msg)?;
+        let tokenizer = tokenizers::from_file(tokenizer_path).map_err(E::msg)?;
 
         let start = std::time::Instant::now();
         let _ = fuel_examples::device(args.cpu)?;
@@ -308,14 +309,9 @@ impl Model {
     fn run(&mut self, prompt: &str) -> Result<()> {
         println!("running the model on '{prompt}'");
         let prompt = format!("{voice}: {prompt}", voice = self.voice.as_str());
-        let tokens = self.tokenizer.encode(prompt, true).map_err(E::msg)?;
+        let tokens = self.tokenizer.encode_one(prompt, true).map_err(E::msg)?;
         // https://github.com/canopyai/Orpheus-TTS/blob/df0b0d96685dd21885aef7f900ee7f705c669e94/orpheus_tts_pypi/orpheus_tts/engine_class.py#L82
-        let mut tokens = [
-            &[128259],
-            tokens.get_ids(),
-            &[128009, 128260, 128261, 128257],
-        ]
-        .concat();
+        let mut tokens = [&[128259], tokens.ids(), &[128009, 128260, 128261, 128257]].concat();
         if self.verbose_prompt {
             println!("{tokens:?}");
         }

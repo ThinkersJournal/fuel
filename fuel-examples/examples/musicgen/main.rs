@@ -20,6 +20,7 @@ extern crate accelerate_src;
 
 use anyhow::{Error as E, Result};
 use clap::Parser;
+use fuel_examples::tokenizer_ext::TokenizerExt;
 use fuel_hub::{Repo, RepoType, api::sync::Api};
 
 use fuel::lazy_musicgen::{MusicGenConfig, MusicGenModel, MusicGenWeights};
@@ -48,8 +49,6 @@ struct Args {
 }
 
 fn main() -> Result<()> {
-    use tokenizers::Tokenizer;
-
     let args = Args::parse();
     // `--cpu` is preserved for parity; the lazy realize path lives on
     // CPU by default in this binary.
@@ -61,11 +60,7 @@ fn main() -> Result<()> {
             .model("facebook/musicgen-small".to_string())
             .get("tokenizer.json")?,
     };
-    let mut tokenizer = Tokenizer::from_file(tokenizer).map_err(E::msg)?;
-    let tokenizer = tokenizer
-        .with_padding(None)
-        .with_truncation(None)
-        .map_err(E::msg)?;
+    let tokenizer = tokenizers::from_file(tokenizer).map_err(E::msg)?;
 
     let model_path = match args.model {
         Some(model) => std::path::PathBuf::from(model),
@@ -89,9 +84,9 @@ fn main() -> Result<()> {
     };
 
     let tokens = tokenizer
-        .encode(args.prompt.as_str(), true)
+        .encode_unpadded(args.prompt.as_str())
         .map_err(E::msg)?
-        .get_ids()
+        .ids()
         .to_vec();
     println!("tokens: {tokens:?}");
 

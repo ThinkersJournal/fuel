@@ -5,11 +5,11 @@ extern crate accelerate_src;
 
 use anyhow::{Error as E, Result};
 use clap::Parser;
+use fuel_examples::tokenizer_ext::TokenizerExt;
 use std::io::Write;
 
 use fuel::lazy_bigcode::{BigCodeConfig, BigCodeModel, BigCodeWeights};
 use fuel_hub::{Repo, RepoType, api::sync::Api};
-use tokenizers::Tokenizer;
 
 #[derive(Parser, Debug)]
 #[command(author, version, about, long_about = None)]
@@ -67,7 +67,7 @@ fn main() -> Result<()> {
             .collect::<std::result::Result<Vec<_>, _>>()?,
     };
     println!("retrieved the files in {:?}", start.elapsed());
-    let tokenizer = Tokenizer::from_file(tokenizer_filename).map_err(E::msg)?;
+    let tokenizer = tokenizers::from_file(tokenizer_filename).map_err(E::msg)?;
 
     let start = std::time::Instant::now();
     let config = BigCodeConfig::starcoder_1b();
@@ -84,9 +84,9 @@ fn main() -> Result<()> {
     print!("{}", args.prompt);
     std::io::stdout().flush()?;
     let mut tokens = tokenizer
-        .encode(args.prompt.clone(), true)
+        .encode_one(args.prompt.clone(), true)
         .map_err(E::msg)?
-        .get_ids()
+        .ids()
         .to_vec();
 
     let start_gen = std::time::Instant::now();
@@ -106,7 +106,7 @@ fn main() -> Result<()> {
             args.seed.wrapping_add(index as u64),
         );
         tokens.push(next_token);
-        let token = tokenizer.decode(&[next_token], true).map_err(E::msg)?;
+        let token = tokenizer.decode_ids(&[next_token], true).map_err(E::msg)?;
         print!("{token}");
         std::io::stdout().flush()?;
     }

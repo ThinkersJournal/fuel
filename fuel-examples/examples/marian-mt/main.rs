@@ -5,11 +5,10 @@ extern crate accelerate_src;
 
 use anyhow::Error as E;
 use clap::{Parser, ValueEnum};
+use fuel_examples::tokenizer_ext::TokenizerExt;
 
 use fuel::lazy_marian::{MarianConfig, MarianModel, MarianWeights};
 use fuel_examples::token_output_stream::TokenOutputStream;
-
-use tokenizers::Tokenizer;
 
 #[derive(Clone, Debug, Copy, ValueEnum)]
 enum Which {
@@ -140,7 +139,7 @@ pub fn main() -> anyhow::Result<()> {
                     .get(filename)?
             }
         };
-        Tokenizer::from_file(&tokenizer).map_err(E::msg)?
+        tokenizers::from_file(&tokenizer).map_err(E::msg)?
     };
 
     let tokenizer_dec = {
@@ -164,7 +163,7 @@ pub fn main() -> anyhow::Result<()> {
                     .get(filename)?
             }
         };
-        Tokenizer::from_file(&tokenizer).map_err(E::msg)?
+        tokenizers::from_file(&tokenizer).map_err(E::msg)?
     };
     let mut tokenizer_dec = TokenOutputStream::new(tokenizer_dec);
 
@@ -230,9 +229,9 @@ pub fn main() -> anyhow::Result<()> {
     // decode step.
     let src_tokens: Vec<u32> = {
         let mut tokens = tokenizer
-            .encode(args.text, true)
+            .encode_one(args.text, true)
             .map_err(E::msg)?
-            .get_ids()
+            .ids()
             .to_vec();
         tokens.push(specials.eos_token_id);
         tokens

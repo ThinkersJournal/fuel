@@ -3646,7 +3646,7 @@ pub struct LlamaTokenizer {
 impl LlamaTokenizer {
     /// Load a tokenizer from a `tokenizer.json` on disk.
     pub fn from_file<P: AsRef<std::path::Path>>(path: P) -> fuel_ir::error::Result<Self> {
-        let inner = tokenizers::Tokenizer::from_file(path)
+        let inner = tokenizers::from_file(path)
             .map_err(|e| fuel_ir::error::Error::Msg(format!("loading tokenizer: {e}")))?;
         // LLaMA 3 uses `<|end_of_text|>` as EOS; LLaMA 2 uses `</s>`;
         // Qwen2 chat models use `<|im_end|>`. Try each in order and
@@ -3672,17 +3672,22 @@ impl LlamaTokenizer {
     /// Encode a prompt into token IDs. `add_special_tokens=true`
     /// prepends the model's BOS token (for LLaMA, `<|begin_of_text|>`).
     pub fn encode(&self, text: &str, add_special_tokens: bool) -> fuel_ir::error::Result<Vec<u32>> {
-        let encoding = self
+        let options =
+            tokenizers::EncodeOptions::default().with_add_special_tokens(add_special_tokens);
+        let encodings = self
             .inner
-            .encode(text, add_special_tokens)
+            .encode(text, &options)
+            .wait()
             .map_err(|e| fuel_ir::error::Error::Msg(format!("tokenizer encode: {e}")))?;
-        Ok(encoding.get_ids().to_vec())
+        Ok(encodings.iter().flat_map(|e| e.ids()).copied().collect())
     }
 
     /// Decode a slice of token IDs back into a string.
     pub fn decode(&self, ids: &[u32], skip_special_tokens: bool) -> fuel_ir::error::Result<String> {
+        let options =
+            tokenizers::DecodeOptions::default().with_skip_special_tokens(skip_special_tokens);
         self.inner
-            .decode(ids, skip_special_tokens)
+            .decode(ids, &options)
             .map_err(|e| fuel_ir::error::Error::Msg(format!("tokenizer decode: {e}")))
     }
 

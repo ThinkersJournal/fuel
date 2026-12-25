@@ -13,8 +13,6 @@ use fuel::safetensors::MmapedSafetensors;
 use fuel::{Device, Shape};
 use fuel_examples::token_output_stream::TokenOutputStream;
 
-use tokenizers::Tokenizer;
-
 // TODO: Maybe add support for the conditional prompt.
 #[derive(Parser)]
 struct Args {
@@ -105,7 +103,7 @@ pub fn main() -> Result<()> {
         }
         Some(file) => file.into(),
     };
-    let tokenizer = Tokenizer::from_file(tokenizer).map_err(E::msg)?;
+    let tokenizer = tokenizers::from_file(tokenizer).map_err(E::msg)?;
     let mut tokenizer = TokenOutputStream::new(tokenizer);
 
     // Lazy path currently realizes via the default executor (CPU /

@@ -19,6 +19,7 @@
 #[cfg(feature = "accelerate")]
 extern crate accelerate_src;
 
+use fuel_examples::tokenizer_ext::TokenizerExt;
 use std::sync::Arc;
 
 use anyhow::Error as E;
@@ -32,7 +33,6 @@ use fuel::lazy_parler_tts::{
 };
 use fuel::lazy_t5::{T5Activation, T5Config, T5Model, T5Weights};
 use fuel::safetensors::MmapedSafetensors;
-use tokenizers::Tokenizer;
 
 #[derive(Parser)]
 struct Args {
@@ -461,7 +461,7 @@ fn main() -> anyhow::Result<()> {
         None => repo.get("tokenizer.json")?,
     };
     println!("retrieved the files in {:?}", start.elapsed());
-    let tokenizer = Tokenizer::from_file(tokenizer_path).map_err(E::msg)?;
+    let tokenizer = tokenizers::from_file(tokenizer_path).map_err(E::msg)?;
 
     let start = std::time::Instant::now();
     let config_json = std::fs::read_to_string(&config_path)?;
@@ -528,14 +528,14 @@ fn main() -> anyhow::Result<()> {
 
     // --- Tokenize prompts -------------------------------------------
     let description_token_ids: Vec<u32> = tokenizer
-        .encode(args.description.as_str(), true)
+        .encode_one(args.description.as_str(), true)
         .map_err(E::msg)?
-        .get_ids()
+        .ids()
         .to_vec();
     let prompt_token_ids: Vec<u32> = tokenizer
-        .encode(args.prompt.as_str(), true)
+        .encode_one(args.prompt.as_str(), true)
         .map_err(E::msg)?
-        .get_ids()
+        .ids()
         .to_vec();
     if args.verbose_prompt {
         println!("description tokens: {description_token_ids:?}");

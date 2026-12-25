@@ -5,6 +5,7 @@ extern crate accelerate_src;
 
 use anyhow::{Error as E, Result};
 use clap::{Parser, ValueEnum};
+use fuel_examples::tokenizer_ext::TokenizerExt;
 use std::io::Write;
 use tokenizers::Tokenizer;
 
@@ -278,7 +279,7 @@ impl Args {
                 api.get("tokenizer.json")?
             }
         };
-        Tokenizer::from_file(tokenizer_path).map_err(anyhow::Error::msg)
+        tokenizers::from_file(tokenizer_path).map_err(anyhow::Error::msg)
     }
 
     fn model(&self) -> anyhow::Result<std::path::PathBuf> {
@@ -630,16 +631,17 @@ fn main() -> anyhow::Result<()> {
         print!("{}", prompt_str);
         let tokens = tos
             .tokenizer()
-            .encode(prompt_str, true)
+            .encode_one(prompt_str, true)
             .map_err(anyhow::Error::msg)?;
         if args.verbose_prompt {
-            for (token, id) in tokens.get_tokens().iter().zip(tokens.get_ids().iter()) {
+            for &id in tokens.ids() {
+                let token = tos.tokenizer().id_to_token(id).unwrap_or_default();
                 let token = token.replace('▁', " ").replace("<0x0A>", "\n");
                 println!("{id:7} -> '{token}'");
             }
         }
 
-        let prompt_tokens = [&pre_prompt_tokens, tokens.get_ids()].concat();
+        let prompt_tokens = [&pre_prompt_tokens, tokens.ids()].concat();
         let to_sample = args.sample_len.saturating_sub(1);
         let prompt_tokens = if prompt_tokens.len() + to_sample > MAX_SEQ_LEN - 10 {
             let to_remove = prompt_tokens.len() + to_sample + 10 - MAX_SEQ_LEN;
@@ -706,7 +708,7 @@ fn main() -> anyhow::Result<()> {
             },
         };
 
-        let eos_token = *tos.tokenizer().get_vocab(true).get(eos_token).unwrap();
+        let eos_token = tos.tokenizer().token_to_id(eos_token).unwrap();
         let start_post_prompt = std::time::Instant::now();
         let mut sampled = 0;
         for index in 0..to_sample {

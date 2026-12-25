@@ -165,7 +165,7 @@ pub fn load_model() -> anyhow::Result<(QuantizedQwen3Model, tokenizers::Tokenize
     let tokenizer_path = api
         .model(TOKENIZER_REPO.to_string())
         .get("tokenizer.json")?;
-    let tokenizer = tokenizers::Tokenizer::from_file(tokenizer_path).map_err(anyhow::Error::msg)?;
+    let tokenizer = tokenizers::from_file(tokenizer_path).map_err(anyhow::Error::msg)?;
 
     let mmaped = MmapedContent::from_path(&model_path)?;
     let cfg = qwen3_cfg_from_gguf(&mmaped)?;
@@ -187,9 +187,10 @@ pub fn run_greedy(
 ) -> anyhow::Result<PromptRun> {
     let formatted = format!("<|im_start|>user\n{prompt}<|im_end|>\n<|im_start|>assistant\n");
     let encoding = tokenizer
-        .encode(formatted, true)
+        .encode(formatted, &tokenizers::EncodeOptions::default())
+        .wait()
         .map_err(anyhow::Error::msg)?;
-    let prompt_tokens = encoding.get_ids();
+    let prompt_tokens = encoding[0].ids();
     let vocab_size = cfg.vocab_size;
 
     let slice_last = |flat: Vec<f32>, seq: usize| -> Vec<f32> {
@@ -486,8 +487,11 @@ pub fn qwen3_cpu_speed_harness() {
     let _ = run_greedy(&model, &tokenizer, &cfg, prompt).expect("warm-up run_greedy");
 
     let formatted = format!("<|im_start|>user\n{prompt}<|im_end|>\n<|im_start|>assistant\n");
-    let encoding = tokenizer.encode(formatted, true).expect("encode");
-    let prompt_tokens = encoding.get_ids().to_vec();
+    let encoding = tokenizer
+        .encode(formatted, &tokenizers::EncodeOptions::default())
+        .wait()
+        .expect("encode");
+    let prompt_tokens = encoding[0].ids().to_vec();
 
     let prefill_start = std::time::Instant::now();
     let logits_flat = model
