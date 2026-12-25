@@ -428,4 +428,123 @@ mod tests {
         // Other pre-types treat both as special.
         assert_eq!(tokenizer("qwen2").decode(&[5, 6], true).unwrap(), "");
     }
+
+    /// The GPT-2 byte-to-character table, the alphabet of a byte-level vocabulary.
+    fn byte_chars() -> Vec<String> {
+        let kept = |b: u32| {
+            (0x21..=0x7e).contains(&b) || (0xa1..=0xac).contains(&b) || (0xae..=0xff).contains(&b)
+        };
+        let mut next = 256;
+        (0..256u32)
+            .map(|b| {
+                let c = if kept(b) {
+                    b
+                } else {
+                    next += 1;
+                    next - 1
+                };
+                char::from_u32(c).unwrap().to_string()
+            })
+            .collect()
+    }
+
+    fn gold_tokenizer(pre: &str, bos: bool, eos: bool) -> Tokenizer {
+        let merges = [
+            "h e", "l l", "he ll", "hell o", "Ġ w", "o r", "Ġw or", "l d", "Ġwor ld", "1 2",
+            "12 3", "Ġ Ġ", "Ċ Ċ", "' m", "Ã ©",
+        ];
+        let mut tokens = byte_chars();
+        for m in merges {
+            tokens.push(m.replace(' ', ""));
+        }
+        let first_special = tokens.len() as i32;
+        tokens.extend(["<s>", "</s>", "<think>", "<pad>"].map(String::from));
+        let mut types = vec![1i32; first_special as usize];
+        types.extend([3, 3, 4, 3]);
+        let strings = |v: &[String]| Value::Array(v.iter().cloned().map(Value::String).collect());
+        let mut metadata = vec![
+            ("tokenizer.ggml.model", Value::String("gpt2".into())),
+            ("tokenizer.ggml.tokens", strings(&tokens)),
+            ("tokenizer.ggml.merges", strings(&merges.map(String::from))),
+            (
+                "tokenizer.ggml.token_type",
+                Value::Array(types.into_iter().map(Value::I32).collect()),
+            ),
+            (
+                "tokenizer.ggml.bos_token_id",
+                Value::U32(first_special as u32),
+            ),
+            (
+                "tokenizer.ggml.eos_token_id",
+                Value::U32(first_special as u32 + 1),
+            ),
+            ("tokenizer.ggml.add_bos_token", Value::Bool(bos)),
+            ("tokenizer.ggml.add_eos_token", Value::Bool(eos)),
+        ];
+        if !pre.is_empty() {
+            metadata.push(("tokenizer.ggml.pre", Value::String(pre.into())));
+        }
+        let content = gguf_file::Content {
+            magic: fuel_formats::gguf::VersionedMagic::GgufV3,
+            metadata: metadata
+                .into_iter()
+                .map(|(k, v)| (k.to_string(), v))
+                .collect(),
+            tensor_infos: Default::default(),
+            unsupported_tensors: Default::default(),
+            tensor_data_offset: 0,
+        };
+        Tokenizer::from_gguf(&content).unwrap()
+    }
+
+    const GOLD_TEXTS: &[&str] = &[
+        "hello world",
+        "Hello,  world!\n\nfoo 123456",
+        "a \nb",
+        "I'm   can't \r\n\r\n x",
+        " leading and trailing ",
+        "é e\u{301} ü 中 🙂",
+        "<s>hello</s> <think> world<pad>",
+        "",
+    ];
+
+    fn gold_lines() -> Vec<String> {
+        let mut out = Vec::new();
+        for pre in ["", "qwen2", "llama3", "laguna"] {
+            for (bos, eos) in [(false, false), (true, false), (false, true), (true, true)] {
+                let t = gold_tokenizer(pre, bos, eos);
+                for text in GOLD_TEXTS {
+                    for add_special in [false, true] {
+                        let ids = gold_encode(&t, text, add_special);
+                        out.push(format!(
+                            "{pre}|{bos}{eos}|{add_special}|{text:?}|{ids:?}|{:?}|{:?}",
+                            gold_decode(&t, &ids, true),
+                            gold_decode(&t, &ids, false),
+                        ));
+                    }
+                }
+            }
+        }
+        out
+    }
+
+    fn gold_encode(t: &Tokenizer, text: &str, add_special: bool) -> Vec<u32> {
+        t.encode(text, add_special).unwrap().get_ids().to_vec()
+    }
+
+    fn gold_decode(t: &Tokenizer, ids: &[u32], skip_special: bool) -> String {
+        t.decode(ids, skip_special).unwrap()
+    }
+
+    /// Ids and decoded text for every pre-tokenizer type and BOS/EOS setting,
+    /// recorded from `tokenizers` 0.23.2.
+    #[test]
+    fn from_gguf_matches_the_recorded_ids_and_text() {
+        let recorded: Vec<&str> = include_str!("tokenizer_gold.txt").lines().collect();
+        let got = gold_lines();
+        assert_eq!(got.len(), recorded.len());
+        for (got, want) in got.iter().zip(recorded) {
+            assert_eq!(got, want);
+        }
+    }
 }
