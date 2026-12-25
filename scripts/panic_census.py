@@ -17,10 +17,9 @@ WHY THIS EXISTS
     row's headline a RE-DERIVATION.
 
 WHAT IT IS AND IS NOT
-    It is a per-SITE PRINTER. It is NOT a count-asserting born-red: the number 475
-    (measured at origin/main 1b8d3b1e) is a snapshot that rots as the zoo grows, and
-    a gate pinned to it would enforce a stale count. The DEFAULT prints the partition
-    and exits 0.
+    It is a per-SITE PRINTER. It is NOT a count-asserting born-red: any total is a
+    snapshot of the ref it ran on and rots as the zoo grows, and a gate pinned to it
+    would enforce a stale count. The DEFAULT prints the partition and exits 0.
 
     The one invariant worth gating is not the total but that GAP-281 STAYS CONVERTED:
     the head_dim relation is 0 production ASSERTS at 1b8d3b1e (they became typed
