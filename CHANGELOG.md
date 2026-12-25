@@ -8,6 +8,10 @@ This documents the main changes to the `fuel` workspace.
 - Breaking: `unpopped-vocab` 0.157, `fireline-grammar` and `fireline-synth` 0.30, `baracuda-cuda-seam` 0.157, the `kiss-*` crates 0.10 and the `mlmf-*` crates 0.13. Their types appear in public signatures, so depend on the same versions.
 - The other direct dependencies are updated to their latest compatible releases, including the `baracuda` family at 0.1.0-alpha.310.
 
+## 0.103.2 — Q6K quantize refuses a short slice
+
+- `fuel-quantized`: Q6K `from_float` and `from_float_imatrix` now refuse a slice that is too short.
+
 ## 0.103.1 — additive: the sliced-contraction matmul fused op, a CPU f32 kernel and a planner arm
 
 - Additive (`fuel-graph`, `fuel-dispatch`, `fuel-cpu-backend`, `fuel-ir`): a fused sliced-contraction matmul op with a CPU f32 kernel and a planner arm with measured thresholds; the price rule for the op is a fixed ordering.
