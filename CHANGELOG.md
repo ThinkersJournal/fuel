@@ -8,6 +8,10 @@ This documents the main changes to the `fuel` workspace.
 - Added (`fuel-quantized`): `to_float_checked`, `from_float_checked`, `from_float_imatrix_checked`, and `QuantizedType::try_from_float` / `try_from_float_imatrix` return an error that names the problem when given input they cannot use. The CPU, CUDA and Metal quantize and dequantize paths use them.
 - Changed (`fuel-tensor-tools`): requantizing a tensor that is not a whole number of target blocks now returns an error.
 
+## Unreleased
+
+- Changed (`fuel-transformers`): the Mimi weight-norm loader, the RWKV5 and Stable Diffusion VAE group norms and the DAC snake activation return an error that names the problem when given lengths or channel counts they cannot use.
+
 ## 0.103.2 — Q6K quantize refuses a short slice
 
 - `fuel-quantized`: Q6K `from_float` and `from_float_imatrix` now refuse a slice that is too short.

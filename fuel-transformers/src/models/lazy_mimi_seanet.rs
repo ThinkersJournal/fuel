@@ -340,23 +340,19 @@ fn fuse_weight_norm(
     weight_v: &[f32],
     leading: usize,
     inner_per_leading: usize,
-) -> Vec<f32> {
-    assert_eq!(
-        weight_g.len(),
-        leading,
-        "fuse_weight_norm: weight_g len {} != leading {}",
-        weight_g.len(),
-        leading
-    );
-    assert_eq!(
-        weight_v.len(),
-        leading * inner_per_leading,
-        "fuse_weight_norm: weight_v len {} != {} ({} × {})",
-        weight_v.len(),
-        leading * inner_per_leading,
-        leading,
-        inner_per_leading
-    );
+) -> Result<Vec<f32>> {
+    if weight_g.len() != leading {
+        fuel_ir::bail!(
+            "fuse_weight_norm: weight_g len {} != leading {leading}",
+            weight_g.len()
+        );
+    }
+    if leading.checked_mul(inner_per_leading) != Some(weight_v.len()) {
+        fuel_ir::bail!(
+            "fuse_weight_norm: weight_v len {} != {leading} x {inner_per_leading}",
+            weight_v.len()
+        );
+    }
     let mut out = vec![0.0_f32; weight_v.len()];
     for o in 0..leading {
         let base = o * inner_per_leading;
@@ -375,7 +371,7 @@ fn fuse_weight_norm(
             out[base + j] = weight_v[base + j] * inv;
         }
     }
-    out
+    Ok(out)
 }
 
 /// Load a Mimi conv1d's weight (possibly weight-norm-parameterized).
@@ -396,7 +392,7 @@ fn load_mimi_norm_conv_weight(
     }
     let g = load_tensor_as_f32(st, &format!("{conv_prefix}.weight_g"))?;
     let v = load_tensor_as_f32(st, &format!("{conv_prefix}.weight_v"))?;
-    Ok(fuse_weight_norm(&g, &v, leading, inner_per_leading))
+    fuse_weight_norm(&g, &v, leading, inner_per_leading)
 }
 
 /// Load a `LazyConv1dWeights` from a Mimi safetensors at
@@ -737,6 +733,13 @@ impl SeaNetDecoderWeights {
 mod tests {
     use super::*;
     use fuel_tensor::Device;
+
+    #[test]
+    fn a_weight_norm_pair_of_the_wrong_length_is_an_error() {
+        assert!(fuse_weight_norm(&[1.0; 2], &[1.0; 6], 2, 3).is_ok());
+        assert!(fuse_weight_norm(&[1.0; 3], &[1.0; 6], 2, 3).is_err());
+        assert!(fuse_weight_norm(&[1.0; 2], &[1.0; 5], 2, 3).is_err());
+    }
 
     fn rng_seed(seed: u32) -> impl FnMut() -> f32 {
         let mut s = seed;
