@@ -948,6 +948,7 @@ fuel-examples/src/imagenet.rs	candle	candle-examples/src/imagenet.rs	rename/copy
 fuel-examples/src/lib.rs	candle-modified	candle-examples/src/lib.rs	rename/copy 34%; 44% of 156 lines verbatim
 fuel-examples/src/mnist_train.rs	own		no lineage; 2 of 130 lines verbatim in candle (2%)
 fuel-examples/src/token_output_stream.rs	candle	candle-examples/src/token_output_stream.rs	rename/copy 95%; 97% of 31 lines verbatim
+fuel-examples/src/tokenizer_ext.rs	own		no lineage; 0 of 33 lines verbatim in candle (0%)
 fuel-examples/src/wav.rs	candle	candle-examples/src/wav.rs	rename/copy 97%; 95% of 20 lines verbatim
 fuel-formats/Cargo.toml	own		no lineage; 2 of 23 lines verbatim in candle (9%)
 fuel-formats/LICENSE-APACHE	copy		byte-identical packaged copy of the root LICENSE-APACHE
@@ -1200,6 +1201,7 @@ fuel-loaders/src/quantized/imatrix_file.rs	not-traced	candle-core/src/quantized/
 fuel-loaders/src/quantized/mod.rs	own		no lineage; 2 of 31 lines verbatim in candle (6%)
 fuel-loaders/src/quantized/qwen35_names.rs	own		no lineage; 3 of 125 lines verbatim in candle (2%)
 fuel-loaders/src/quantized/tokenizer.rs	candle-modified	candle-core/src/quantized/tokenizer.rs	rename/copy 86%; 86% of 158 lines verbatim
+fuel-loaders/src/quantized/tokenizer_gold.txt	own		no lineage; 0 of 256 lines verbatim in candle (0%)
 fuel-loaders/src/safetensors.rs	not-traced	candle-core/src/safetensors.rs	same file name as candle candle-core/src/safetensors.rs; a port or re-expression is presumed until judged
 fuel-loaders/tests/fixtures/gguf_corpus_digests.PROVENANCE.md	own		no lineage; 0 of 18 lines verbatim in candle (0%)
 fuel-loaders/tests/fixtures/gguf_corpus_digests.json	own		no lineage; 0 of 30 lines verbatim in candle (0%)
