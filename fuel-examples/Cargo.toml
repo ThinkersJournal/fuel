@@ -38,7 +38,7 @@ safetensors = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 symphonia = { version = "0.6.1", features = ["all"], optional = true }
-tokenizers = { workspace = true, features = ["fancy-regex"] }
+tokenizers = { workspace = true, features = ["regex", "serialize", "convert", "normalizers", "bpe", "unigram", "wordpiece", "wordlevel", "unicode-scripts", "parallelism"] }
 pdf2image = { version = "0.1.2", optional = true }
 
 [dev-dependencies]

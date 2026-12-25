@@ -1,22 +1,9 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 use crate::quantized::gguf_file;
 use fuel_ir::error::{Context, Error, Result};
-use std::collections::HashSet;
-use tokenizers::{
-    AddedToken, Tokenizer,
-    decoders::{DecoderWrapper, byte_level::ByteLevel as ByteLevelDecoder},
-    models::bpe::{BPE, Vocab},
-    normalizers::{NormalizerWrapper, unicode::NFC},
-    pre_tokenizers::{
-        PreTokenizerWrapper,
-        byte_level::ByteLevel as ByteLevelPre,
-        sequence::Sequence,
-        split::{Split, SplitPattern},
-    },
-    processors::sequence::Sequence as ProcessorSequence,
-    processors::{PostProcessorWrapper, byte_level::ByteLevel as ByteLevelProcessor},
-    tokenizer::SplitDelimiterBehavior,
-};
+use serde_json::{Value as Json, json};
+use std::collections::{BTreeMap, HashSet};
+use tokenizers::Tokenizer;
 
 pub trait TokenizerFromGguf: Sized {
     fn from_gguf(ct: &gguf_file::Content) -> Result<Self>;
@@ -67,45 +54,37 @@ fn merges_from_value(v: &gguf_file::Value) -> Result<Vec<(String, String)>> {
         .collect()
 }
 
+/// The `tokenizer.json` sections chosen by `tokenizer.ggml.pre`.
 struct Pipeline {
-    normalizer: Option<NormalizerWrapper>,
-    pretokenizer: Option<PreTokenizerWrapper>,
-    decoder: Option<DecoderWrapper>,
-    post_processor: Option<PostProcessorWrapper>,
+    normalizer: Json,
+    pre_tokenizer: Json,
+    decoder: Json,
+    post_processor: Json,
 }
 
-impl Pipeline {
-    fn apply(self, tokenizer: &mut Tokenizer) {
-        if let Some(norm) = self.normalizer {
-            // tokenizers 0.23 made `with_normalizer` fallible (returns a
-            // `#[must_use]` Result; 0.22 returned `&mut Self`). The sibling
-            // `with_*` setters below still return `&mut Self`, so only this one
-            // needs the discard. Preserve the prior "set it, ignore" behavior.
-            let _ = tokenizer.with_normalizer(Some(norm));
-        }
-        if let Some(pt) = self.pretokenizer {
-            tokenizer.with_pre_tokenizer(Some(pt));
-        }
-        if let Some(dec) = self.decoder {
-            tokenizer.with_decoder(Some(dec));
-        }
-        if let Some(pp) = self.post_processor {
-            tokenizer.with_post_processor(Some(pp));
-        }
-    }
+fn byte_level(add_prefix_space: bool, trim_offsets: bool, use_regex: bool) -> Json {
+    json!({
+        "type": "ByteLevel",
+        "add_prefix_space": add_prefix_space,
+        "trim_offsets": trim_offsets,
+        "use_regex": use_regex,
+    })
 }
 
-fn pre_tokenizer_sequence(regex: &str, byte_level: ByteLevelPre) -> Result<PreTokenizerWrapper> {
-    let split = Split::new(
-        SplitPattern::Regex(regex.to_string()),
-        SplitDelimiterBehavior::Isolated,
-        false,
-    )
-    .map_err(Error::wrap)?;
-    Ok(Sequence::new(vec![split.into(), byte_level.into()]).into())
+fn split(regex: &str, behavior: &str) -> Json {
+    json!({
+        "type": "Split",
+        "pattern": { "Regex": regex },
+        "behavior": behavior,
+        "invert": false,
+    })
 }
 
-fn pipeline_from_pre(pre: &str) -> Result<Pipeline> {
+fn sequence(key: &str, steps: Vec<Json>) -> Json {
+    json!({ "type": "Sequence", key: steps })
+}
+
+fn pipeline_from_pre(pre: &str) -> Pipeline {
     const REGEX_QWEN2: &str = r"(?:'[sS]|'[tT]|'[rR][eE]|'[vV][eE]|'[mM]|'[lL][lL]|'[dD])|[^\r\n\p{L}\p{N}]?\p{L}+|\p{N}| ?[^\s\p{L}\p{N}]+[\r\n]*|\s*[\r\n]+|\s+(?!\S)|\s+";
     const REGEX_LLAMA3: &str = r"(?:'[sS]|'[tT]|'[rR][eE]|'[vV][eE]|'[mM]|'[lL][lL]|'[dD])|[^\r\n\p{L}\p{N}]?\p{L}+|\p{N}{1,3}| ?[^\s\p{L}\p{N}]+[\r\n]*|\s*[\r\n]+|\s+(?!\S)|\s+";
 
@@ -114,121 +93,104 @@ fn pipeline_from_pre(pre: &str) -> Result<Pipeline> {
     const REGEX_LAGUNA_NEWLINES: &str = r"(?:\r?\n)+(?!\r?\n)";
     const REGEX_LAGUNA: &str = r"(?i:'s|'t|'re|'ve|'m|'ll|'d)|[^\r\n\p{L}\p{N}]?\p{L}+|\p{N}| ?[^\s\p{L}\p{N}]+[\r\n]*|\s*[\r\n]+|\s+(?!\S)|\s+";
 
-    Ok(match pre {
-        "laguna" => {
-            let split = |regex: &str, behavior| {
-                Split::new(SplitPattern::Regex(regex.to_string()), behavior, false)
-                    .map_err(Error::wrap)
-            };
-            Pipeline {
-                normalizer: None,
-                pretokenizer: Some(
-                    Sequence::new(vec![
-                        split(
-                            REGEX_LAGUNA_NEWLINES,
-                            SplitDelimiterBehavior::MergedWithNext,
-                        )?
-                        .into(),
-                        split(REGEX_LAGUNA, SplitDelimiterBehavior::Isolated)?.into(),
-                        ByteLevelPre::new(false, true, false).into(),
-                    ])
-                    .into(),
-                ),
-                decoder: Some(ByteLevelDecoder::new(true, true, true).into()),
-                post_processor: Some(ByteLevelProcessor::new(false, true, false).into()),
-            }
-        }
+    let pre_tokenizers = |steps| sequence("pretokenizers", steps);
+    match pre {
+        "laguna" => Pipeline {
+            normalizer: Json::Null,
+            pre_tokenizer: pre_tokenizers(vec![
+                split(REGEX_LAGUNA_NEWLINES, "MergedWithNext"),
+                split(REGEX_LAGUNA, "Isolated"),
+                byte_level(false, true, false),
+            ]),
+            decoder: byte_level(true, true, true),
+            post_processor: byte_level(false, true, false),
+        },
         // Matches Qwen2 tokenizer.json settings
         "qwen2" => Pipeline {
-            normalizer: Some(NFC.into()),
-            pretokenizer: Some(pre_tokenizer_sequence(
-                REGEX_QWEN2,
-                ByteLevelPre::new(false, false, false),
-            )?),
-            decoder: Some(ByteLevelDecoder::new(false, false, false).into()),
-            post_processor: Some(ByteLevelProcessor::new(false, false, false).into()),
+            normalizer: json!({ "type": "NFC" }),
+            pre_tokenizer: pre_tokenizers(vec![
+                split(REGEX_QWEN2, "Isolated"),
+                byte_level(false, false, false),
+            ]),
+            decoder: byte_level(false, false, false),
+            post_processor: byte_level(false, false, false),
         },
         // Matches Smaug/Llama3 style byte-level BPE
         "smaug-bpe" | "lfm2" | "llama3" => Pipeline {
-            normalizer: None,
-            pretokenizer: Some(pre_tokenizer_sequence(
-                REGEX_LLAMA3,
-                ByteLevelPre::new(false, true, false),
-            )?),
-            decoder: Some(ByteLevelDecoder::new(true, true, true).into()),
-            post_processor: Some(ByteLevelProcessor::new(true, false, true).into()),
+            normalizer: Json::Null,
+            pre_tokenizer: pre_tokenizers(vec![
+                split(REGEX_LLAMA3, "Isolated"),
+                byte_level(false, true, false),
+            ]),
+            decoder: byte_level(true, true, true),
+            post_processor: byte_level(true, false, true),
         },
         // Default GPT-2 style BPE
         _ => Pipeline {
-            normalizer: None,
-            pretokenizer: Some(ByteLevelPre::default().into()),
-            decoder: Some(ByteLevelDecoder::default().into()),
-            post_processor: Some(ByteLevelProcessor::default().into()),
+            normalizer: Json::Null,
+            pre_tokenizer: byte_level(true, true, true),
+            decoder: byte_level(true, true, true),
+            post_processor: byte_level(true, true, true),
         },
-    })
+    }
 }
 
+/// A `TemplateProcessing` post-processor that wraps sequences in BOS and/or EOS.
 fn template_processor(
     tokens: &[String],
     bos_id: Option<u32>,
     eos_id: Option<u32>,
     add_bos: bool,
     add_eos: bool,
-) -> Option<PostProcessorWrapper> {
+) -> Option<Json> {
     if (!add_bos && !add_eos) || tokens.is_empty() {
         return None;
     }
 
-    let bos = bos_id.and_then(|id| tokens.get(id as usize)).cloned();
-    let eos = eos_id.and_then(|id| tokens.get(id as usize)).cloned();
-
-    let mut specials = Vec::new();
-    if add_bos {
-        let bos_id = bos_id?;
-        let bos_tok = bos.clone()?;
-        specials.push((bos_tok.clone(), bos_id));
-    }
-    if add_eos {
-        let eos_id = eos_id?;
-        let eos_tok = eos.clone()?;
-        specials.push((eos_tok.clone(), eos_id));
-    }
+    let special = |add: bool, id: Option<u32>| -> Option<Option<(String, u32)>> {
+        if !add {
+            return Some(None);
+        }
+        let id = id?;
+        Some(Some((tokens.get(id as usize)?.clone(), id)))
+    };
+    let bos = special(add_bos, bos_id)?;
+    let eos = special(add_eos, eos_id)?;
 
     let mut single = Vec::new();
-    if add_bos {
-        single.push(bos.clone()?);
-    }
-    single.push("$0".to_string());
-    if add_eos {
-        single.push(eos.clone()?);
-    }
-
     let mut pair = Vec::new();
-    if add_bos {
-        pair.push(format!("{}:0", bos.clone()?));
-    }
-    pair.push("$A:0".to_string());
-    if add_eos {
-        pair.push(format!("{}:0", eos.clone()?));
-    }
-    if add_bos {
-        pair.push(format!("{}:1", bos.clone()?));
-    }
-    pair.push("$B:1".to_string());
-    if add_eos {
-        pair.push(format!("{}:1", eos.clone()?));
+    for (sequence, type_id, into_single) in [("A", 0, true), ("B", 1, false)] {
+        let mut piece = Vec::new();
+        if let Some((tok, _)) = &bos {
+            piece.push(json!({ "SpecialToken": { "id": tok, "type_id": type_id } }));
+        }
+        piece.push(json!({ "Sequence": { "id": sequence, "type_id": type_id } }));
+        if let Some((tok, _)) = &eos {
+            piece.push(json!({ "SpecialToken": { "id": tok, "type_id": type_id } }));
+        }
+        if into_single {
+            single.extend(piece.iter().cloned());
+        }
+        pair.extend(piece);
     }
 
-    let proc = tokenizers::processors::template::TemplateProcessing::builder()
-        .try_single(single)
-        .ok()?
-        .try_pair(pair)
-        .ok()?
-        .special_tokens(specials)
-        .build()
-        .ok()?;
+    let special_tokens: serde_json::Map<String, Json> = [bos, eos]
+        .into_iter()
+        .flatten()
+        .map(|(tok, id)| {
+            (
+                tok.clone(),
+                json!({ "id": tok, "ids": [id], "tokens": [tok] }),
+            )
+        })
+        .collect();
 
-    Some(PostProcessorWrapper::Template(proc))
+    Some(json!({
+        "type": "TemplateProcessing",
+        "single": single,
+        "pair": pair,
+        "special_tokens": special_tokens,
+    }))
 }
 
 impl TokenizerFromGguf for Tokenizer {
@@ -244,39 +206,32 @@ impl TokenizerFromGguf for Tokenizer {
             metadata_value(ct, "tokenizer.ggml.tokens")?,
             "tokenizer.ggml.tokens",
         )?;
-        let vocab: Vocab = tokens
+        // A repeated token string keeps its last id.
+        let vocab: BTreeMap<&str, u32> = tokens
             .iter()
             .enumerate()
-            .map(|(i, t)| (t.clone(), i as u32))
+            .map(|(i, t)| (t.as_str(), i as u32))
             .collect();
         let merges = merges_from_value(metadata_value(ct, "tokenizer.ggml.merges")?)?;
 
-        let mut builder = BPE::builder().vocab_and_merges(vocab, merges);
-
+        let mut unk_token = None;
         if let Ok(val) = metadata_value(ct, "tokenizer.ggml.unk_token_id") {
-            let token_id = gguf_value_to_u32(val)?;
-            if let Some(token) = tokens.get(token_id as usize) {
-                builder = builder.unk_token(token.clone());
-            }
+            unk_token = tokens.get(gguf_value_to_u32(val)? as usize);
         }
-
+        let mut byte_fallback = false;
         if let Ok(val) = metadata_value(ct, "tokenizer.ggml.byte_fallback") {
-            builder = builder.byte_fallback(val.to_bool()?);
+            byte_fallback = val.to_bool()?;
         }
-
+        let mut ignore_merges = false;
         if let Ok(val) = metadata_value(ct, "tokenizer.ggml.ignore_merges") {
-            builder = builder.ignore_merges(val.to_bool()?);
+            ignore_merges = val.to_bool()?;
         }
-
-        let bpe = builder.build().map_err(Error::wrap)?;
-        let mut tokenizer = Tokenizer::new(bpe);
 
         let pre = metadata_value(ct, "tokenizer.ggml.pre")
             .and_then(|v| v.to_string())
             .map(|s| s.to_string())
             .unwrap_or_else(|_| "gpt2".to_string());
-        let pipeline = pipeline_from_pre(pre.as_str())?;
-        let post_processor_base = pipeline.post_processor.clone();
+        let pipeline = pipeline_from_pre(pre.as_str());
 
         let add_bos = metadata_value(ct, "tokenizer.ggml.add_bos_token")
             .and_then(|v| v.to_bool())
@@ -291,30 +246,33 @@ impl TokenizerFromGguf for Tokenizer {
             .and_then(gguf_value_to_u32)
             .ok();
 
-        pipeline.apply(&mut tokenizer);
+        // Compose the pre-type's post-processor with a template-based one if needed
+        let post_processor = match template_processor(&tokens, bos_id, eos_id, add_bos, add_eos) {
+            Some(template) => sequence("processors", vec![pipeline.post_processor, template]),
+            None => pipeline.post_processor,
+        };
 
-        // Compose existing post-processor with a template-based one if needed
-        let template_pp = template_processor(&tokens, bos_id, eos_id, add_bos, add_eos);
-        if template_pp.is_some() || post_processor_base.is_some() {
-            let mut steps = Vec::new();
-            if let Some(pp) = post_processor_base {
-                steps.push(pp);
+        // Added tokens by id; the first registration of an id wins.
+        let mut added: BTreeMap<u32, Json> = BTreeMap::new();
+        let mut add = |token: &String, special: bool| {
+            if let Some(&id) = vocab.get(token.as_str()) {
+                added.entry(id).or_insert_with(|| {
+                    json!({
+                        "id": id,
+                        "content": token,
+                        "single_word": false,
+                        "lstrip": false,
+                        "rstrip": false,
+                        "normalized": false,
+                        "special": special,
+                    })
+                });
             }
-            if let Some(tp) = template_pp {
-                steps.push(tp);
-            }
-            let pp = if steps.len() == 1 {
-                steps.pop().unwrap()
-            } else {
-                ProcessorSequence::new(steps).into()
-            };
-            tokenizer.with_post_processor(Some(pp));
-        }
+        };
 
         // Mark special tokens so decode(skip_special_tokens = true) behaves as expected
         if let Ok(gguf_file::Value::Array(arr)) = metadata_value(ct, "tokenizer.ggml.token_type") {
             let mut specials = Vec::new();
-            let mut user_defined = Vec::new();
             for (idx, v) in arr.iter().enumerate() {
                 let ty = gguf_value_to_u32(v)?;
                 // Aligns with llama_token_type: treat non-normal/non-byte tokens as special.
@@ -323,20 +281,14 @@ impl TokenizerFromGguf for Tokenizer {
                     // Laguna's user-defined tokens (`<think>`, `<tool_call>`, ...)
                     // are matched whole but are part of the decoded text.
                     if pre == "laguna" && ty == 4 {
-                        user_defined.push(AddedToken::from(tok.clone(), false).normalized(false));
+                        add(tok, false);
                     } else {
-                        specials.push(AddedToken::from(tok.clone(), true));
+                        specials.push(tok);
                     }
                 }
             }
-            if !user_defined.is_empty() {
-                tokenizer.add_tokens(user_defined).map_err(Error::wrap)?;
-            }
-            if !specials.is_empty() {
-                // tokenizers 0.23 takes an owned-item iterator (was `&[AddedToken]`)
-                // and now returns a `#[must_use]` Result; 0.22 returned a bare count.
-                // Preserve the prior "register, ignore the count" behavior.
-                let _ = tokenizer.add_special_tokens(specials);
+            for tok in specials {
+                add(tok, true);
             }
         }
 
@@ -352,21 +304,36 @@ impl TokenizerFromGguf for Tokenizer {
                 explicit_specials.insert(gguf_value_to_u32(val)?);
             }
         }
-        if !explicit_specials.is_empty() {
-            let specials: Vec<_> = explicit_specials
-                .into_iter()
-                .filter_map(|id| tokens.get(id as usize))
-                .map(|tok| AddedToken::from(tok.clone(), true))
-                .collect();
-            if !specials.is_empty() {
-                // tokenizers 0.23 takes an owned-item iterator (was `&[AddedToken]`)
-                // and now returns a `#[must_use]` Result; 0.22 returned a bare count.
-                // Preserve the prior "register, ignore the count" behavior.
-                let _ = tokenizer.add_special_tokens(specials);
-            }
+        for tok in explicit_specials
+            .into_iter()
+            .filter_map(|id| tokens.get(id as usize))
+        {
+            add(tok, true);
         }
 
-        Ok(tokenizer)
+        let document = json!({
+            "version": "1.0",
+            "truncation": null,
+            "padding": null,
+            "added_tokens": added.into_values().collect::<Vec<_>>(),
+            "normalizer": pipeline.normalizer,
+            "pre_tokenizer": pipeline.pre_tokenizer,
+            "post_processor": post_processor,
+            "decoder": pipeline.decoder,
+            "model": {
+                "type": "BPE",
+                "dropout": null,
+                "unk_token": unk_token,
+                "continuing_subword_prefix": null,
+                "end_of_word_suffix": null,
+                "fuse_unk": false,
+                "byte_fallback": byte_fallback,
+                "ignore_merges": ignore_merges,
+                "vocab": vocab,
+                "merges": merges,
+            },
+        });
+        tokenizers::from_str(&document.to_string()).map_err(Error::wrap)
     }
 }
 
@@ -374,6 +341,7 @@ impl TokenizerFromGguf for Tokenizer {
 mod tests {
     use super::*;
     use gguf_file::Value;
+    use tokenizers::{DecodeOptions, EncodeOptions};
 
     /// A byte-level vocabulary with one user-defined and one control token.
     fn tokenizer(pre: &str) -> Tokenizer {
@@ -407,7 +375,7 @@ mod tests {
     }
 
     fn ids(t: &Tokenizer, text: &str) -> Vec<u32> {
-        t.encode(text, false).unwrap().get_ids().to_vec()
+        gold_encode(t, text, false)
     }
 
     /// A newline run starts a new piece, so the space before it is not joined
@@ -423,10 +391,10 @@ mod tests {
     fn laguna_user_defined_tokens_survive_skip_special_decoding() {
         let t = tokenizer("laguna");
         assert_eq!(ids(&t, "<think><end>"), [5, 6]);
-        assert_eq!(t.decode(&[5, 6], true).unwrap(), "<think>");
-        assert_eq!(t.decode(&[5, 6], false).unwrap(), "<think><end>");
+        assert_eq!(gold_decode(&t, &[5, 6], true), "<think>");
+        assert_eq!(gold_decode(&t, &[5, 6], false), "<think><end>");
         // Other pre-types treat both as special.
-        assert_eq!(tokenizer("qwen2").decode(&[5, 6], true).unwrap(), "");
+        assert_eq!(gold_decode(&tokenizer("qwen2"), &[5, 6], true), "");
     }
 
     /// The GPT-2 byte-to-character table, the alphabet of a byte-level vocabulary.
@@ -529,11 +497,14 @@ mod tests {
     }
 
     fn gold_encode(t: &Tokenizer, text: &str, add_special: bool) -> Vec<u32> {
-        t.encode(text, add_special).unwrap().get_ids().to_vec()
+        let options = EncodeOptions::default().with_add_special_tokens(add_special);
+        let encodings = t.encode(text, &options).wait().unwrap();
+        encodings[0].ids().to_vec()
     }
 
     fn gold_decode(t: &Tokenizer, ids: &[u32], skip_special: bool) -> String {
-        t.decode(ids, skip_special).unwrap()
+        let options = DecodeOptions::default().with_skip_special_tokens(skip_special);
+        t.decode(ids, &options).unwrap()
     }
 
     /// Ids and decoded text for every pre-tokenizer type and BOS/EOS setting,

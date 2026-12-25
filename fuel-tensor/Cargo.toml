@@ -70,7 +70,7 @@ thiserror = { workspace = true }
 yoke = { workspace = true }
 zip = { workspace = true }
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
-tokenizers = { workspace = true, features = ["fancy-regex"] }
+tokenizers = { workspace = true, features = ["regex", "serialize", "convert", "normalizers", "bpe", "unigram", "wordpiece", "wordlevel", "unicode-scripts", "parallelism"] }
 
 [dev-dependencies]
 anyhow = { workspace = true }
