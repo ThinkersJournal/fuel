@@ -81,6 +81,9 @@ TENSORISH = re.compile(
 CONFIGISH = re.compile(r"\bcfg\.|config\.|\.config\b")
 
 
+RAW_STRING = re.compile(r'b?r(#*)"')
+
+
 def cfg_test_spans(src):
     """Byte spans of every brace-matched `#[cfg(test)] { ... }` block."""
     spans = []
@@ -90,6 +93,10 @@ def cfg_test_spans(src):
             continue
         depth, j = 0, i
         while j < len(src):
+            skipped = _skip_non_code(src, j)
+            if skipped > j:
+                j = skipped
+                continue
             if src[j] == "{":
                 depth += 1
             elif src[j] == "}":
@@ -138,6 +145,24 @@ def _skip_literal(src, j):
     if src[j] == '"':
         return _skip_string_literal(src, j)
     return _skip_char_literal(src, j)
+
+
+def _skip_non_code(src, j):
+    """Index past the comment or literal that starts at `j`, or `j` when none does."""
+    if src.startswith("//", j):
+        end = src.find("\n", j)
+        return len(src) if end < 0 else end
+    if src.startswith("/*", j):
+        end = src.find("*/", j + 2)
+        return len(src) if end < 0 else end + 2
+    raw = RAW_STRING.match(src, j)
+    if raw and (j == 0 or not (src[j - 1].isalnum() or src[j - 1] == "_")):
+        close = '"' + raw.group(1)
+        end = src.find(close, raw.end())
+        return len(src) if end < 0 else end + len(close)
+    if src[j] in "\"'":
+        return _skip_literal(src, j)
+    return j
 
 
 def in_line_comment(src, pos):
@@ -399,8 +424,26 @@ def _arm_c():
     return probes_ok and doc_sentence_gone and code_sites_remain, got, doc_sentence_gone
 
 
+def _arm_d():
+    """A brace inside a string, raw string, char or comment does not end a `#[cfg(test)]` block.
+
+    Each fixture carries a test-only assert after one unmatched `}` of that kind, then one
+    production assert after the block, which must still be counted.
+    """
+    braces = ['let s = "}}";', 'let s = r#"a "}}" b"#;', "let c = ('}', '}');", "// }}\n", "/* }} */"]
+    bad = []
+    for brace in braces:
+        src = "#[cfg(test)]\nmod t { fn a() { %s }\n fn g() { assert!(false); } }\n" % brace
+        src += "fn p() { assert!(true); }\n"
+        spans = cfg_test_spans(src)
+        seen = [m.start() for m in MACRO.finditer(src) if not in_test(m.start(), spans)]
+        if seen != [src.rindex("assert!")]:
+            bad.append(brace)
+    return not bad, bad
+
+
 def self_test():
-    """Two arms: the parser survives adversarial strings, and it sees the corpus."""
+    """Arms: the parser survives adversarial strings, and it sees the corpus."""
     print("SELF-TEST @ %s" % git_ref())
     arm_a, a_args = _arm_a()
     print("  ARM A (string-aware parse survives ';' and '(' in a message): %s  got=%r"
@@ -411,7 +454,10 @@ def self_test():
     arm_c, c_got, c_gone = _arm_c()
     print("  ARM C (a macro in a // comment is not a site, in a string it is): %s  sam:74 gone=%s"
           % ("PASS" if arm_c else "FAIL", c_gone))
-    ok = arm_a and arm_b and arm_c
+    arm_d, d_bad = _arm_d()
+    print("  ARM D (a brace in a literal or comment does not end a test block):  %s%s"
+          % ("PASS" if arm_d else "FAIL", "" if arm_d else "  bad=%r" % d_bad))
+    ok = arm_a and arm_b and arm_c and arm_d
     print("SELF-TEST: %s" % ("PASS" if ok else "FAIL"))
     return 0 if ok else 1
 
