@@ -45595,5 +45595,43 @@
       "op": "IndexedMatMul",
       "reference": "f64 product of the f32 activations and the selected dequantized weights"
     }
+  },
+  {
+    "kernel_ref": "matmul_k_split",
+    "backend": "Cpu",
+    "dtypes": [
+      "F32",
+      "F32",
+      "F32"
+    ],
+    "kernel_revision_hash": 15827538388145206376,
+    "claim": "bit_stable_on_same_hardware",
+    "result": "pass",
+    "verified_at": "epoch:1798051697",
+    "protocol_version": 1,
+    "evidence": {
+      "harness": "task-4.5b/seed_cpu_ledger",
+      "output_seeded": false,
+      "repeat_calls": 16
+    }
+  },
+  {
+    "kernel_ref": "MatMulKSplit",
+    "backend": "Cpu",
+    "dtypes": [
+      "F32",
+      "F32",
+      "F32"
+    ],
+    "kernel_revision_hash": 2393334975143854053,
+    "claim": "bit_stable_on_same_hardware",
+    "result": "pass",
+    "verified_at": "epoch:1798051698",
+    "protocol_version": 1,
+    "evidence": {
+      "harness": "gap-207/seed_cpu_ledger::primitive",
+      "output_seeded": false,
+      "repeat_calls": 16
+    }
   }
 ]

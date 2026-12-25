@@ -46,6 +46,7 @@ pub mod indexed_matmul;
 pub mod inplace_affine;
 pub mod layer_norm_last_dim;
 pub mod layer_norm_last_dim_backward;
+pub mod matmul_k_split;
 pub mod matmul_top_k;
 pub mod nf4_matmul;
 pub mod paged_attn;
@@ -372,6 +373,9 @@ pub enum FusedOpParams {
     TopKLastDim { k: usize },
     /// MatMulTopK: `TopKLastDim(a @ b)` fused (`k` static).
     MatMulTopK { k: usize },
+    /// MatMulKSplit: `a @ b` summed over `k_slices` slices of the contracted axis, partials
+    /// added in ascending slice order (row 172 item 4). `K % k_slices == 0`.
+    MatMulKSplit { k_slices: usize },
     /// Conv2DEpilogue: a 2-D convolution followed by an ELEMENTWISE RECIPE over
     /// its output (row 172 item 3). `recipe` binds `0` = the conv output and
     /// `1..` = the extra operands; `scalars` fill its open slots in pre-order.
@@ -738,6 +742,11 @@ impl FusedOpParams {
                 tag: 26,
                 bits: Vec::new(),
                 ints: vec![*k as i64],
+            },
+            FusedOpParams::MatMulKSplit { k_slices } => FusedOpParamsKey {
+                tag: 30,
+                bits: Vec::new(),
+                ints: vec![*k_slices as i64],
             },
             // The recipe is keyed by its derived `Debug` text, byte for byte: it
             // names every tag, attribute and bind, so two different recipes
@@ -1338,6 +1347,10 @@ impl FusedOps {
     /// IndexedMatMul: a matmul that picks its weight per row from a stack
     /// (ROADMAP row 180).
     pub const INDEXED_MATMUL: FusedOpId = FusedOpId(30);
+
+    /// MatMulKSplit: a matmul summed over a stated split of the contracted axis (ROADMAP
+    /// row 172 item 4).
+    pub const MATMUL_K_SPLIT: FusedOpId = FusedOpId(31);
 }
 
 /// Process-wide default registry: the union of every fused op's
@@ -1386,7 +1399,8 @@ fn build_default_registry() -> fuel_ir::Result<FusedOpRegistry> {
         .with_entry(top_k_last_dim::entry())?
         .with_entry(matmul_top_k::entry())?
         .with_entry(conv2d_epilogue::entry())?
-        .with_entry(indexed_matmul::entry())
+        .with_entry(indexed_matmul::entry())?
+        .with_entry(matmul_k_split::entry())
 }
 
 #[cfg(test)]

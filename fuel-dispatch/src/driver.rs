@@ -229,6 +229,7 @@ impl PassRegistry {
             .with_pathfinder(Box::new(
                 crate::conv_epilogue_pathfinder::ConvEpiloguePathfinder,
             ))
+            .with_pathfinder(Box::new(crate::k_split_pathfinder::KSplitPathfinder))
             .with_pathfinder(Box::new(
                 crate::runtime_fused_pathfinder::RuntimeFusedArmPathfinder,
             ))

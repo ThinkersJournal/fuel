@@ -7,6 +7,10 @@ This documents the main changes to the `fuel` workspace.
 
 - `fuel-quantized`: Q6K `from_float` and `from_float_imatrix` now refuse a slice that is too short.
 
+## 0.103.1 — additive: the sliced-contraction matmul fused op, a CPU f32 kernel and a planner arm
+
+- Additive (`fuel-graph`, `fuel-dispatch`, `fuel-cpu-backend`, `fuel-ir`): a fused sliced-contraction matmul op with a CPU f32 kernel and a planner arm with measured thresholds; the price rule for the op is a fixed ordering.
+
 ## 0.103.0 — **BREAKING**: typed errors for conv2d_direct, set_layout, retain_indices and more public functions
 
 - Breaking (`fuel-conv`, `fuel-graph`, `fuel-dispatch`, `fuel-ir`, `fuel-transformers`): the public functions named in the PR return a `Result` and give an error that names the problem when given input they cannot use; `ConvError` and `FdxValidationError::ShapeStridesLengthMismatch` are new.

@@ -2067,9 +2067,10 @@ mod tests {
         // (delta +1, predicted). MATMUL_TOP_K (row 172 item 2 step B) is the
         // 28th entry, the 27th covered (delta +1, predicted). CONV2D_EPILOGUE is
         // the 28th covered. INDEXED_MATMUL (row 180) is the 29th (delta +1).
+        // MATMUL_K_SPLIT (row 172 item 4) is the 30th (delta +1, predicted).
         assert_eq!(
-            covered, 29,
-            "expected 29 fused ops covered by bit-stable CPU impls, got {covered}",
+            covered, 30,
+            "expected 30 fused ops covered by bit-stable CPU impls, got {covered}",
         );
     }
 
