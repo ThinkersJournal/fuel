@@ -150,6 +150,10 @@ pub(crate) fn element_kind_to_dtype(ek: ElementKind) -> Option<DType> {
         | ElementKind::U256
         | ElementKind::F8E3M4
         | ElementKind::F8UE4M3 => return None,
+        // unpopped-vocab 0.157 added these; Fuel has no `DType` for any of them.
+        ElementKind::Fp8E4M3B15 | ElementKind::F8UE5M3 | ElementKind::I2 | ElementKind::U2 => {
+            return None;
+        }
     })
 }
 
