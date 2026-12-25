@@ -150,6 +150,10 @@ pub(crate) fn element_kind_to_dtype(ek: ElementKind) -> Option<DType> {
         | ElementKind::U256
         | ElementKind::F8E3M4
         | ElementKind::F8UE4M3 => return None,
+        // unpopped-vocab 0.157 added these; Fuel has no `DType` for any of them.
+        ElementKind::Fp8E4M3B15 | ElementKind::F8UE5M3 | ElementKind::I2 | ElementKind::U2 => {
+            return None;
+        }
     })
 }
 
@@ -352,6 +356,23 @@ mod tests {
             dtype_to_element_kind(DType::I16).is_none(),
             "I16 has no ElementKind spelling (the seam has S8/U8/I32/I64/U32, no 16-bit int) — it must decline, not substitute — a lossy mapping asks about a different kernel than the caller's",
         );
+    }
+
+    #[test]
+    fn the_vocab_0_157_kinds_fuel_has_no_dtype_for_decline_by_name() {
+        use super::element_kind_to_dtype;
+        for ek in [
+            ElementKind::Fp8E4M3B15,
+            ElementKind::F8UE5M3,
+            ElementKind::I2,
+            ElementKind::U2,
+        ] {
+            assert_eq!(
+                element_kind_to_dtype(ek),
+                None,
+                "{ek:?} has no Fuel DType: it must decline, not map onto a lookalike"
+            );
+        }
     }
 
     /// **FP8 (E4M3/E5M2) maps to baracuda's OCP FP8 element kinds — GAP-177 (ii).**
