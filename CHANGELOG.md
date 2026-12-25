@@ -3,6 +3,11 @@ This documents the main changes to the `fuel` workspace.
 
 > **0.42.0 is not a `main` version.** It is reserved for a seam-only crates.io release (`fuel-kernel-seam-types` and `fuel-kernel-seam` on `unpopped-vocab` ^0.43.2) cut from the branch `seam-vocab-043`. Versions on `main` go 0.41.x, then 0.43.0 (the vocabulary bump); do not stamp 0.42.0 on `main`.
 
+## Unreleased — **BREAKING**: dependency updates
+
+- Breaking: `unpopped-vocab` 0.152, `fireline-grammar` and `fireline-synth` 0.29, `baracuda-cuda-seam` 0.152, the `kiss-*` crates 0.10 and the `mlmf-*` crates 0.13. Their types appear in public signatures, so depend on the same versions.
+- The other direct dependencies are updated to their latest compatible releases, including the `baracuda` family at 0.1.0-alpha.309.
+
 ## 0.103.1 — additive: the sliced-contraction matmul fused op, a CPU f32 kernel and a planner arm
 
 - Additive (`fuel-graph`, `fuel-dispatch`, `fuel-cpu-backend`, `fuel-ir`): a fused sliced-contraction matmul op with a CPU f32 kernel and a planner arm with measured thresholds; the price rule for the op is a fixed ordering.

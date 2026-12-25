@@ -481,26 +481,26 @@ dependencies = [
 
 [[package]]
 name = "baracuda-cuda-emit"
-version = "0.75.1"
+version = "0.152.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "cf4068d7ac54f89cf94dc13e2251f694f39a991e5b3e50f4a65b0e6b40c4891b"
+checksum = "778a05f4d9f6b5db0e52b41fb62f331699728570247c237cff78bb4d60b5d90d"
 dependencies = [
  "baracuda-nvrtc",
  "unpopped",
- "unpopped-vocab 0.75.9",
+ "unpopped-vocab",
 ]
 
 [[package]]
 name = "baracuda-cuda-seam"
-version = "0.75.0"
+version = "0.152.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "876424cf807b70c848eb1d79b8692d2443eb95c57b1bbe9a0ce8d402144ea019"
+checksum = "340e2a5cd5071919218671cded85bb7c33aadd7cd344fd238465d8c6fa7ffcc4"
 dependencies = [
  "baracuda-cuda-emit",
  "fireline-grammar",
  "fireline-synth",
  "unpopped",
- "unpopped-vocab 0.75.9",
+ "unpopped-vocab",
 ]
 
 [[package]]
@@ -655,7 +655,7 @@ dependencies = [
  "float8",
  "half",
  "thiserror 2.0.24",
- "unpopped-vocab 0.152.1",
+ "unpopped-vocab",
 ]
 
 [[package]]
@@ -716,7 +716,7 @@ checksum = "02b457dc84ee3029788865027589fc5652096ce3b1e4b22600e5410d86358bb1"
 dependencies = [
  "float8",
  "half",
- "unpopped-vocab 0.152.1",
+ "unpopped-vocab",
 ]
 
 [[package]]
@@ -1114,7 +1114,7 @@ version = "3.1.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "faf9468729b8cbcea668e36183cb69d317348c2e08e994829fb56ebfdfbaac34"
 dependencies = [
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -1689,7 +1689,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e35d6e78f4cebb90e51d543db8fe41528851d6deeef6ef21ebd4bfdc1e784776"
 dependencies = [
  "libc",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -1754,18 +1754,18 @@ checksum = "f35b0b9b788e7109a8eb0607f5c8a13495edee3ef8e246f60f0664a7cd25b277"
 
 [[package]]
 name = "fireline-grammar"
-version = "0.19.0"
+version = "0.29.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0d71dff9d18e154ea7ea0de9737977fd0c0e0279197cecd864b836a5c145d1d5"
+checksum = "14a7ae90168822652e870eb48917d2a12f431e9953b33918ec6a84b0983e8b58"
 
 [[package]]
 name = "fireline-synth"
-version = "0.19.0"
+version = "0.29.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e976bb8506427e73deaa62a25830abe4aea4a881f945d31f77251dc72d0afb8f"
+checksum = "5bc7152919fc08b02426230bd8d3f19745d385009cde4044bf96d184404d864e"
 dependencies = [
  "fireline-grammar",
- "unpopped-vocab 0.75.9",
+ "unpopped-vocab",
 ]
 
 [[package]]
@@ -1991,7 +1991,7 @@ dependencies = [
  "fuel-quantized",
  "fuel-test-support",
  "half",
- "unpopped-vocab 0.75.9",
+ "unpopped-vocab",
 ]
 
 [[package]]
@@ -2041,7 +2041,7 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.24",
  "tracing",
- "unpopped-vocab 0.75.9",
+ "unpopped-vocab",
 ]
 
 [[package]]
@@ -3219,9 +3219,9 @@ dependencies = [
 
 [[package]]
 name = "icu_collections"
-version = "2.4.0"
+version = "2.3.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "fe090a42a0d3140fed8c63263ed1fecc02422cb2f4bfe55cd8de2de1b8e105dd"
+checksum = "fa68d21081c4a05d5a901a1c62add574c77048b6a1c67be3b50ce0b60d4ca513"
 dependencies = [
  "displaydoc",
  "potential_utf",
@@ -3246,9 +3246,9 @@ dependencies = [
 
 [[package]]
 name = "icu_normalizer"
-version = "2.4.0"
+version = "2.3.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "404a3b8c486f205c87fe7f23ab6894d84a4ad76d6e4671ae1981ba7def87c599"
+checksum = "12f9cf5f235641ed274641dd81c3f28d870e276763d0797aeeab72317b1c646f"
 dependencies = [
  "icu_collections",
  "icu_normalizer_data",
@@ -3260,15 +3260,15 @@ dependencies = [
 
 [[package]]
 name = "icu_normalizer_data"
-version = "2.4.0"
+version = "2.3.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "20f0088bfb7441f7a37fa0c9e20cb1e9cba1cac6b9ce8cd2a6dc44294f8e8cbc"
+checksum = "1563da1ed3e0b3bf3d74c9b85917ac9c56464d2f57242270c09c9e752f8021a0"
 
 [[package]]
 name = "icu_properties"
-version = "2.4.0"
+version = "2.3.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2ea83d991c56158f7cf898bf86436c1dfe7c07ee82fe88951f2695c9f37a379f"
+checksum = "7e7ca276ad3145661a65914e6daf131ca5120cd3dcee8f8f3214b8875184a148"
 dependencies = [
  "displaydoc",
  "icu_collections",
@@ -3281,9 +3281,9 @@ dependencies = [
 
 [[package]]
 name = "icu_properties_data"
-version = "2.4.0"
+version = "2.3.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b98f29af82d02b163fe50161388350e743bb3107cc8e8c2f7314cb505faddfcf"
+checksum = "e590f038c1464a96894fd6d10127e90a8be4509f56ff7ecef851b15cee0b7caa"
 
 [[package]]
 name = "icu_provider"
@@ -3515,21 +3515,21 @@ dependencies = [
 
 [[package]]
 name = "kiss-classify-vocab"
-version = "0.9.0"
+version = "0.10.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "acf42466c3dac2ad7d2e378f2f3b1a3968739240e60142b73c95596d259ce61d"
+checksum = "d364c4973163a6f02cbf8a4b31b7b280b5bdb6fb12c1e427a7265467882f0cb9"
 
 [[package]]
 name = "kiss-ops-vocab"
-version = "0.9.0"
+version = "0.10.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5c9c061c75a28df214bfbedccca59b0e57bfd5584ab3e6a9c2e5975dc132f162"
+checksum = "9c6a6718240e481dc112024da33ed304b5806d40495ad5895e1e54a07d5cf051"
 
 [[package]]
 name = "kiss-ref-core"
-version = "0.9.0"
+version = "0.10.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2478751a62e461be58374defcd762f4b4d206640b2029b263af5c5ba72b1aeea"
+checksum = "3c8639f74a7285e8064b3f8de1b01ba35553c29dff685bb402fc56a7a45d6bc8"
 dependencies = [
  "half",
  "kiss-classify-vocab",
@@ -3675,7 +3675,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b3ae8f6d608c795738406608304d30a2dfbdc8e58e44f7ba43236da5208ded3c"
 dependencies = [
  "macro_rules_attribute-proc_macro",
- "pastey 0.2.3",
+ "pastey 0.2.4",
 ]
 
 [[package]]
@@ -3793,9 +3793,9 @@ dependencies = [
 
 [[package]]
 name = "mlmf-awq"
-version = "0.12.3"
+version = "0.13.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "29137fc33c79ca5c3250b6eabf45493cdf554dafbe78f226b63d6998c4972716"
+checksum = "7880f47b21206763f06570502fc8d853f2dbef046924a8259d12fa7a59ac9d06"
 dependencies = [
  "mlmf-core",
  "serde_json",
@@ -3803,9 +3803,9 @@ dependencies = [
 
 [[package]]
 name = "mlmf-core"
-version = "0.12.3"
+version = "0.13.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "54b3ceff490d0d7c2ec817239c0395f544a8ddb5ebd21114b5beb6d9aff8304e"
+checksum = "95e901f59a682381ba6f74a1977108d60db081de1dadb6396f9de8fd49d52514"
 dependencies = [
  "bytemuck",
  "smallvec",
@@ -3814,18 +3814,18 @@ dependencies = [
 
 [[package]]
 name = "mlmf-ggml"
-version = "0.12.3"
+version = "0.13.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b7e37a5c1b8812a20b7c55ef8e2ea36fc091e4e109c17e0e9c916e75ea2be01d"
+checksum = "54c16c8c54c38f139a61527fc5e3b3b2d0ef50811fe027a76e402e59311006e0"
 dependencies = [
  "mlmf-core",
 ]
 
 [[package]]
 name = "mlmf-gguf"
-version = "0.12.3"
+version = "0.13.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7b0d4c5dffb39c38963bd820ab6d883a6ad9787d3acf6828e8b6bacd50809f79"
+checksum = "8413df6d95486c402ea15d7357cd6933114fe0df8313a6676367263b6526ab34"
 dependencies = [
  "mlmf-core",
  "mlmf-ggml",
@@ -3833,9 +3833,9 @@ dependencies = [
 
 [[package]]
 name = "mlmf-safetensors"
-version = "0.12.3"
+version = "0.13.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "25ca84aa2a0bc36bea91a88edd177171a107091d6dd169151f5702d9eb1b626e"
+checksum = "1b953efc759fed409aa04fa6752055e238a3553a7ed6948bebd2d23ffa4fc0ef"
 dependencies = [
  "mlmf-core",
  "serde_json",
@@ -3843,9 +3843,9 @@ dependencies = [
 
 [[package]]
 name = "mlmf-source-file"
-version = "0.12.3"
+version = "0.13.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d5f4e0c4e9fc50d8f107962ced418dc96d3ed65eb44c67594b52d242cab5bd9c"
+checksum = "f3e0c5af8aa2ace31c5c9b0887c57ac3748a6406745f51462a57c8edd5e8d944"
 dependencies = [
  "memmap2",
  "mlmf-core",
@@ -4364,9 +4364,9 @@ checksum = "35fb2e5f958ec131621fdd531e9fc186ed768cbe395337403ae56c17a74c68ec"
 
 [[package]]
 name = "pastey"
-version = "0.2.3"
+version = "0.2.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2ee67f1008b1ba2321834326597b8e186293b049a023cdef258527550b9935b4"
+checksum = "7a28d003a040eac4d70a6c40185593e79451f27a6e870dcdfb90b53fa7b2083b"
 
 [[package]]
 name = "pathdiff"
@@ -4677,7 +4677,7 @@ dependencies = [
  "once_cell",
  "socket2",
  "tracing",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -5059,7 +5059,7 @@ dependencies = [
  "errno",
  "libc",
  "linux-raw-sys",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -5116,7 +5116,7 @@ dependencies = [
  "security-framework",
  "security-framework-sys",
  "webpki-root-certs",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -5825,7 +5825,7 @@ dependencies = [
  "getrandom 0.4.4",
  "once_cell",
  "rustix",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -6293,24 +6293,14 @@ checksum = "39ec24b3121d976906ece63c9daad25b85969647682eee313cb5779fdd69e14e"
 
 [[package]]
 name = "unpopped"
-version = "0.75.9"
+version = "0.152.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "046510fadc03a06017ef7755cba75a71f6069d703ba95ff050e75e21e0908b1d"
+checksum = "b5419a25f3b16824c992d63309616ddc590fd3f184b2e0128e1df63300d366c7"
 dependencies = [
  "libm",
  "serde",
  "serde_json",
- "unpopped-vocab 0.75.9",
-]
-
-[[package]]
-name = "unpopped-vocab"
-version = "0.75.9"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "939d6965d7aa6a6173bcfa17ef412371a53fa8a82cf5e234d34000b5e20af3d4"
-dependencies = [
- "float8",
- "half",
+ "unpopped-vocab",
 ]
 
 [[package]]
@@ -6644,7 +6634,7 @@ version = "0.1.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c2a7b1c03c876122aa43f3020e6c3c3ee5c05081c9a00739faf7503aeba10d22"
 dependencies = [
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

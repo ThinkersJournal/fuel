@@ -325,7 +325,7 @@ baracuda-nvrtc         = { version = "0.1.0-alpha.278" }
 # prerelease would not float to the next alpha anyway). Fuel names only the seam crate; emit comes with it.
 # 0.1.0-alpha.2 (2026-10-24) requires fuel-kernel-seam{,-types} ^0.24.0 (alpha.161 required ^0.23.0, which
 # left two seam crates in a 0.24 workspace). 0.1.0-alpha.15 (2026-10-24) requires them on ^0.25 (built on 0.25.10).
-baracuda-cuda-seam     = { version = "0.75.0" }
+baracuda-cuda-seam     = { version = "0.152.1" }
 baracuda-nccl-sys      = { version = "0.1.0-alpha.278" }
 baracuda-nccl          = { version = "0.1.0-alpha.278", features = ["half-crate"] }
 baracuda-cutlass       = { version = "0.1.0-alpha.278" }
@@ -350,12 +350,12 @@ baracuda-cutlass       = { version = "0.1.0-alpha.278" }
 # upstream. baracuda-kernels-types (alpha.158) still resolves 0.22 for the telemetry/cuda paths until Baracuda
 # publishes a 0.38 family (it moves last), so that path keeps its separate vocab copy.
 # 0.40.0 (2026-11-01, PM task): Baracuda's own bump needs Fuel on 0.40 so its lock holds one copy, not 0.38.4 + 0.40.0.
-unpopped-vocab         = { version = "~0.75" }
+unpopped-vocab         = { version = "~0.152" }
 # FireLine kernel-seam crates (wave 1): the grammar and the JIT envelope that used to be fuel-kernel-seam-types and
 # fuel-kernel-seam. `~` pins: pre-1.0, a minor bump is breaking. (fireline-announce, the former -announce crate, is
 # not a Fuel dependency: nothing in Fuel imported it.)
-fireline-grammar       = { version = "~0.19" }
-fireline-synth         = { version = "~0.19" }
+fireline-grammar       = { version = "~0.29" }
+fireline-synth         = { version = "~0.29" }
 baracuda-kernels-types = { version = "0.1.0-alpha.278" }
 baracuda-kernels-sys   = { version = "0.1.0-alpha.278", features = [
     "cudnn",
