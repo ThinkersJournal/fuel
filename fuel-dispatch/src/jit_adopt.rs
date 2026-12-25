@@ -358,6 +358,23 @@ mod tests {
         );
     }
 
+    #[test]
+    fn the_vocab_0_157_kinds_fuel_has_no_dtype_for_decline_by_name() {
+        use super::element_kind_to_dtype;
+        for ek in [
+            ElementKind::Fp8E4M3B15,
+            ElementKind::F8UE5M3,
+            ElementKind::I2,
+            ElementKind::U2,
+        ] {
+            assert_eq!(
+                element_kind_to_dtype(ek),
+                None,
+                "{ek:?} has no Fuel DType: it must decline, not map onto a lookalike"
+            );
+        }
+    }
+
     /// **FP8 (E4M3/E5M2) maps to baracuda's OCP FP8 element kinds — GAP-177 (ii).**
     ///
     /// Behaviour change: FP8-operand regions become adoptable on the JIT path
