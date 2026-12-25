@@ -8,6 +8,10 @@ This documents the main changes to the `fuel` workspace.
 - Added (`fuel-quantized`): `to_float_checked`, `from_float_checked`, `from_float_imatrix_checked`, and `QuantizedType::try_from_float` / `try_from_float_imatrix` return an error that names the problem when given input they cannot use. The CPU, CUDA and Metal quantize and dequantize paths use them.
 - Changed (`fuel-tensor-tools`): requantizing a tensor that is not a whole number of target blocks now returns an error.
 
+## 0.103.2 — Q6K quantize refuses a short slice
+
+- `fuel-quantized`: Q6K `from_float` and `from_float_imatrix` now refuse a slice that is too short.
+
 ## 0.103.1 — additive: the sliced-contraction matmul fused op, a CPU f32 kernel and a planner arm
 
 - Additive (`fuel-graph`, `fuel-dispatch`, `fuel-cpu-backend`, `fuel-ir`): a fused sliced-contraction matmul op with a CPU f32 kernel and a planner arm with measured thresholds; the price rule for the op is a fixed ordering.

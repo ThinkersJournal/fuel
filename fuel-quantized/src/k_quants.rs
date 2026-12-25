@@ -1502,7 +1502,7 @@ impl GgmlType for BlockQ6K {
     const BLCK_SIZE: usize = QK_K;
 
     fn from_float(xs: &[f32], ys: &mut [Self]) {
-        debug_assert_eq!(
+        assert_eq!(
             xs.len(),
             ys.len() * Self::BLCK_SIZE,
             "quantize_row_q6k: size mismatch {} {} {}",
@@ -1574,7 +1574,7 @@ impl GgmlType for BlockQ6K {
     }
 
     fn from_float_imatrix(xs: &[f32], ys: &mut [Self], imatrix_weights: &[f32], n_per_row: usize) {
-        debug_assert_eq!(
+        assert_eq!(
             xs.len(),
             ys.len() * Self::BLCK_SIZE,
             "quantize_row_q6k imatrix: size mismatch {} {} {}",
@@ -1584,6 +1584,11 @@ impl GgmlType for BlockQ6K {
         );
         let mut l = [0i8; QK_K];
         let mut scales = [0f32; QK_K / 16];
+        let rows = n_per_row / QK_K;
+        assert!(
+            ys.is_empty() || (rows > 0 && imatrix_weights.len() >= rows.min(ys.len()) * QK_K),
+            "quantize_row_q6k imatrix: too few importance weights for n_per_row {n_per_row}"
+        );
         let mut x = xs.as_ptr();
         let imatrix_weights = imatrix_weights.as_ptr();
         let l = l.as_mut_ptr();
@@ -2062,5 +2067,36 @@ mod checked_tests {
         let mut out = [0f32; QK8_1];
         let r = to_float_checked(&[BlockQ8_1::zeros()], &mut out);
         assert!(message(r).contains("no decoder"));
+    }
+}
+
+#[cfg(test)]
+mod q6k_short_slice_tests {
+    use super::*;
+
+    #[test]
+    #[should_panic(expected = "quantize_row_q6k: size mismatch")]
+    fn q6k_from_float_short_slice_is_refused() {
+        let mut ys = [BlockQ6K::zeros(); 2];
+        BlockQ6K::from_float(&[0.0; QK_K], &mut ys);
+    }
+
+    #[test]
+    #[should_panic(expected = "quantize_row_q6k imatrix: size mismatch")]
+    fn q6k_from_float_imatrix_short_slice_is_refused() {
+        let mut ys = [BlockQ6K::zeros(); 2];
+        BlockQ6K::from_float_imatrix(&[0.0; QK_K], &mut ys, &[1.0; QK_K], QK_K);
+    }
+
+    #[test]
+    fn q6k_from_float_imatrix_empty_call_returns() {
+        BlockQ6K::from_float_imatrix(&[], &mut [], &[], 0);
+    }
+
+    #[test]
+    #[should_panic(expected = "too few importance weights")]
+    fn q6k_from_float_imatrix_short_weights_are_refused() {
+        let mut ys = [BlockQ6K::zeros(); 1];
+        BlockQ6K::from_float_imatrix(&[0.0; QK_K], &mut ys, &[1.0; 16], QK_K);
     }
 }
