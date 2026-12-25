@@ -504,8 +504,13 @@ fn group_norm(
     eps: f64,
 ) -> Result<Tensor> {
     let hidden = n_heads * head_size;
-    assert_eq!(gain.len(), hidden);
-    assert_eq!(bias.len(), hidden);
+    if gain.len() != hidden || bias.len() != hidden {
+        fuel_ir::bail!(
+            "group_norm: gain len {} and bias len {} must both be {hidden}",
+            gain.len(),
+            bias.len()
+        );
+    }
     let xh = x.reshape(Shape::from_dims(&[batch, seq, n_heads, head_size]))?;
     let mean = xh.mean_dim(3_usize)?; // (b, seq, n_heads)
     let mean_bc = mean
@@ -666,6 +671,20 @@ impl Rwkv5Weights {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn group_norm_affine_of_the_wrong_length_is_an_error() {
+        let x =
+            Tensor::from_f32(vec![1.0; 8], Shape::from_dims(&[1, 2, 4]), &Device::cpu()).unwrap();
+        let run = |gain: usize, bias: usize| {
+            let gain: Arc<[f32]> = Arc::from(vec![1.0; gain]);
+            let bias: Arc<[f32]> = Arc::from(vec![0.0; bias]);
+            group_norm(&x, &gain, &bias, 1, 2, 2, 2, 1e-5).map(|_| ())
+        };
+        assert!(run(4, 4).is_ok());
+        assert!(run(3, 4).is_err());
+        assert!(run(4, 5).is_err());
+    }
 
     fn tiny_weights(cfg: &Rwkv5Config) -> Rwkv5Weights {
         let mut s: u32 = 91009;

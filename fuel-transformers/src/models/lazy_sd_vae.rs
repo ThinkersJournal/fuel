@@ -376,11 +376,9 @@ fn group_norm(
     h: usize,
     w: usize,
 ) -> fuel_ir::error::Result<Tensor> {
-    assert_eq!(
-        c % groups,
-        0,
-        "group_norm: C={c} not divisible by groups={groups}"
-    );
+    if groups == 0 || !c.is_multiple_of(groups) {
+        fuel_ir::bail!("group_norm: C={c} not divisible by groups={groups}");
+    }
     let cpg = c / groups;
     let m = cpg * h * w; // elements per group
 
@@ -706,6 +704,21 @@ impl SdVaeDecoder {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn group_norm_channels_that_do_not_split_into_the_groups_are_an_error() {
+        let x = Tensor::from_f32(
+            vec![1.0; 16],
+            Shape::from_dims(&[1, 4, 2, 2]),
+            &fuel_tensor::Device::cpu(),
+        )
+        .unwrap();
+        let affine: Arc<[f32]> = Arc::from(vec![1.0; 4]);
+        let run = |groups| group_norm(&x, &affine, &affine, groups, 1e-5, 4, 2, 2).map(|_| ());
+        assert!(run(2).is_ok());
+        assert!(run(3).is_err());
+        assert!(run(0).is_err());
+    }
 
     fn arc(v: Vec<f32>) -> Arc<[f32]> {
         Arc::from(v)

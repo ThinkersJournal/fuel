@@ -295,11 +295,12 @@ fn apply_conv_transpose1d(
 fn apply_snake1d(x: &Tensor, s: &Snake1dWeights, anchor: &Tensor) -> Result<Tensor> {
     let dims = x.shape();
     let dims = dims.dims();
-    assert_eq!(
-        dims[1], s.channels,
-        "snake1d: channel mismatch {} vs {}",
-        dims[1], s.channels
-    );
+    if dims.get(1) != Some(&s.channels) {
+        fuel_ir::bail!(
+            "snake1d: input shape {dims:?} needs {} channels in dim 1",
+            s.channels
+        );
+    }
     let alpha = anchor
         .const_f32_like(Arc::clone(&s.alpha), Shape::from_dims(&[s.channels]))?
         .reshape(Shape::from_dims(&[1, s.channels, 1]))?
@@ -677,6 +678,21 @@ impl DacWeights {
 mod tests {
     use super::*;
     use fuel_tensor::Device;
+
+    #[test]
+    fn a_snake_input_with_the_wrong_channel_count_is_an_error() {
+        let x =
+            Tensor::from_f32(vec![0.5; 6], Shape::from_dims(&[1, 2, 3]), &Device::cpu()).unwrap();
+        let run = |channels: usize| {
+            let s = Snake1dWeights {
+                alpha: Arc::from(vec![1.0; channels]),
+                channels,
+            };
+            apply_snake1d(&x, &s, &x).map(|_| ())
+        };
+        assert!(run(2).is_ok());
+        assert!(run(3).is_err());
+    }
 
     fn rng_seed(seed: u32) -> impl FnMut() -> f32 {
         let mut s = seed;
