@@ -5,8 +5,8 @@ This documents the main changes to the `fuel` workspace.
 
 ## Unreleased — **BREAKING**: dependency updates
 
-- Breaking: `unpopped-vocab` 0.152, `fireline-grammar` and `fireline-synth` 0.29, `baracuda-cuda-seam` 0.152, the `kiss-*` crates 0.10 and the `mlmf-*` crates 0.13. Their types appear in public signatures, so depend on the same versions.
-- The other direct dependencies are updated to their latest compatible releases, including the `baracuda` family at 0.1.0-alpha.309.
+- Breaking: `unpopped-vocab` 0.157, `fireline-grammar` and `fireline-synth` 0.30, `baracuda-cuda-seam` 0.157, the `kiss-*` crates 0.10 and the `mlmf-*` crates 0.13. Their types appear in public signatures, so depend on the same versions.
+- The other direct dependencies are updated to their latest compatible releases, including the `baracuda` family at 0.1.0-alpha.310.
 
 ## 0.103.1 — additive: the sliced-contraction matmul fused op, a CPU f32 kernel and a planner arm
 
