@@ -154,6 +154,10 @@ pub(crate) fn element_kind_to_dtype(ek: ElementKind) -> Option<DType> {
         ElementKind::Fp8E4M3B15 | ElementKind::F8UE5M3 | ElementKind::I2 | ElementKind::U2 => {
             return None;
         }
+        // unpopped-vocab 0.166 added `S1Z4M11`: a 16-bit integer defined by its value range
+        // `[-2047, 2047]`. Fuel's `I16` spans the full 16-bit range, so a name or width match
+        // would be a different type; it declines by name.
+        ElementKind::S1Z4M11 => return None,
     })
 }
 
@@ -366,6 +370,7 @@ mod tests {
             ElementKind::F8UE5M3,
             ElementKind::I2,
             ElementKind::U2,
+            ElementKind::S1Z4M11,
         ] {
             assert_eq!(
                 element_kind_to_dtype(ek),
