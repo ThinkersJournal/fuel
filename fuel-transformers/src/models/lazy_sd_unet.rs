@@ -493,7 +493,7 @@ fn transformer_block(
     n: usize,
 ) -> fuel_ir::error::Result<Tensor> {
     let head_dim = cfg.attention_head_dim;
-    if head_dim == 0 || c % head_dim != 0 {
+    if head_dim == 0 || !c.is_multiple_of(head_dim) {
         fuel_ir::bail!(
             "SD UNet attention: channel width {c} must be a non-zero multiple of \
              attention_head_dim {head_dim}"
