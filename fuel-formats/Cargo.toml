@@ -22,7 +22,7 @@
     memmap2         = { workspace = true }
     yoke            = { workspace = true }
     mlmf-core        = { version = "0.12" }
-    mlmf-safetensors = { version = "0.12" }
+    mlmf-safetensors = { version = "0.13" }
     zip             = { workspace = true }
 
 [features]
