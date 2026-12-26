@@ -1991,7 +1991,7 @@ dependencies = [
  "fuel-quantized",
  "fuel-test-support",
  "half",
- "unpopped-vocab 0.75.9",
+ "unpopped-vocab 0.116.15",
 ]
 
 [[package]]
@@ -2041,7 +2041,7 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.21",
  "tracing",
- "unpopped-vocab 0.75.9",
+ "unpopped-vocab 0.116.15",
 ]
 
 [[package]]
