@@ -1135,7 +1135,7 @@ pub(crate) mod tests {
             };
             let out_major = transposed(v, 256, 256);
             let mut blocks = vec![T::zeros(); out_major.len() / T::BLCK_SIZE];
-            T::from_float(&out_major, &mut blocks);
+            fuel_quantized::from_float_checked(&out_major, &mut blocks).unwrap();
             bytemuck::cast_slice(&blocks).to_vec()
         }
         let quantize = |w: &mut WeightStorage, dtype: GgmlDType, stack: &mut Vec<u8>| {

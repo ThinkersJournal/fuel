@@ -55,9 +55,9 @@ fn data(len: usize, salt: usize) -> Vec<f32> {
 fn quantize<T: GgmlType>(n: usize, k: usize) -> (Vec<u8>, Vec<f32>) {
     let w = data(n * k, 3);
     let mut blocks = vec![T::zeros(); n * k / T::BLCK_SIZE];
-    T::from_float(&w, &mut blocks);
+    fuel_quantized::from_float_checked(&w, &mut blocks).unwrap();
     let mut deq = vec![0.0f32; n * k];
-    T::to_float(&blocks, &mut deq);
+    fuel_quantized::to_float_checked(&blocks, &mut deq).unwrap();
     (bytemuck::cast_slice(&blocks).to_vec(), deq)
 }
 

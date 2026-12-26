@@ -11654,7 +11654,7 @@ mod tests {
         let w_f32 = vec![1.0_f32; n * k];
         let blocks_per_row = k / BlockQ5_0::BLCK_SIZE;
         let mut w_blocks = vec![BlockQ5_0::zeros(); n * blocks_per_row];
-        BlockQ5_0::from_float(&w_f32, &mut w_blocks);
+        fuel_quantized::from_float_checked(&w_f32, &mut w_blocks).unwrap();
         // Reinterpret block slice as bytes (BlockQ5_0 is #[repr(C)]).
         let bytes_per_block = std::mem::size_of::<BlockQ5_0>();
         let w_bytes: Vec<u8> = unsafe {
@@ -11739,7 +11739,7 @@ mod tests {
         let w_f32 = vec![1.0_f32; n * k];
         let blocks_per_row = k / BlockQ6K::BLCK_SIZE;
         let mut w_blocks = vec![BlockQ6K::zeros(); n * blocks_per_row];
-        BlockQ6K::from_float(&w_f32, &mut w_blocks);
+        fuel_quantized::from_float_checked(&w_f32, &mut w_blocks).unwrap();
         let bytes_per_block = std::mem::size_of::<BlockQ6K>();
         let w_bytes: Vec<u8> = unsafe {
             std::slice::from_raw_parts(

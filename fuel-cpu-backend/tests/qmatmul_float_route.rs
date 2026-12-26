@@ -47,7 +47,7 @@ impl Lcg {
 fn quantized<T: GgmlType>(rng: &mut Lcg, n: usize, k: usize) -> Vec<u8> {
     let w = rng.unit(n * k);
     let mut blocks = vec![T::zeros(); n * k / T::BLCK_SIZE];
-    T::from_float(&w, &mut blocks);
+    fuel_quantized::from_float_checked(&w, &mut blocks).unwrap();
     blocks_as_bytes(&blocks).to_vec()
 }
 
@@ -68,7 +68,7 @@ fn dequant<T: GgmlType>(bytes: &[u8]) -> Vec<f32> {
     let mut blocks = vec![T::zeros(); bytes.len() / std::mem::size_of::<T>()];
     bytemuck::cast_slice_mut::<T, u8>(&mut blocks).copy_from_slice(bytes);
     let mut out = vec![0.0_f32; blocks.len() * T::BLCK_SIZE];
-    T::to_float(&blocks, &mut out);
+    fuel_quantized::to_float_checked(&blocks, &mut out).unwrap();
     out
 }
 

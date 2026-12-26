@@ -3,6 +3,11 @@ This documents the main changes to the `fuel` workspace.
 
 > **0.42.0 is not a `main` version.** It is reserved for a seam-only crates.io release (`fuel-kernel-seam-types` and `fuel-kernel-seam` on `unpopped-vocab` ^0.43.2) cut from the branch `seam-vocab-043`. Versions on `main` go 0.41.x, then 0.43.0 (the vocabulary bump); do not stamp 0.42.0 on `main`.
 
+## 0.103.3 — checked entry points for quantized conversions
+
+- Added (`fuel-quantized`): `to_float_checked`, `from_float_checked`, `from_float_imatrix_checked`, and `QuantizedType::try_from_float` / `try_from_float_imatrix` return an error that names the problem when given input they cannot use. The CPU, CUDA and Metal quantize and dequantize paths use them.
+- Changed (`fuel-tensor-tools`): requantizing a tensor that is not a whole number of target blocks now returns an error.
+
 ## 0.103.2 — Q6K quantize refuses a short slice
 
 - `fuel-quantized`: Q6K `from_float` and `from_float_imatrix` now refuse a slice that is too short.

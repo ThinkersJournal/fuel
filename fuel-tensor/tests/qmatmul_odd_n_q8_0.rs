@@ -71,7 +71,7 @@ fn odd_n_q8_0_realizes_on_cpu_and_matches_exact_dequant() {
         .map(|i| ((i as f32) * 0.021).sin() * 0.7)
         .collect();
     let mut blocks = vec![BlockQ8_0::zeros(); n * (k / BlockQ8_0::BLCK_SIZE)];
-    BlockQ8_0::from_float(&w_f32, &mut blocks);
+    fuel_quantized::from_float_checked(&w_f32, &mut blocks).unwrap();
     let mut bytes: Vec<u8> = unsafe {
         std::slice::from_raw_parts(
             blocks.as_ptr() as *const u8,
@@ -89,7 +89,7 @@ fn odd_n_q8_0_realizes_on_cpu_and_matches_exact_dequant() {
         .collect();
     assert_eq!(w_u32.len(), 825);
     let mut deq = vec![0f32; n * k];
-    BlockQ8_0::to_float(&blocks, &mut deq);
+    fuel_quantized::to_float_checked(&blocks, &mut deq).unwrap();
 
     let a: Vec<f32> = (0..k).map(|i| ((i as f32) * 0.013).cos()).collect();
     let x = Tensor::from_f32(a.clone(), Shape::from_dims(&[1, k]), &dev).unwrap();

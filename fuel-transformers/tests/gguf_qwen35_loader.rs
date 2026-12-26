@@ -132,7 +132,7 @@ fn f32t(name: &str, dims: &[usize], v: &[f32]) -> T {
 fn quant<B: GgmlType>(name: &str, out: usize, inp: usize, code: u32, rng: &mut Lcg) -> T {
     let w = rng.vec(out * inp);
     let mut blocks = vec![B::zeros(); w.len() / B::BLCK_SIZE];
-    B::from_float(&w, &mut blocks);
+    fuel_quantized::from_float_checked(&w, &mut blocks).unwrap();
     T {
         name: name.into(),
         dims: vec![inp as u64, out as u64],

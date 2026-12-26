@@ -44,8 +44,6 @@ impl QMetalStorage {
 
     /// Dequantizes the first `elem_count` elements into a [`MetalStorage`].
     pub fn dequantize(&self, elem_count: usize) -> Result<MetalStorage> {
-        use fuel_quantized::GgmlType;
-
         // GAP-333: `read_to_vec` below reads `elem_count / block_size` blocks
         // from the buffer, and nothing else checks that they fit.
         self.dtype.check_dequant_count(
@@ -64,126 +62,126 @@ impl QMetalStorage {
         match self.dtype {
             GgmlDType::F32 => {
                 let vec: Vec<f32> = read_to_vec(&buffer, block_len);
-                f32::to_float(&vec, &mut out);
+                fuel_quantized::to_float_checked(&vec, &mut out)?;
             }
             GgmlDType::F16 => {
                 let vec: Vec<half::f16> = read_to_vec(&buffer, block_len);
-                half::f16::to_float(&vec, &mut out);
+                fuel_quantized::to_float_checked(&vec, &mut out)?;
             }
             GgmlDType::BF16 => {
                 let vec: Vec<half::bf16> = read_to_vec(&buffer, block_len);
-                half::bf16::to_float(&vec, &mut out);
+                fuel_quantized::to_float_checked(&vec, &mut out)?;
             }
             GgmlDType::Q4_0 => {
                 let vec: Vec<fuel_quantized::BlockQ4_0> = read_to_vec(&buffer, block_len);
-                fuel_quantized::BlockQ4_0::to_float(&vec, &mut out);
+                fuel_quantized::to_float_checked(&vec, &mut out)?;
             }
             GgmlDType::Q4_1 => {
                 let vec: Vec<fuel_quantized::BlockQ4_1> = read_to_vec(&buffer, block_len);
-                fuel_quantized::BlockQ4_1::to_float(&vec, &mut out);
+                fuel_quantized::to_float_checked(&vec, &mut out)?;
             }
             GgmlDType::Q5_0 => {
                 let vec: Vec<fuel_quantized::BlockQ5_0> = read_to_vec(&buffer, block_len);
-                fuel_quantized::BlockQ5_0::to_float(&vec, &mut out);
+                fuel_quantized::to_float_checked(&vec, &mut out)?;
             }
             GgmlDType::Q5_1 => {
                 let vec: Vec<fuel_quantized::BlockQ5_1> = read_to_vec(&buffer, block_len);
-                fuel_quantized::BlockQ5_1::to_float(&vec, &mut out);
+                fuel_quantized::to_float_checked(&vec, &mut out)?;
             }
             GgmlDType::Q8_0 => {
                 let vec: Vec<fuel_quantized::BlockQ8_0> = read_to_vec(&buffer, block_len);
-                fuel_quantized::BlockQ8_0::to_float(&vec, &mut out);
+                fuel_quantized::to_float_checked(&vec, &mut out)?;
             }
             GgmlDType::Q8_1 => {
                 let vec: Vec<fuel_quantized::BlockQ8_1> = read_to_vec(&buffer, block_len);
-                fuel_quantized::BlockQ8_1::to_float(&vec, &mut out);
+                fuel_quantized::to_float_checked(&vec, &mut out)?;
             }
             GgmlDType::Q2K => {
                 let vec: Vec<fuel_quantized::BlockQ2K> = read_to_vec(&buffer, block_len);
-                fuel_quantized::BlockQ2K::to_float(&vec, &mut out);
+                fuel_quantized::to_float_checked(&vec, &mut out)?;
             }
             GgmlDType::Q3K => {
                 let vec: Vec<fuel_quantized::BlockQ3K> = read_to_vec(&buffer, block_len);
-                fuel_quantized::BlockQ3K::to_float(&vec, &mut out);
+                fuel_quantized::to_float_checked(&vec, &mut out)?;
             }
             GgmlDType::Q4K => {
                 let vec: Vec<fuel_quantized::BlockQ4K> = read_to_vec(&buffer, block_len);
-                fuel_quantized::BlockQ4K::to_float(&vec, &mut out);
+                fuel_quantized::to_float_checked(&vec, &mut out)?;
             }
             GgmlDType::Q5K => {
                 let vec: Vec<fuel_quantized::BlockQ5K> = read_to_vec(&buffer, block_len);
-                fuel_quantized::BlockQ5K::to_float(&vec, &mut out);
+                fuel_quantized::to_float_checked(&vec, &mut out)?;
             }
             GgmlDType::Q6K => {
                 let vec: Vec<fuel_quantized::BlockQ6K> = read_to_vec(&buffer, block_len);
-                fuel_quantized::BlockQ6K::to_float(&vec, &mut out);
+                fuel_quantized::to_float_checked(&vec, &mut out)?;
             }
             GgmlDType::Q8K => {
                 let vec: Vec<fuel_quantized::BlockQ8K> = read_to_vec(&buffer, block_len);
-                fuel_quantized::BlockQ8K::to_float(&vec, &mut out);
+                fuel_quantized::to_float_checked(&vec, &mut out)?;
             }
             GgmlDType::Iq4Nl => {
                 let vec: Vec<fuel_quantized::iq4::BlockIq4Nl> = read_to_vec(&buffer, block_len);
-                fuel_quantized::iq4::BlockIq4Nl::to_float(&vec, &mut out);
+                fuel_quantized::to_float_checked(&vec, &mut out)?;
             }
             GgmlDType::Iq4Xs => {
                 let vec: Vec<fuel_quantized::iq4::BlockIq4Xs> = read_to_vec(&buffer, block_len);
-                fuel_quantized::iq4::BlockIq4Xs::to_float(&vec, &mut out);
+                fuel_quantized::to_float_checked(&vec, &mut out)?;
             }
             GgmlDType::Iq2Xxs => {
                 let vec: Vec<fuel_quantized::iq_grid_types::BlockIq2Xxs> =
                     read_to_vec(&buffer, block_len);
-                fuel_quantized::iq_grid_types::BlockIq2Xxs::to_float(&vec, &mut out);
+                fuel_quantized::to_float_checked(&vec, &mut out)?;
             }
             GgmlDType::Iq2Xs => {
                 let vec: Vec<fuel_quantized::iq_grid_types::BlockIq2Xs> =
                     read_to_vec(&buffer, block_len);
-                fuel_quantized::iq_grid_types::BlockIq2Xs::to_float(&vec, &mut out);
+                fuel_quantized::to_float_checked(&vec, &mut out)?;
             }
             GgmlDType::Iq3Xxs => {
                 let vec: Vec<fuel_quantized::iq_grid_types::BlockIq3Xxs> =
                     read_to_vec(&buffer, block_len);
-                fuel_quantized::iq_grid_types::BlockIq3Xxs::to_float(&vec, &mut out);
+                fuel_quantized::to_float_checked(&vec, &mut out)?;
             }
             GgmlDType::Iq1S => {
                 let vec: Vec<fuel_quantized::iq_grid_types::BlockIq1S> =
                     read_to_vec(&buffer, block_len);
-                fuel_quantized::iq_grid_types::BlockIq1S::to_float(&vec, &mut out);
+                fuel_quantized::to_float_checked(&vec, &mut out)?;
             }
             GgmlDType::Iq3S => {
                 let vec: Vec<fuel_quantized::iq_grid_types::BlockIq3S> =
                     read_to_vec(&buffer, block_len);
-                fuel_quantized::iq_grid_types::BlockIq3S::to_float(&vec, &mut out);
+                fuel_quantized::to_float_checked(&vec, &mut out)?;
             }
             GgmlDType::Iq2S => {
                 let vec: Vec<fuel_quantized::iq_grid_types::BlockIq2S> =
                     read_to_vec(&buffer, block_len);
-                fuel_quantized::iq_grid_types::BlockIq2S::to_float(&vec, &mut out);
+                fuel_quantized::to_float_checked(&vec, &mut out)?;
             }
             GgmlDType::Iq1M => {
                 let vec: Vec<fuel_quantized::iq_grid_types::BlockIq1M> =
                     read_to_vec(&buffer, block_len);
-                fuel_quantized::iq_grid_types::BlockIq1M::to_float(&vec, &mut out);
+                fuel_quantized::to_float_checked(&vec, &mut out)?;
             }
             GgmlDType::Tq1_0 => {
                 let vec: Vec<fuel_quantized::tq_mx_types::BlockTq1_0> =
                     read_to_vec(&buffer, block_len);
-                fuel_quantized::tq_mx_types::BlockTq1_0::to_float(&vec, &mut out);
+                fuel_quantized::to_float_checked(&vec, &mut out)?;
             }
             GgmlDType::Tq2_0 => {
                 let vec: Vec<fuel_quantized::tq_mx_types::BlockTq2_0> =
                     read_to_vec(&buffer, block_len);
-                fuel_quantized::tq_mx_types::BlockTq2_0::to_float(&vec, &mut out);
+                fuel_quantized::to_float_checked(&vec, &mut out)?;
             }
             GgmlDType::Mxfp4 => {
                 let vec: Vec<fuel_quantized::tq_mx_types::BlockMxfp4> =
                     read_to_vec(&buffer, block_len);
-                fuel_quantized::tq_mx_types::BlockMxfp4::to_float(&vec, &mut out);
+                fuel_quantized::to_float_checked(&vec, &mut out)?;
             }
             GgmlDType::Nvfp4 => {
                 let vec: Vec<fuel_quantized::tq_mx_types::BlockNvfp4> =
                     read_to_vec(&buffer, block_len);
-                fuel_quantized::tq_mx_types::BlockNvfp4::to_float(&vec, &mut out);
+                fuel_quantized::to_float_checked(&vec, &mut out)?;
             }
         }
 
@@ -200,8 +198,8 @@ impl QMetalStorage {
         self.dtype.check_quantize()?;
         let mut qcpu = fuel_quantized::cpu_zeros(self.dtype, src.len());
         match imatrix {
-            None => qcpu.from_float(src),
-            Some((iw, n_per_row)) => qcpu.from_float_imatrix(src, iw, n_per_row),
+            None => qcpu.try_from_float(src)?,
+            Some((iw, n_per_row)) => qcpu.try_from_float_imatrix(src, iw, n_per_row)?,
         }
         let bytes =
             unsafe { std::slice::from_raw_parts(qcpu.as_ptr(), qcpu.storage_size_in_bytes()) };
