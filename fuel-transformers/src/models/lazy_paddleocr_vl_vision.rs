@@ -1077,7 +1077,7 @@ impl PaddleOcrVlNaVitModel {
         )?;
 
         // Bilinear-interpolated position embedding for this grid.
-        let pos_data = self.interpolated_position_embedding(h_patches, w_patches);
+        let pos_data = self.interpolated_position_embedding(h_patches, w_patches)?;
         let pos = pixel_values.const_f32_like(
             pos_data,
             Shape::from_dims(&[1, num_patches, cfg.hidden_size]),
@@ -1245,7 +1245,11 @@ impl PaddleOcrVlNaVitModel {
     /// requested `(target_h, target_w)` patch grid. Cached with LFU
     /// eviction (default capacity = 16). Matches PyTorch's
     /// `nn.functional.interpolate(mode='bilinear', align_corners=False)`.
-    fn interpolated_position_embedding(&self, target_h: usize, target_w: usize) -> Arc<[f32]> {
+    fn interpolated_position_embedding(
+        &self,
+        target_h: usize,
+        target_w: usize,
+    ) -> Result<Arc<[f32]>> {
         let key = (target_h, target_w);
         if let Some(cached) = self
             .pos_embed_cache
@@ -1253,7 +1257,7 @@ impl PaddleOcrVlNaVitModel {
             .expect("pos_embed_cache lock")
             .get(key)
         {
-            return cached;
+            return Ok(cached);
         }
         let cfg = &self.config;
         let base = cfg.base_grid_size();
@@ -1265,13 +1269,13 @@ impl PaddleOcrVlNaVitModel {
             hidden,
             target_h,
             target_w,
-        );
+        )?;
         let arc: Arc<[f32]> = Arc::from(data);
         self.pos_embed_cache
             .lock()
             .expect("pos_embed_cache lock")
             .insert(key, Arc::clone(&arc));
-        arc
+        Ok(arc)
     }
 }
 
@@ -1293,16 +1297,17 @@ fn bilinear_interpolate_position_embedding(
     hidden: usize,
     target_h: usize,
     target_w: usize,
-) -> Vec<f32> {
-    assert_eq!(
-        src.len(),
-        base_h * base_w * hidden,
-        "bilinear_interpolate_position_embedding: src len {} != base_h*base_w*hidden = {}",
-        src.len(),
-        base_h * base_w * hidden,
-    );
+) -> Result<Vec<f32>> {
+    if src.len() != base_h * base_w * hidden {
+        fuel_ir::bail!(
+            "paddleocr_vl vision: position embedding holds {} values, expected \
+             base_h*base_w*hidden = {}",
+            src.len(),
+            base_h * base_w * hidden
+        );
+    }
     if target_h == base_h && target_w == base_w {
-        return src.to_vec();
+        return Ok(src.to_vec());
     }
     let scale_h = base_h as f64 / target_h as f64;
     let scale_w = base_w as f64 / target_w as f64;
@@ -1340,7 +1345,7 @@ fn bilinear_interpolate_position_embedding(
             }
         }
     }
-    out
+    Ok(out)
 }
 
 /// Load PaddleOCR-VL NaViT weights under the given HF prefixes.
@@ -2336,7 +2341,8 @@ mod tests {
             let target_w = 3_usize;
             let out = bilinear_interpolate_position_embedding(
                 &src, base_h, base_w, hidden, target_h, target_w,
-            );
+            )
+            .unwrap();
             assert_eq!(out.len(), target_h * target_w * hidden);
 
             // Hand-compute the expected output via the same align_corners
@@ -2378,7 +2384,8 @@ mod tests {
 
             // Fast path: target == base must round-trip the source bytes.
             let identity =
-                bilinear_interpolate_position_embedding(&src, base_h, base_w, hidden, 2, 2);
+                bilinear_interpolate_position_embedding(&src, base_h, base_w, hidden, 2, 2)
+                    .unwrap();
             assert_eq!(identity, src);
         }
 
@@ -2403,6 +2410,32 @@ mod tests {
             let pixels_b = navit_pixels(&cfg, 4 * p, 6 * p);
             let _ = model.forward(&pixels_b).expect("forward grid B");
             assert_eq!(model.pos_embed_cache_len(), 2);
+        }
+
+        /// A position table whose length does not match the config is a typed
+        /// error from `forward`, not a panic.
+        #[test]
+        fn short_position_table_is_a_typed_error_not_a_panic() {
+            let text_hidden = 16;
+            let mut model = navit_model(text_hidden);
+            let cfg = model.config.clone();
+            let short: Vec<f32> = model.weights.position_embedding[1..].to_vec();
+            model.weights.position_embedding = Arc::from(short);
+            let n_pix = cfg.num_channels * 16 * 16;
+            let data: Vec<f32> = (0..n_pix).map(|i| i as f32).collect();
+            let pixels = Tensor::from_f32(
+                Arc::from(data),
+                Shape::from_dims(&[1, cfg.num_channels, 16, 16]),
+                &Device::cpu(),
+            )
+            .unwrap();
+            let err = model
+                .forward(&pixels)
+                .expect_err("table is one value short");
+            assert!(
+                format!("{err}").contains("position embedding holds"),
+                "got: {err}"
+            );
         }
 
         /// (4) Misaligned input is DECLINED with a typed error naming
