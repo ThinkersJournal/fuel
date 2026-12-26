@@ -11,6 +11,7 @@ This documents the main changes to the `fuel` workspace.
 ## Unreleased
 
 - Changed (`fuel-transformers`): the Mimi weight-norm loader, the RWKV5 and Stable Diffusion VAE group norms and the DAC snake activation return an error that names the problem when given lengths or channel counts they cannot use.
+- Changed (`fuel-transformers`): PaliGemma and Pixtral (an odd head width), EVA-02 (an odd head width, a patch grid or block width that does not match the config) and the PaddleOCR-VL vision position table (a table of the wrong size) return an error that names the problem instead of panicking.
 
 ## 0.103.2 — Q6K quantize refuses a short slice
 
