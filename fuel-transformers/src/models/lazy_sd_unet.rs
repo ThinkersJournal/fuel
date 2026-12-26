@@ -493,7 +493,12 @@ fn transformer_block(
     n: usize,
 ) -> fuel_ir::error::Result<Tensor> {
     let head_dim = cfg.attention_head_dim;
-    assert_eq!(c % head_dim, 0);
+    if head_dim == 0 || c % head_dim != 0 {
+        fuel_ir::bail!(
+            "SD UNet attention: channel width {c} must be a non-zero multiple of \
+             attention_head_dim {head_dim}"
+        );
+    }
     let n_heads = c / head_dim;
     let cross_dim = cfg.cross_attention_dim;
 
@@ -1136,6 +1141,48 @@ mod tests {
             c2_b: empty(),
             shortcut_w: None,
             shortcut_b: None,
+        }
+    }
+
+    /// An attention head width that does not divide the channel width is a typed
+    /// `Err` from the transformer block, before any weight is read.
+    #[test]
+    fn transformer_block_declines_a_head_width_that_does_not_divide_the_channels() {
+        let tb = TransformerBlockWeights {
+            n1_g: empty(),
+            n1_b: empty(),
+            attn1_q_w: empty(),
+            attn1_k_w: empty(),
+            attn1_v_w: empty(),
+            attn1_out_w: empty(),
+            attn1_out_b: empty(),
+            n2_g: empty(),
+            n2_b: empty(),
+            attn2_q_w: empty(),
+            attn2_k_w: empty(),
+            attn2_v_w: empty(),
+            attn2_out_w: empty(),
+            attn2_out_b: empty(),
+            n3_g: empty(),
+            n3_b: empty(),
+            ff_in_w: empty(),
+            ff_in_b: empty(),
+            ff_out_w: empty(),
+            ff_out_b: empty(),
+        };
+        let dev = fuel_tensor::Device::cpu();
+        let x = Tensor::from_f32(vec![0.0_f32; 8], Shape::from_dims(&[1, 1, 8]), &dev).unwrap();
+        let text = Tensor::from_f32(vec![0.0_f32; 4], Shape::from_dims(&[1, 1, 4]), &dev).unwrap();
+        for head_dim in [0_usize, 3] {
+            let mut cfg = SdUnetConfig::sd_v1();
+            cfg.attention_head_dim = head_dim;
+            let err = transformer_block(&x, &tb, &text, &cfg, 8, 1)
+                .expect_err("must decline")
+                .to_string();
+            assert!(
+                err.contains("attention_head_dim"),
+                "head_dim {head_dim}: {err}"
+            );
         }
     }
 
