@@ -248,7 +248,11 @@ impl PixtralModel {
 
         // Precompute 2D RoPE cos/sin tables for all patches.
         let head_dim = cfg.head_dim_resolved();
-        assert_eq!(head_dim % 2, 0, "head_dim must be even");
+        if !head_dim.is_multiple_of(2) {
+            fuel_ir::bail!(
+                "pixtral vision: head_dim {head_dim} must be even for the 2D rotary tables"
+            );
+        }
         let (cos_data, sin_data) = build_pixtral_2d_rope_tables(cfg.rope_theta, head_dim, np_side);
         let cos =
             pixel_values.const_f32_like(Arc::from(cos_data), Shape::from_dims(&[np, head_dim]))?;
@@ -762,6 +766,34 @@ mod tests {
         for &v in &logits.realize_f32() {
             assert!(v.is_finite(), "got non-finite logit {v}");
         }
+    }
+
+    #[test]
+    fn odd_head_dim_is_a_typed_error_not_a_panic() {
+        let v_cfg = tiny_vision_cfg();
+        let t_cfg = tiny_text_cfg();
+        let p_cfg = tiny_projector_cfg(t_cfg.hidden_size);
+        let weights = PixtralWeights {
+            vision: tiny_vision_weights(&v_cfg),
+            projector: tiny_projector_weights(&p_cfg),
+            text: tiny_text_weights(&t_cfg),
+        };
+        let mut odd = v_cfg.clone();
+        odd.head_dim = Some(3);
+        let model = PixtralModel {
+            config: PixtralConfig {
+                vision: odd,
+                projector: p_cfg,
+                text: t_cfg,
+            },
+            weights,
+        };
+        let img = tiny_image(&v_cfg);
+        let err = model.forward(&img, &[1_u32, 2, 3]).unwrap_err();
+        assert!(
+            err.to_string().contains("head_dim 3 must be even"),
+            "got: {err}"
+        );
     }
 
     /// 2D RoPE table values: position (0,0) should have cos = 1
