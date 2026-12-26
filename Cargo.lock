@@ -438,15 +438,15 @@ dependencies = [
 
 [[package]]
 name = "baracuda-build"
-version = "0.1.0-alpha.278"
+version = "0.1.0-alpha.312"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1f0ee67f1c6082373e8956ee2549bc86ededbba565071f12de449f4a1f1d7523"
+checksum = "24813f15dd2aec5eea6d148ae7f0c2d476a4320d22f3f3daa0486f3b872d6ad0"
 
 [[package]]
 name = "baracuda-core"
-version = "0.1.0-alpha.278"
+version = "0.1.0-alpha.312"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4ce992188cf90e62c086711f2781b84360d869784d23c84e5b50ebd6899fde13"
+checksum = "8224d1890d2ee327dea46784a8d080a1fbbaf7de628bd5d9cee6a48f14ca3196"
 dependencies = [
  "baracuda-types",
  "libloading 0.9.1",
@@ -481,26 +481,26 @@ dependencies = [
 
 [[package]]
 name = "baracuda-cuda-emit"
-version = "0.75.1"
+version = "0.152.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "cf4068d7ac54f89cf94dc13e2251f694f39a991e5b3e50f4a65b0e6b40c4891b"
+checksum = "778a05f4d9f6b5db0e52b41fb62f331699728570247c237cff78bb4d60b5d90d"
 dependencies = [
  "baracuda-nvrtc",
  "unpopped",
- "unpopped-vocab 0.75.9",
+ "unpopped-vocab 0.152.1",
 ]
 
 [[package]]
 name = "baracuda-cuda-seam"
-version = "0.75.0"
+version = "0.152.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "876424cf807b70c848eb1d79b8692d2443eb95c57b1bbe9a0ce8d402144ea019"
+checksum = "340e2a5cd5071919218671cded85bb7c33aadd7cd344fd238465d8c6fa7ffcc4"
 dependencies = [
  "baracuda-cuda-emit",
- "fireline-grammar",
- "fireline-synth",
+ "fireline-grammar 0.29.0",
+ "fireline-synth 0.29.0",
  "unpopped",
- "unpopped-vocab 0.75.9",
+ "unpopped-vocab 0.152.1",
 ]
 
 [[package]]
@@ -687,9 +687,9 @@ dependencies = [
 
 [[package]]
 name = "baracuda-nvrtc"
-version = "0.1.0-alpha.278"
+version = "0.1.0-alpha.312"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ebd37c4f8b637470b2c00d5ed891cca58ae7fd21f066d061c8603f95fe3a73f4"
+checksum = "ef1a8f43eef88033facf16378f37d5ce1ffe6d221fba26b3c14638df8cc1b343"
 dependencies = [
  "baracuda-core",
  "baracuda-nvrtc-sys",
@@ -699,9 +699,9 @@ dependencies = [
 
 [[package]]
 name = "baracuda-nvrtc-sys"
-version = "0.1.0-alpha.278"
+version = "0.1.0-alpha.312"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c89eacdcbae7f14f568680081e8170bcffb89b6d232ed8796a8a591b65313cab"
+checksum = "2583751a8d65280fa5d97c9fc5d06d0b795c5160ec3e40a2647128f48d2f63e8"
 dependencies = [
  "baracuda-build",
  "baracuda-core",
@@ -710,13 +710,13 @@ dependencies = [
 
 [[package]]
 name = "baracuda-types"
-version = "0.1.0-alpha.278"
+version = "0.1.0-alpha.312"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "297fa87c4b9d4e975ecde9ad6236eb65f9b2b04014a3a10986cab6d47252271a"
+checksum = "8566e55af3ef9fea5d87707f66f6c3fe50d13b57b8f3d3d863073baa46e5b8e1"
 dependencies = [
  "float8",
  "half",
- "unpopped-vocab 0.116.15",
+ "unpopped-vocab 0.166.9",
 ]
 
 [[package]]
@@ -1759,13 +1759,29 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0d71dff9d18e154ea7ea0de9737977fd0c0e0279197cecd864b836a5c145d1d5"
 
 [[package]]
+name = "fireline-grammar"
+version = "0.29.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "14a7ae90168822652e870eb48917d2a12f431e9953b33918ec6a84b0983e8b58"
+
+[[package]]
 name = "fireline-synth"
 version = "0.19.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e976bb8506427e73deaa62a25830abe4aea4a881f945d31f77251dc72d0afb8f"
 dependencies = [
- "fireline-grammar",
+ "fireline-grammar 0.19.0",
  "unpopped-vocab 0.75.9",
+]
+
+[[package]]
+name = "fireline-synth"
+version = "0.29.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "5bc7152919fc08b02426230bd8d3f19745d385009cde4044bf96d184404d864e"
+dependencies = [
+ "fireline-grammar 0.29.0",
+ "unpopped-vocab 0.152.1",
 ]
 
 [[package]]
@@ -1981,7 +1997,7 @@ dependencies = [
  "baracuda-cuda-seam",
  "baracuda-nvrtc",
  "bytemuck",
- "fireline-synth",
+ "fireline-synth 0.19.0",
  "fuel-cpu-backend",
  "fuel-cuda-backend",
  "fuel-dispatch",
@@ -2016,8 +2032,8 @@ version = "0.103.3"
 dependencies = [
  "baracuda-kernels-types",
  "bytemuck",
- "fireline-grammar",
- "fireline-synth",
+ "fireline-grammar 0.19.0",
+ "fireline-synth 0.19.0",
  "fuel-backend-contract",
  "fuel-conv",
  "fuel-cpu-backend",
@@ -2114,7 +2130,7 @@ dependencies = [
 name = "fuel-graph"
 version = "0.103.3"
 dependencies = [
- "fireline-grammar",
+ "fireline-grammar 0.19.0",
  "float8",
  "fuel-backend-contract",
  "fuel-cpu-backend",
@@ -2190,7 +2206,7 @@ dependencies = [
 name = "fuel-kiss-ref-backend"
 version = "0.103.3"
 dependencies = [
- "fireline-grammar",
+ "fireline-grammar 0.19.0",
  "fuel-ir",
  "half",
  "kiss-classify-vocab",
@@ -6293,14 +6309,14 @@ checksum = "39ec24b3121d976906ece63c9daad25b85969647682eee313cb5779fdd69e14e"
 
 [[package]]
 name = "unpopped"
-version = "0.75.9"
+version = "0.152.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "046510fadc03a06017ef7755cba75a71f6069d703ba95ff050e75e21e0908b1d"
+checksum = "b5419a25f3b16824c992d63309616ddc590fd3f184b2e0128e1df63300d366c7"
 dependencies = [
  "libm",
  "serde",
  "serde_json",
- "unpopped-vocab 0.75.9",
+ "unpopped-vocab 0.152.1",
 ]
 
 [[package]]
@@ -6318,6 +6334,26 @@ name = "unpopped-vocab"
 version = "0.116.15"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f9b71b68e5f64defa7d6107e524f362755332bf15c0ba3b0bf91c00a9d4f2c43"
+dependencies = [
+ "float8",
+ "half",
+]
+
+[[package]]
+name = "unpopped-vocab"
+version = "0.152.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c94a2d26f6ea36d17e88e2cf7a659db769dc7ae431c4885dd398f91c6efc5bb2"
+dependencies = [
+ "float8",
+ "half",
+]
+
+[[package]]
+name = "unpopped-vocab"
+version = "0.166.9"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8e91c94972e9fdf16a795bb89b7ebefec12d58b28e102d4b9e77ebceeef590f1"
 dependencies = [
  "float8",
  "half",
