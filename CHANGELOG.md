@@ -8,6 +8,8 @@ This documents the main changes to the `fuel` workspace.
 - Breaking: `unpopped-vocab` 0.157, `fireline-grammar` and `fireline-synth` 0.30, `baracuda-cuda-seam` 0.157, the `kiss-*` crates 0.10 and the `mlmf-*` crates 0.13. Their types appear in public signatures, so depend on the same versions.
 - The other direct dependencies are updated to their latest compatible releases, including the `baracuda` family at 0.1.0-alpha.310.
 
+- The `baracuda` family is now 0.1.0-alpha.312. `fireline-grammar` and `fireline-synth` stay on 0.30 and `baracuda-cuda-seam` on 0.157.1 until `baracuda-cuda-seam` publishes on `unpopped-vocab` 0.166.
+
 ## 0.103.2 — Q6K quantize refuses a short slice
 
 - `fuel-quantized`: Q6K `from_float` and `from_float_imatrix` now refuse a slice that is too short.
