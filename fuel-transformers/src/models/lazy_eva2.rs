@@ -142,6 +142,17 @@ impl EvaModel {
                 dims[2], dims[3], cfg.img_size,
             )));
         }
+        if cfg.num_heads == 0
+            || !cfg.embed_dim.is_multiple_of(cfg.num_heads)
+            || !cfg.head_dim().is_multiple_of(2)
+        {
+            fuel_ir::bail!(
+                "eva2: embed_dim {} must split into num_heads {} heads of an even width for the \
+                 rotary embedding",
+                cfg.embed_dim,
+                cfg.num_heads
+            );
+        }
         let b = dims[0];
         let e = cfg.embed_dim;
         let n_patches = cfg.num_patches();
@@ -161,7 +172,12 @@ impl EvaModel {
         let p_dims = p_dims.dims();
         let gh = p_dims[2];
         let gw = p_dims[3];
-        debug_assert_eq!(gh * gw, n_patches);
+        if gh * gw != n_patches {
+            fuel_ir::bail!(
+                "eva2: the patch grid {gh}x{gw} does not hold the {n_patches} patches the \
+                 config implies"
+            );
+        }
         let patches = patches
             .reshape(Shape::from_dims(&[b, e, n_patches]))?
             .permute([0, 2, 1_usize])?;
@@ -243,7 +259,12 @@ fn apply_attention(
     let b = dims[0];
     let n = dims[1];
     let e = dims[2];
-    debug_assert_eq!(e, cfg.embed_dim);
+    if e != cfg.embed_dim {
+        fuel_ir::bail!(
+            "eva2: block input width {e} must equal embed_dim {}",
+            cfg.embed_dim
+        );
+    }
     let heads = cfg.num_heads;
     let head_dim = cfg.head_dim();
     let scale = 1.0_f64 / (head_dim as f64).sqrt();
@@ -315,11 +336,12 @@ fn apply_rope(
 ) -> Result<Tensor> {
     // x: (B, heads, n_body, head_dim). emb: (n_body, head_dim).
     // Build rot(x): rot[2k] = -x[2k+1]; rot[2k+1] = x[2k].
+    if !head_dim.is_multiple_of(2) {
+        fuel_ir::bail!("eva2: head_dim {head_dim} must be even for the rotary embedding");
+    }
     let half = head_dim / 2;
     let evens: Vec<u32> = (0..head_dim as u32).step_by(2).collect();
     let odds: Vec<u32> = (1..head_dim as u32).step_by(2).collect();
-    debug_assert_eq!(evens.len(), half);
-    debug_assert_eq!(odds.len(), half);
 
     let even_idx = x.const_u32_like(evens, Shape::from_dims(&[half]))?;
     let odd_idx = x.const_u32_like(odds, Shape::from_dims(&[half]))?;
@@ -615,6 +637,28 @@ mod tests {
         for &v in &logits.realize_f32() {
             assert!(v.is_finite(), "non-finite logit: {v}");
         }
+    }
+
+    #[test]
+    fn odd_head_dim_is_a_typed_error_not_a_panic() {
+        let cfg = tiny_config();
+        let weights = build_weights(&cfg);
+        let mut odd = cfg.clone();
+        odd.embed_dim = 6; // 2 heads -> head_dim 3
+        let model = EvaModel {
+            config: odd,
+            weights,
+        };
+        let img = Tensor::from_f32(
+            (0..(3 * 28 * 28))
+                .map(|i| (i as f32) * 0.01)
+                .collect::<Vec<_>>(),
+            Shape::from_dims(&[1, 3, 28, 28]),
+            &Device::cpu(),
+        )
+        .unwrap();
+        let err = model.forward(&img).unwrap_err();
+        assert!(err.to_string().contains("even width"), "got: {err}");
     }
 
     #[test]
