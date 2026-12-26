@@ -93,11 +93,12 @@ impl PaligemmaModel {
         let np = v_cfg.num_patches();
         let dims = image_features.shape();
         let dims = dims.dims();
-        assert_eq!(
-            dims,
-            &[1, np, v_cfg.hidden_size],
-            "SigLIP w/o head must produce (1, num_patches, hidden); got {dims:?}"
-        );
+        if dims != [1, np, v_cfg.hidden_size] {
+            fuel_ir::bail!(
+                "SigLIP without a head must produce (1, num_patches, hidden) = {:?}; got {dims:?}",
+                [1, np, v_cfg.hidden_size]
+            );
+        }
 
         // ---- Multi-modal projection: vision_hidden → projection_dim -----
         let projected = self.weights.mm_proj.apply_linear(
@@ -166,7 +167,12 @@ impl PaligemmaModel {
         let np = v_cfg.num_patches();
         let dims = image_features.shape();
         let dims = dims.dims();
-        assert_eq!(dims, &[1, np, v_cfg.hidden_size]);
+        if dims != [1, np, v_cfg.hidden_size] {
+            fuel_ir::bail!(
+                "SigLIP without a head must produce (1, num_patches, hidden) = {:?}; got {dims:?}",
+                [1, np, v_cfg.hidden_size]
+            );
+        }
 
         let projected = self.weights.mm_proj.apply_linear(
             &image_features,
