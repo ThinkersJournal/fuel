@@ -2099,7 +2099,7 @@ dependencies = [
  "fuel-ir",
  "half",
  "memmap2",
- "mlmf-core",
+ "mlmf-core 0.12.3",
  "mlmf-safetensors",
  "safetensors",
  "serde",
@@ -2235,7 +2235,7 @@ dependencies = [
  "fuel-test-support",
  "memmap2",
  "mlmf-awq",
- "mlmf-core",
+ "mlmf-core 0.12.3",
  "mlmf-gguf",
  "mlmf-safetensors",
  "mlmf-source-file",
@@ -3797,7 +3797,7 @@ version = "0.12.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "29137fc33c79ca5c3250b6eabf45493cdf554dafbe78f226b63d6998c4972716"
 dependencies = [
- "mlmf-core",
+ "mlmf-core 0.12.3",
  "serde_json",
 ]
 
@@ -3813,12 +3813,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "mlmf-core"
+version = "0.13.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "95e901f59a682381ba6f74a1977108d60db081de1dadb6396f9de8fd49d52514"
+dependencies = [
+ "bytemuck",
+ "smallvec",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "mlmf-ggml"
 version = "0.12.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b7e37a5c1b8812a20b7c55ef8e2ea36fc091e4e109c17e0e9c916e75ea2be01d"
 dependencies = [
- "mlmf-core",
+ "mlmf-core 0.12.3",
 ]
 
 [[package]]
@@ -3827,17 +3838,17 @@ version = "0.12.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7b0d4c5dffb39c38963bd820ab6d883a6ad9787d3acf6828e8b6bacd50809f79"
 dependencies = [
- "mlmf-core",
+ "mlmf-core 0.12.3",
  "mlmf-ggml",
 ]
 
 [[package]]
 name = "mlmf-safetensors"
-version = "0.12.3"
+version = "0.13.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "25ca84aa2a0bc36bea91a88edd177171a107091d6dd169151f5702d9eb1b626e"
+checksum = "1b953efc759fed409aa04fa6752055e238a3553a7ed6948bebd2d23ffa4fc0ef"
 dependencies = [
- "mlmf-core",
+ "mlmf-core 0.13.1",
  "serde_json",
 ]
 
@@ -3848,7 +3859,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d5f4e0c4e9fc50d8f107962ced418dc96d3ed65eb44c67594b52d242cab5bd9c"
 dependencies = [
  "memmap2",
- "mlmf-core",
+ "mlmf-core 0.12.3",
 ]
 
 [[package]]
