@@ -183,6 +183,13 @@ impl DdimScheduler {
         if config.train_timesteps == 0 {
             return Err(Error::Msg("DdimScheduler: train_timesteps must be > 0".into()).bt());
         }
+        if inference_steps > config.train_timesteps {
+            return Err(Error::Msg(format!(
+                "DdimScheduler: inference_steps {inference_steps} exceeds train_timesteps {}",
+                config.train_timesteps
+            ))
+            .bt());
+        }
         let betas = build_betas(
             config.beta_schedule,
             config.beta_start,
@@ -242,6 +249,13 @@ impl SdScheduler for DdimScheduler {
             return Err(Error::Msg(
                 "DdimScheduler::set_timesteps: num_inference_steps must be > 0".into(),
             )
+            .bt());
+        }
+        if num_inference_steps > self.config.train_timesteps {
+            return Err(Error::Msg(format!(
+                "DdimScheduler::set_timesteps: {num_inference_steps} steps exceed train_timesteps {}",
+                self.config.train_timesteps
+            ))
             .bt());
         }
         self.step_ratio = self.config.train_timesteps / num_inference_steps;
@@ -426,6 +440,13 @@ impl SdScheduler for DdpmScheduler {
     }
 
     fn step(&mut self, model_output: &Tensor, timestep: usize, sample: &Tensor) -> Result<Tensor> {
+        if timestep >= self.alphas_cumprod.len() {
+            return Err(Error::Msg(format!(
+                "DdpmScheduler::step: timestep {timestep} is not below train_timesteps {}",
+                self.alphas_cumprod.len()
+            ))
+            .bt());
+        }
         let prev_t = timestep as isize - self.step_ratio as isize;
         let alpha_prod_t = self.alphas_cumprod[timestep];
         let alpha_prod_t_prev = if prev_t >= 0 {
@@ -547,6 +568,33 @@ mod tests {
         for w in ts.windows(2) {
             assert!(w[0] > w[1], "DDPM schedule not strictly descending: {ts:?}");
         }
+    }
+
+    /// GAP-308: more steps than training timesteps, and a DDPM timestep outside
+    /// the training range, are typed errors.
+    #[test]
+    fn step_counts_and_timesteps_out_of_range_decline() {
+        let ddim_cfg = DdimSchedulerConfig {
+            train_timesteps: 4,
+            timestep_spacing: TimestepSpacing::Trailing,
+            ..DdimSchedulerConfig::default()
+        };
+        let t = DdimScheduler::new(5, ddim_cfg)
+            .expect_err("new")
+            .to_string();
+        assert!(t.contains("exceeds train_timesteps 4"), "{t}");
+        let mut ddim = DdimScheduler::new(4, ddim_cfg).expect("control: 4 of 4");
+        let t = ddim.set_timesteps(5).expect_err("set").to_string();
+        assert!(t.contains("exceed train_timesteps 4"), "{t}");
+
+        let ddpm_cfg = DdpmSchedulerConfig {
+            train_timesteps: 4,
+            ..DdpmSchedulerConfig::default()
+        };
+        let mut ddpm = DdpmScheduler::new(4, ddpm_cfg).unwrap();
+        let (sample, out) = paired(&[0.1, 0.2], &[0.0, 0.1], &[1, 2]);
+        let t = ddpm.step(&out, 4, &sample).expect_err("range").to_string();
+        assert!(t.contains("timestep 4 is not below"), "{t}");
     }
 
     #[test]

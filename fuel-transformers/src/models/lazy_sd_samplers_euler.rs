@@ -69,9 +69,9 @@ impl EulerAncestralDiscreteScheduler {
             )
             .bt());
         }
-        if config.train_timesteps == 0 {
+        if config.train_timesteps < 2 {
             return Err(Error::Msg(
-                "EulerAncestralDiscreteScheduler: train_timesteps must be > 0".into(),
+                "EulerAncestralDiscreteScheduler: train_timesteps must be at least 2".into(),
             )
             .bt());
         }
@@ -87,6 +87,14 @@ impl EulerAncestralDiscreteScheduler {
 
     fn recompute_schedule(&mut self, inference_steps: usize) -> Result<()> {
         let cfg = self.config;
+        if inference_steps > cfg.train_timesteps {
+            return Err(Error::Msg(format!(
+                "EulerAncestralDiscreteScheduler: inference_steps {inference_steps} exceeds \
+                 train_timesteps {}",
+                cfg.train_timesteps
+            ))
+            .bt());
+        }
         let step_ratio = cfg.train_timesteps / inference_steps;
         let timesteps: Vec<usize> = match cfg.timestep_spacing {
             TimestepSpacing::Leading => (0..inference_steps)
@@ -401,6 +409,28 @@ mod tests {
             .const_f32_like(b.to_vec(), Shape::from_dims(shape))
             .unwrap();
         (anchor, other)
+    }
+
+    /// GAP-308: a step count above the training timesteps, or fewer than two
+    /// training timesteps, is a typed error.
+    #[test]
+    fn step_counts_out_of_range_decline() {
+        let cfg = |train_timesteps| EulerAncestralDiscreteSchedulerConfig {
+            train_timesteps,
+            timestep_spacing: TimestepSpacing::Trailing,
+            ..EulerAncestralDiscreteSchedulerConfig::default()
+        };
+        let t = EulerAncestralDiscreteScheduler::new(5, cfg(4))
+            .expect_err("new")
+            .to_string();
+        assert!(t.contains("exceeds train_timesteps 4"), "{t}");
+        let t = EulerAncestralDiscreteScheduler::new(1, cfg(1))
+            .expect_err("train")
+            .to_string();
+        assert!(t.contains("at least 2"), "{t}");
+        let mut s = EulerAncestralDiscreteScheduler::new(4, cfg(4)).expect("control: 4 of 4");
+        let t = s.set_timesteps(5).expect_err("set").to_string();
+        assert!(t.contains("exceeds train_timesteps 4"), "{t}");
     }
 
     #[test]
