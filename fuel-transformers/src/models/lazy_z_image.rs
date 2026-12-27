@@ -580,7 +580,20 @@ impl ZImageTransformer2DModel {
         let cfg = &self.config;
         let w = &self.weights;
         let dims = x.shape().dims().to_vec();
-        let (b, _c, f, h, w_dim) = (dims[0], dims[1], dims[2], dims[3], dims[4]);
+        let [b, _c, f, h, w_dim] = dims[..] else {
+            fuel_ir::bail!(
+                "ZImageTransformer2DModel::forward: x must be (B, C, F, H, W), got {dims:?}"
+            );
+        };
+        if cfg.axes_dims.len() != 3 || cfg.axes_lens.len() != 3 || cfg.n_heads == 0 {
+            fuel_ir::bail!(
+                "ZImageTransformer2DModel::forward: needs 3 axes_dims, 3 axes_lens and a \
+                 non-zero n_heads, got {:?}, {:?} and {}",
+                cfg.axes_dims,
+                cfg.axes_lens,
+                cfg.n_heads
+            );
+        }
         let patch_size = cfg.patch_size;
         let f_patch_size = cfg.f_patch_size;
         let adaln_dim = cfg.dim.min(ADALN_EMBED_DIM);
@@ -2162,6 +2175,40 @@ mod tests {
                 .map(|_| make_block(&mut rng, true))
                 .collect(),
         }
+    }
+
+    /// GAP-308: a rank other than 5 and an axis list other than 3 long are typed errors.
+    #[test]
+    fn transformer_forward_declines_bad_rank_and_axes() {
+        let mut cfg = tiny_transformer_cfg();
+        let weights = tiny_transformer_weights(&cfg);
+        cfg.axes_dims = vec![4, 4];
+        let model = ZImageTransformer2DModel {
+            config: cfg,
+            weights,
+        };
+        let zeros = |dims: &[usize]| {
+            let n: usize = dims.iter().product();
+            Tensor::from_f32(
+                Arc::from(vec![0.0_f32; n]),
+                Shape::from_dims(dims),
+                &fuel_tensor::Device::cpu(),
+            )
+            .unwrap()
+        };
+        let t = zeros(&[1]);
+        let cap = zeros(&[1, 3, 8]);
+        let mask = zeros(&[1, 3]);
+        let run = |x: &Tensor| {
+            model
+                .forward(x, &t, &cap, &mask)
+                .expect_err("decline")
+                .to_string()
+        };
+        let msg = run(&zeros(&[1, 2, 4, 4]));
+        assert!(msg.contains("must be (B, C, F, H, W)"), "{msg}");
+        let msg = run(&zeros(&[1, 2, 1, 4, 4]));
+        assert!(msg.contains("needs 3 axes_dims"), "{msg}");
     }
 
     #[test]

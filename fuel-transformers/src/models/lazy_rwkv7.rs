@@ -382,9 +382,11 @@ impl Rwkv7Model {
             let v_first_prev = v_first_prev.expect("layer > 0 requires v_first from layer 0");
             assert_eq!(v_first_prev.len(), seq, "v_first sequence length mismatch");
             // v0 + (xv @ v1) @ v2 → sigmoid → blend.
-            let v0_arc = tm.v0.as_ref().expect("layer > 0 must carry v0/v1/v2");
-            let v1_arc = tm.v1.as_ref().expect("layer > 0 must carry v0/v1/v2");
-            let v2_arc = tm.v2.as_ref().expect("layer > 0 must carry v0/v1/v2");
+            let (Some(v0_arc), Some(v1_arc), Some(v2_arc)) =
+                (tm.v0.as_ref(), tm.v1.as_ref(), tm.v2.as_ref())
+            else {
+                fuel_ir::bail!("Rwkv7Model::forward: layer {layer_id} weights need v0, v1 and v2");
+            };
             let v0 = x.const_f32_like(Arc::clone(v0_arc), Shape::from_dims(&[1, 1, h]))?;
             let v1l = x.const_f32_like(Arc::clone(v1_arc), Shape::from_dims(&[h, cfg.d_mv]))?;
             let v2l = x.const_f32_like(Arc::clone(v2_arc), Shape::from_dims(&[cfg.d_mv, h]))?;
@@ -997,6 +999,20 @@ mod tests {
             max_diff < 1e-5,
             "Rwkv7 forward vs forward_embeds must agree (max diff {max_diff})"
         );
+    }
+
+    /// GAP-308: a later layer without v0/v1/v2 is a typed error.
+    #[test]
+    fn later_layer_without_v_weights_declines() {
+        let cfg = tiny_config();
+        let mut weights = tiny_weights(&cfg);
+        weights.layers[1].time_mix.v1 = None;
+        let model = Rwkv7Model {
+            config: cfg,
+            weights,
+        };
+        let t = model.forward(&[1, 2]).expect_err("v1").to_string();
+        assert!(t.contains("layer 1 weights need v0, v1 and v2"), "{t}");
     }
 
     #[test]

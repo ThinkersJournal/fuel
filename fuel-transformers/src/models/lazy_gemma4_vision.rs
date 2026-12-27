@@ -211,12 +211,13 @@ impl Gemma4VisionModel {
         let table_total = pe_size * h_dim;
         // Split into x and y tables manually (each table_total floats).
         let pos_table_arc = &self.weights.position_embedding_table;
-        assert_eq!(
-            pos_table_arc.len(),
-            2 * table_total,
-            "position_embedding_table size {} != 2 * pe_size * hidden",
-            pos_table_arc.len(),
-        );
+        if pos_table_arc.len() != 2 * table_total || pe_size == 0 {
+            fuel_ir::bail!(
+                "Gemma4VisionModel::forward: position_embedding_table has {} values, expected \
+                 2 * {pe_size} * {h_dim} with a non-zero position_embedding_size",
+                pos_table_arc.len()
+            );
+        }
         let mut pos_emb_data = vec![0.0_f32; num_patches * h_dim];
         for (p_idx, (&px, &py)) in x_positions.iter().zip(y_positions.iter()).enumerate() {
             // Bound-clamp positions to the table's extent.
@@ -731,6 +732,26 @@ mod tests {
             .expect_err("width")
             .to_string();
         assert!(t.contains("divisible by patch_size"), "{t}");
+    }
+
+    /// GAP-308: a position table that does not match the config is a typed error.
+    #[test]
+    fn short_position_table_declines() {
+        let cfg = tiny_config();
+        let mut weights = tiny_weights(&cfg);
+        weights.position_embedding_table = Arc::from(vec![0.0_f32; 3]);
+        let model = Gemma4VisionModel {
+            config: cfg,
+            weights,
+        };
+        let img = Tensor::from_f32(
+            Arc::from(vec![0.1_f32; 3 * 24 * 24]),
+            Shape::from_dims(&[1, 3, 24, 24]),
+            &Device::cpu(),
+        )
+        .unwrap();
+        let t = model.forward(&img).expect_err("table").to_string();
+        assert!(t.contains("position_embedding_table has 3 values"), "{t}");
     }
 
     #[test]
