@@ -120,9 +120,9 @@ fn quantize<T: GgmlType>(n: usize, k: usize, seed: u64) -> (Vec<u8>, Vec<f32>) {
     for e in 0..STACK {
         let w = scaled(n * k, 0x7000 + seed * 16 + e as u64, 1.0);
         let mut blocks = vec![T::zeros(); n * k / T::BLCK_SIZE];
-        T::from_float(&w, &mut blocks);
+        fuel_quantized::from_float_checked(&w, &mut blocks).expect("lengths derived from n and k");
         let mut deq = vec![0.0f32; n * k];
-        T::to_float(&blocks, &mut deq);
+        fuel_quantized::to_float_checked(&blocks, &mut deq).expect("lengths derived from n and k");
         bytes.extend_from_slice(bytemuck::cast_slice(&blocks));
         dense.extend(deq);
     }

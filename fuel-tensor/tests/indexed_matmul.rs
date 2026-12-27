@@ -110,7 +110,7 @@ fn quantized_stack<T: GgmlType>() -> Vec<u8> {
         .map(|i| ((i as f32) * 0.021).sin() * 0.7)
         .collect();
     let mut blocks = vec![T::zeros(); STACK * QN * QK / T::BLCK_SIZE];
-    T::from_float(&dense, &mut blocks);
+    fuel_quantized::from_float_checked(&dense, &mut blocks).unwrap();
     bytemuck::cast_slice(&blocks).to_vec()
 }
 

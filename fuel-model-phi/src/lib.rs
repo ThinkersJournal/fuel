@@ -1831,11 +1831,11 @@ fn dequant_gguf_bytes_to_f32(
         }
         GgmlDType::Q8_0 => Ok(cpu_dequant_q8_0_bytes(bytes)),
         // k-quants: dequant via the reference-CPU GgmlType trait impls.
-        GgmlDType::Q6K => Ok(cpu_dequant_via_trait::<fuel_quantized::BlockQ6K>(bytes)),
-        GgmlDType::Q5K => Ok(cpu_dequant_via_trait::<fuel_quantized::BlockQ5K>(bytes)),
-        GgmlDType::Q4K => Ok(cpu_dequant_via_trait::<fuel_quantized::BlockQ4K>(bytes)),
-        GgmlDType::Q3K => Ok(cpu_dequant_via_trait::<fuel_quantized::BlockQ3K>(bytes)),
-        GgmlDType::Q2K => Ok(cpu_dequant_via_trait::<fuel_quantized::BlockQ2K>(bytes)),
+        GgmlDType::Q6K => cpu_dequant_via_trait::<fuel_quantized::BlockQ6K>(bytes),
+        GgmlDType::Q5K => cpu_dequant_via_trait::<fuel_quantized::BlockQ5K>(bytes),
+        GgmlDType::Q4K => cpu_dequant_via_trait::<fuel_quantized::BlockQ4K>(bytes),
+        GgmlDType::Q3K => cpu_dequant_via_trait::<fuel_quantized::BlockQ3K>(bytes),
+        GgmlDType::Q2K => cpu_dequant_via_trait::<fuel_quantized::BlockQ2K>(bytes),
         other => fuel_ir::bail!(
             "gguf {name}: dequant-to-f32 for dtype {other:?} not implemented in lazy loader"
         ),
@@ -1847,7 +1847,9 @@ fn dequant_gguf_bytes_to_f32(
 /// block type `T` (e.g. `BlockQ6K`); the function reinterprets the
 /// byte slice as `&[T]` and calls the impl. Used for dtypes that
 /// don't have a fused on-device dequant kernel (yet).
-fn cpu_dequant_via_trait<T: fuel_quantized::GgmlType>(bytes: &[u8]) -> Vec<f32> {
+fn cpu_dequant_via_trait<T: fuel_quantized::GgmlType>(
+    bytes: &[u8],
+) -> fuel_ir::error::Result<Vec<f32>> {
     let block_bytes = std::mem::size_of::<T>();
     assert!(
         bytes.len().is_multiple_of(block_bytes),
@@ -1866,8 +1868,8 @@ fn cpu_dequant_via_trait<T: fuel_quantized::GgmlType>(bytes: &[u8]) -> Vec<f32> 
     let blocks = fuel_quantized::blocks_from_bytes_cow::<T>(bytes);
     debug_assert_eq!(blocks.len(), n_blocks);
     let mut out = vec![0.0_f32; n_blocks * T::BLCK_SIZE];
-    T::to_float(&blocks, &mut out);
-    out
+    fuel_quantized::to_float_checked(&blocks, &mut out)?;
+    Ok(out)
 }
 
 /// Reinterpret a byte slice as a u32 `Arc` by reading little-endian

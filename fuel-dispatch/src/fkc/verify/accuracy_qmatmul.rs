@@ -45,9 +45,9 @@ const SEEDS: [u64; 4] = [1, 2, 3, 4];
 fn quantize<T: GgmlType>(n: usize, k: usize, seed: u64) -> (Vec<u8>, Vec<f32>) {
     let w = scaled(n * k, 0x3000 + seed, 1.0);
     let mut blocks = vec![T::zeros(); n * k / T::BLCK_SIZE];
-    T::from_float(&w, &mut blocks);
+    fuel_quantized::from_float_checked(&w, &mut blocks).expect("lengths derived from n and k");
     let mut deq = vec![0.0f32; n * k];
-    T::to_float(&blocks, &mut deq);
+    fuel_quantized::to_float_checked(&blocks, &mut deq).expect("lengths derived from n and k");
     (bytemuck::cast_slice(&blocks).to_vec(), deq)
 }
 

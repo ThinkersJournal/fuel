@@ -47,7 +47,7 @@ impl DynQuantizedStorage for CpuQStorage {
     }
     fn quantize(&mut self, src: &dyn DynBackendStorage) -> Result<()> {
         self.0.dtype().check_quantize()?;
-        self.0.from_float(cpu_src_as_slice(src)?);
+        self.0.try_from_float(cpu_src_as_slice(src)?)?;
         Ok(())
     }
     fn quantize_imatrix(
@@ -58,12 +58,12 @@ impl DynQuantizedStorage for CpuQStorage {
     ) -> Result<()> {
         self.0.dtype().check_quantize()?;
         self.0
-            .from_float_imatrix(cpu_src_as_slice(src)?, imatrix_weights, n_per_row);
+            .try_from_float_imatrix(cpu_src_as_slice(src)?, imatrix_weights, n_per_row)?;
         Ok(())
     }
     fn quantize_onto(&mut self, src: &dyn DynBackendStorage) -> Result<()> {
         self.0.dtype().check_quantize()?;
-        self.0.from_float(cpu_src_as_slice(src)?);
+        self.0.try_from_float(cpu_src_as_slice(src)?)?;
         Ok(())
     }
     fn quantize_imatrix_onto(
@@ -74,7 +74,7 @@ impl DynQuantizedStorage for CpuQStorage {
     ) -> Result<()> {
         self.0.dtype().check_quantize()?;
         self.0
-            .from_float_imatrix(cpu_src_as_slice(src)?, imatrix_weights, n_per_row);
+            .try_from_float_imatrix(cpu_src_as_slice(src)?, imatrix_weights, n_per_row)?;
         Ok(())
     }
     fn dequantize(&self, elem_count: usize) -> Result<Box<dyn DynBackendStorage>> {

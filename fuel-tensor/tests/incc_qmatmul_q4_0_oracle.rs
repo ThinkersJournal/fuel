@@ -45,7 +45,7 @@ fn check_q4_0(leading: &[usize], k: usize, n: usize) {
         .collect();
     let blocks_per_row = k / BlockQ4_0::BLCK_SIZE;
     let mut w_blocks = vec![BlockQ4_0::zeros(); n * blocks_per_row];
-    BlockQ4_0::from_float(&w_f32, &mut w_blocks);
+    fuel_quantized::from_float_checked(&w_f32, &mut w_blocks).unwrap();
 
     // Reinterpret the #[repr(C)] block slice as raw bytes, then as the U32
     // stream the loader/builder expect (verbatim, little-endian).
@@ -71,7 +71,7 @@ fn check_q4_0(leading: &[usize], k: usize, n: usize) {
 
     // Exact dequantized weight [N, K] — the oracle for the recipe's dequant.
     let mut deq = vec![0f32; n * k];
-    BlockQ4_0::to_float(&w_blocks, &mut deq);
+    fuel_quantized::to_float_checked(&w_blocks, &mut deq).unwrap();
 
     // --- build the fused qmatmul node via the Tensor builder. ----------
     let a_data: Vec<f32> = (0..m * k).map(|i| ((i as f32) * 0.013).cos()).collect();

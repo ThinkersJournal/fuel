@@ -67,9 +67,9 @@ pub fn f32_tensor(name: &str, dims: &[u64], v: &[f32]) -> T {
 pub fn quantize<B: GgmlType>(w: &[f32]) -> (Vec<u8>, Vec<f32>) {
     let n_blocks = w.len() / B::BLCK_SIZE;
     let mut blocks = vec![B::zeros(); n_blocks];
-    B::from_float(w, &mut blocks);
+    fuel_quantized::from_float_checked(w, &mut blocks).unwrap();
     let mut back = vec![0.0_f32; w.len()];
-    B::to_float(&blocks, &mut back);
+    fuel_quantized::to_float_checked(&blocks, &mut back).unwrap();
     (blocks_as_bytes(&blocks).to_vec(), back)
 }
 

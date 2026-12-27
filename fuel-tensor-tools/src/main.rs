@@ -231,7 +231,7 @@ fn to_f32(dtype: GgmlDType, bytes: &[u8], elem_count: usize) -> Result<Vec<f32>>
 /// Quantize host f32 into raw block bytes for `dtype`.
 fn from_f32(dtype: GgmlDType, xs: &[f32]) -> Result<Vec<u8>> {
     let mut q = cpu_zeros(dtype, xs.len());
-    q.from_float(xs);
+    q.try_from_float(xs)?;
     // SAFETY: `as_ptr` and `storage_size_in_bytes` describe the same live
     // buffer owned by `q`, and the bytes are copied out before `q` is dropped.
     let bytes = unsafe { std::slice::from_raw_parts(q.as_ptr(), q.storage_size_in_bytes()) };
@@ -609,5 +609,21 @@ mod tests {
         assert_eq!(Format::infer("m.unknown"), None);
         // an unknown extension must be an error, not a silent default
         assert!(Format::resolve(None, std::path::Path::new("m.unknown")).is_err());
+    }
+}
+
+#[cfg(test)]
+mod from_f32_tests {
+    use super::*;
+
+    #[test]
+    fn from_f32_refuses_a_partial_block() {
+        let err = from_f32(GgmlDType::Q4K, &[0.5; 32]).unwrap_err();
+        assert!(err.to_string().contains("do not match"), "{err}");
+    }
+
+    #[test]
+    fn from_f32_quantizes_a_whole_block() {
+        assert!(!from_f32(GgmlDType::Q4K, &[0.5; 256]).unwrap().is_empty());
     }
 }

@@ -10144,7 +10144,7 @@ fn vulkan_dispatch_qmatmul_q4_0_m1() {
         .collect();
 
     let mut w_blocks = vec![BlockQ4_0::zeros(); n * blocks_per_row];
-    BlockQ4_0::from_float(&w, &mut w_blocks);
+    fuel_quantized::from_float_checked(&w, &mut w_blocks).unwrap();
     let w_bytes_per_block = std::mem::size_of::<BlockQ4_0>();
     let w_bytes: Vec<u8> = unsafe {
         std::slice::from_raw_parts(
@@ -10238,7 +10238,7 @@ fn vulkan_dispatch_qmatmul_q4_0_tiled() {
         .collect();
 
     let mut w_blocks = vec![BlockQ4_0::zeros(); n * blocks_per_row];
-    BlockQ4_0::from_float(&w, &mut w_blocks);
+    fuel_quantized::from_float_checked(&w, &mut w_blocks).unwrap();
     let bpb = std::mem::size_of::<BlockQ4_0>();
     let w_bytes: Vec<u8> =
         unsafe { std::slice::from_raw_parts(w_blocks.as_ptr() as *const u8, w_blocks.len() * bpb) }
@@ -10326,7 +10326,7 @@ fn vulkan_dispatch_qmatmul_q4_km() {
         .collect();
 
     let mut w_blocks = vec![BlockQ4K::zeros(); n * blocks_per_row];
-    BlockQ4K::from_float(&w, &mut w_blocks);
+    fuel_quantized::from_float_checked(&w, &mut w_blocks).unwrap();
     let bpb = std::mem::size_of::<BlockQ4K>();
     let w_bytes: Vec<u8> =
         unsafe { std::slice::from_raw_parts(w_blocks.as_ptr() as *const u8, w_blocks.len() * bpb) }
@@ -10399,9 +10399,9 @@ fn vulkan_dispatch_qmatmul_q4_km() {
             .map(|i| ((i as f32 + 3.0) * 0.0071).sin() * 0.4)
             .collect();
         let mut blocks6 = vec![BlockQ6K::zeros(); n6 * (k6 / 256)];
-        BlockQ6K::from_float(&w6, &mut blocks6);
+        fuel_quantized::from_float_checked(&w6, &mut blocks6).unwrap();
         let mut w6_deq = vec![0.0_f32; n6 * k6];
-        BlockQ6K::to_float(&blocks6, &mut w6_deq);
+        fuel_quantized::to_float_checked(&blocks6, &mut w6_deq).unwrap();
         let bytes6: Vec<u8> = unsafe {
             std::slice::from_raw_parts(
                 blocks6.as_ptr() as *const u8,
@@ -10467,9 +10467,9 @@ fn vulkan_dispatch_qmatmul_q4_km() {
                 .map(|i| ((i as f32 + 5.0) * 0.0093).sin() * 0.6)
                 .collect();
             let mut blocks5 = vec![BlockQ5K::zeros(); n5 * (k5 / 256)];
-            BlockQ5K::from_float(&w5, &mut blocks5);
+            fuel_quantized::from_float_checked(&w5, &mut blocks5).unwrap();
             let mut w5_deq = vec![0.0_f32; n5 * k5];
-            BlockQ5K::to_float(&blocks5, &mut w5_deq);
+            fuel_quantized::to_float_checked(&blocks5, &mut w5_deq).unwrap();
             let bytes5: Vec<u8> = unsafe {
                 std::slice::from_raw_parts(
                     blocks5.as_ptr() as *const u8,
@@ -10535,9 +10535,9 @@ fn vulkan_dispatch_qmatmul_q4_km() {
                 .map(|i| ((i as f32 + 7.0) * 0.0087).sin() * 0.6)
                 .collect();
             let mut blocks3 = vec![BlockQ3K::zeros(); n3 * (k3 / 256)];
-            BlockQ3K::from_float(&w3, &mut blocks3);
+            fuel_quantized::from_float_checked(&w3, &mut blocks3).unwrap();
             let mut w3_deq = vec![0.0_f32; n3 * k3];
-            BlockQ3K::to_float(&blocks3, &mut w3_deq);
+            fuel_quantized::to_float_checked(&blocks3, &mut w3_deq).unwrap();
             let mut bytes3: Vec<u8> = unsafe {
                 std::slice::from_raw_parts(
                     blocks3.as_ptr() as *const u8,
@@ -10604,9 +10604,9 @@ fn vulkan_dispatch_qmatmul_q4_km() {
                 .map(|i| ((i as f32 + 11.0) * 0.0079).sin() * 0.6)
                 .collect();
             let mut blocks4 = vec![BlockIq4Nl::zeros(); n4 * (k4 / 32)];
-            BlockIq4Nl::from_float(&w4, &mut blocks4);
+            fuel_quantized::from_float_checked(&w4, &mut blocks4).unwrap();
             let mut w4_deq = vec![0.0_f32; n4 * k4];
-            BlockIq4Nl::to_float(&blocks4, &mut w4_deq);
+            fuel_quantized::to_float_checked(&blocks4, &mut w4_deq).unwrap();
             let mut bytes4: Vec<u8> = unsafe {
                 std::slice::from_raw_parts(
                     blocks4.as_ptr() as *const u8,
@@ -10672,9 +10672,9 @@ fn vulkan_dispatch_qmatmul_q4_km() {
                 .map(|i| ((i as f32 + 13.0) * 0.0083).sin() * 0.6)
                 .collect();
             let mut blocks4 = vec![BlockIq4Xs::zeros(); n4 * (k4 / 256)];
-            BlockIq4Xs::from_float(&w4, &mut blocks4);
+            fuel_quantized::from_float_checked(&w4, &mut blocks4).unwrap();
             let mut w4_deq = vec![0.0_f32; n4 * k4];
-            BlockIq4Xs::to_float(&blocks4, &mut w4_deq);
+            fuel_quantized::to_float_checked(&blocks4, &mut w4_deq).unwrap();
             let mut bytes4: Vec<u8> = unsafe {
                 std::slice::from_raw_parts(
                     blocks4.as_ptr() as *const u8,
@@ -10758,7 +10758,7 @@ fn vulkan_dispatch_qmatmul_q4_km() {
                 );
             }
             let mut w3_deq = vec![0.0_f32; n3 * k3];
-            BlockIq3S::to_float(&blocks3, &mut w3_deq);
+            fuel_quantized::to_float_checked(&blocks3, &mut w3_deq).unwrap();
             bytes3.resize(bytes3.len().div_ceil(4) * 4, 0); // whole U32 words, as from_ggml_bytes pads
             for m3 in [1usize, 3] {
                 let a3: Vec<f32> = (0..m3 * k3)
@@ -10832,7 +10832,7 @@ fn vulkan_dispatch_qmatmul_q8_0() {
             .collect();
 
         let mut w_blocks = vec![BlockQ8_0::zeros(); n * blocks_per_row];
-        BlockQ8_0::from_float(&w, &mut w_blocks);
+        fuel_quantized::from_float_checked(&w, &mut w_blocks).unwrap();
         let bpb = std::mem::size_of::<BlockQ8_0>();
         let w_bytes: Vec<u8> = unsafe {
             std::slice::from_raw_parts(w_blocks.as_ptr() as *const u8, w_blocks.len() * bpb)
