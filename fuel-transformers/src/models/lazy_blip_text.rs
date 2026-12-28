@@ -51,6 +51,12 @@ pub struct BlipTextConfig {
 }
 
 impl BlipTextConfig {
+    pub(crate) fn check_divisors(&self) -> fuel_ir::error::Result<()> {
+        if self.num_attention_heads == 0 {
+            fuel_ir::bail!("blip_text: num_attention_heads must be non-zero");
+        }
+        Ok(())
+    }
     /// `Salesforce/blip-image-captioning-base` decoder preset.
     pub fn image_captioning_base() -> Self {
         Self {
@@ -173,6 +179,7 @@ impl BlipTextModel {
         start_pos: usize,
     ) -> Result<Tensor> {
         let cfg = &self.config;
+        cfg.check_divisors()?;
         let w = &self.weights;
         let t = input_ids.len();
         if t == 0 {
@@ -760,5 +767,31 @@ mod tests {
         assert_eq!(base.encoder_hidden_size, 768);
         let large = BlipTextConfig::image_captioning_large();
         assert_eq!(large.encoder_hidden_size, 1024);
+    }
+
+    /// GAP-308: a zero head count is a typed error.
+    #[test]
+    fn zero_head_counts_are_declined() {
+        let cfg = tiny_config();
+        let mut model = BlipTextModel {
+            config: cfg.clone(),
+            weights: tiny_weights(&cfg),
+        };
+        let enc = Tensor::from_f32(
+            vec![0.1_f32; 5 * cfg.encoder_hidden_size],
+            Shape::from_dims(&[1, 5, cfg.encoder_hidden_size]),
+            &Device::cpu(),
+        )
+        .unwrap();
+        model.forward(&[1], &enc, 0).expect("control");
+        model.config.num_attention_heads = 0;
+        let msg = model
+            .forward(&[1], &enc, 0)
+            .expect_err("num_attention_heads")
+            .to_string();
+        assert!(
+            msg.contains("num_attention_heads") && msg.contains("non-zero"),
+            "{msg}"
+        );
     }
 }

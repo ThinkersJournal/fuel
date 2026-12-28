@@ -42,6 +42,12 @@ pub struct OpenClipTextConfig {
 }
 
 impl OpenClipTextConfig {
+    pub(crate) fn check_divisors(&self) -> fuel_ir::error::Result<()> {
+        if self.num_attention_heads == 0 {
+            fuel_ir::bail!("openclip_text: num_attention_heads must be non-zero");
+        }
+        Ok(())
+    }
     /// ViT-B/32 text encoder preset.
     pub fn vit_base_patch32() -> Self {
         Self {
@@ -139,6 +145,7 @@ impl OpenClipTextModel {
 
     fn run_backbone(&self, input_ids: &[u32]) -> Result<Tensor> {
         let cfg = &self.config;
+        cfg.check_divisors()?;
         let w = &self.weights;
         let seq = input_ids.len();
         if seq == 0 {
@@ -540,5 +547,25 @@ mod tests {
             .expect_err("must decline")
             .to_string();
         assert!(msg.contains("eot_pos"), "{msg}");
+    }
+
+    /// GAP-308: a zero head count is a typed error.
+    #[test]
+    fn zero_head_counts_are_declined() {
+        let cfg = tiny_config();
+        let mut model = OpenClipTextModel {
+            config: cfg.clone(),
+            weights: tiny_weights(&cfg),
+        };
+        model.forward(&[1, 2, 3]).expect("control");
+        model.config.num_attention_heads = 0;
+        let msg = model
+            .forward(&[1, 2, 3])
+            .expect_err("num_attention_heads")
+            .to_string();
+        assert!(
+            msg.contains("num_attention_heads") && msg.contains("non-zero"),
+            "{msg}"
+        );
     }
 }

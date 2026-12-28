@@ -57,6 +57,12 @@ pub struct DistilBertConfig {
 }
 
 impl DistilBertConfig {
+    pub(crate) fn check_divisors(&self) -> fuel_ir::error::Result<()> {
+        if self.n_heads == 0 {
+            fuel_ir::bail!("distilbert: n_heads must be non-zero");
+        }
+        Ok(())
+    }
     pub fn head_dim(&self) -> usize {
         self.dim / self.n_heads
     }
@@ -117,6 +123,7 @@ impl DistilBertModel {
     /// hidden states of shape `(1, seq, dim)`.
     pub fn forward(&self, tokens: &[u32], attention_mask: Option<&Tensor>) -> Result<Tensor> {
         let cfg = &self.config;
+        cfg.check_divisors()?;
         let weights = &self.weights;
         let seq = tokens.len();
         let batch = 1;
@@ -181,6 +188,7 @@ impl DistilBertModel {
         attention_mask: Option<&Tensor>,
     ) -> Result<Vec<Tensor>> {
         let cfg = &self.config;
+        cfg.check_divisors()?;
         let weights = &self.weights;
         let seq = tokens.len();
         let batch = 1;
@@ -704,5 +712,22 @@ mod tests {
             model.forward_intermediate_layers(&[1], &[999], None),
             "layer_ids must all be in",
         );
+    }
+
+    /// GAP-308: a zero head count is a typed error.
+    #[test]
+    fn zero_head_counts_are_declined() {
+        let cfg = tiny_cfg();
+        let mut model = DistilBertModel {
+            config: cfg.clone(),
+            weights: tiny_weights(&cfg),
+        };
+        model.forward(&[1, 2, 3], None).expect("control");
+        model.config.n_heads = 0;
+        let msg = model
+            .forward(&[1, 2, 3], None)
+            .expect_err("n_heads")
+            .to_string();
+        assert!(msg.contains("n_heads") && msg.contains("non-zero"), "{msg}");
     }
 }

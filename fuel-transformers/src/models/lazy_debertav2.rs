@@ -140,6 +140,12 @@ impl DebertaV2ConfigRaw {
 }
 
 impl DebertaV2Config {
+    pub(crate) fn check_divisors(&self) -> fuel_ir::error::Result<()> {
+        if self.num_attention_heads == 0 {
+            fuel_ir::bail!("debertav2: num_attention_heads must be non-zero");
+        }
+        Ok(())
+    }
     /// `microsoft/deberta-v3-base`.
     pub fn v3_base() -> Self {
         Self {
@@ -367,6 +373,7 @@ impl DebertaV2Model {
     /// Run prefill and return final hidden states `(1, T, hidden)`.
     pub fn forward(&self, input_ids: &[u32]) -> Result<Tensor> {
         let cfg = &self.config;
+        cfg.check_divisors()?;
         let w = &self.weights;
         let t = input_ids.len();
         if t == 0 {
@@ -1751,5 +1758,25 @@ mod tests {
             .expect("MmapedSafetensors::new");
         assert!(DebertaV2MaskedLMWeights::load_from_mmapped(&st, &cfg).is_err());
         let _ = std::fs::remove_file(&tmp);
+    }
+
+    /// GAP-308: a zero head count is a typed error.
+    #[test]
+    fn zero_head_counts_are_declined() {
+        let cfg = tiny_config();
+        let mut model = DebertaV2Model {
+            config: cfg.clone(),
+            weights: build_weights(&cfg),
+        };
+        model.forward(&[1, 2, 3]).expect("control");
+        model.config.num_attention_heads = 0;
+        let msg = model
+            .forward(&[1, 2, 3])
+            .expect_err("num_attention_heads")
+            .to_string();
+        assert!(
+            msg.contains("num_attention_heads") && msg.contains("non-zero"),
+            "{msg}"
+        );
     }
 }

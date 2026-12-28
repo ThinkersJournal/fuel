@@ -46,6 +46,12 @@ pub struct MimiTransformerConfig {
 }
 
 impl MimiTransformerConfig {
+    pub(crate) fn check_divisors(&self) -> fuel_ir::error::Result<()> {
+        if self.num_heads == 0 {
+            fuel_ir::bail!("mimi_transformer: num_heads must be non-zero");
+        }
+        Ok(())
+    }
     /// Mimi v0.1 transformer preset.
     pub fn mimi_v0_1() -> Self {
         Self {
@@ -131,6 +137,7 @@ impl ProjectedTransformerModel {
     /// works on `(B, T, C)`.
     pub fn forward(&self, xs: &Tensor) -> Result<Vec<Tensor>> {
         let cfg = &self.config;
+        cfg.check_divisors()?;
         xs.shape()
             .dims3()
             .map_err(|e| e.context("ProjectedTransformerModel::forward: xs"))?;
@@ -763,5 +770,24 @@ mod tests {
         assert_eq!(p.num_heads, 8);
         assert_eq!(p.num_layers, 8);
         assert_eq!(p.head_dim(), 64);
+    }
+
+    /// GAP-308: a zero head count is a typed error.
+    #[test]
+    fn zero_head_counts_are_declined() {
+        let mut model = tiny_model(8, vec![8]);
+        let xs = Tensor::from_f32(
+            vec![0.1_f32; 40],
+            Shape::from_dims(&[1, 8, 5]),
+            &Device::cpu(),
+        )
+        .unwrap();
+        model.forward(&xs).expect("control");
+        model.config.num_heads = 0;
+        let msg = model.forward(&xs).expect_err("num_heads").to_string();
+        assert!(
+            msg.contains("num_heads") && msg.contains("non-zero"),
+            "{msg}"
+        );
     }
 }
