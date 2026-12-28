@@ -63,6 +63,16 @@ pub struct BeitConfig {
 }
 
 impl BeitConfig {
+    pub(crate) fn check_divisors(&self) -> Result<()> {
+        if self.num_heads == 0 || self.patch_size == 0 {
+            fuel_ir::bail!(
+                "beit: num_heads ({}) and patch_size ({}) must be non-zero",
+                self.num_heads,
+                self.patch_size,
+            );
+        }
+        Ok(())
+    }
     pub fn head_dim(&self) -> usize {
         self.embed_dim / self.num_heads
     }
@@ -157,6 +167,7 @@ impl BeitModel {
     /// Run image classification. Returns `(1, num_classes)`.
     pub fn forward(&self, pixel_values: &Tensor) -> Result<Tensor> {
         let cfg = &self.config;
+        cfg.check_divisors()?;
         let weights = &self.weights;
         let dims = pixel_values.shape();
         let dims = dims.dims();
@@ -263,6 +274,7 @@ impl BeitModel {
         layer_ids: &[usize],
     ) -> Result<Vec<Tensor>> {
         let cfg = &self.config;
+        cfg.check_divisors()?;
         let weights = &self.weights;
         let dims = pixel_values.shape();
         let dims = dims.dims();
@@ -894,5 +906,21 @@ mod tests {
         bad.blocks[0].relative_position_bias_table = Arc::from(vec![0.0_f32; 3]);
         let bad_model = BeitModel::new(cfg.clone(), bad);
         declines(bad_model.forward(&img), "relative_position_bias_table");
+    }
+
+    /// GAP-308: a zero head count or patch size is a typed error.
+    #[test]
+    fn zero_divisors_are_declined() {
+        let cfg = tiny_config();
+        let img = tiny_image(&cfg);
+        let mut model = BeitModel::new(cfg.clone(), tiny_weights(&cfg));
+        model.config.num_heads = 0;
+        let msg = model.forward(&img).expect_err("num_heads").to_string();
+        assert!(msg.contains("num_heads"), "{msg}");
+        model.config.num_heads = cfg.num_heads;
+        model.config.patch_size = 0;
+        let msg = model.forward(&img).expect_err("patch_size").to_string();
+        assert!(msg.contains("patch_size"), "{msg}");
+        model.config.patch_size = cfg.patch_size;
     }
 }

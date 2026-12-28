@@ -73,6 +73,16 @@ pub struct VitConfig {
 }
 
 impl VitConfig {
+    pub(crate) fn check_divisors(&self) -> Result<()> {
+        if self.num_attention_heads == 0 || self.patch_size == 0 {
+            fuel_ir::bail!(
+                "vit: num_attention_heads ({}) and patch_size ({}) must be non-zero",
+                self.num_attention_heads,
+                self.patch_size,
+            );
+        }
+        Ok(())
+    }
     pub fn num_patches(&self) -> usize {
         let p = self.image_size / self.patch_size;
         p * p
@@ -161,6 +171,7 @@ impl VitModel {
     ///   - With classifier: `(1, num_labels)` from the CLS token.
     pub fn forward(&self, pixel_values: &Tensor) -> Result<Tensor> {
         let cfg = &self.config;
+        cfg.check_divisors()?;
         let weights = &self.weights;
         let dims = pixel_values.shape();
         let dims = dims.dims();
@@ -274,6 +285,7 @@ impl VitModel {
         layer_ids: &[usize],
     ) -> Result<Vec<Tensor>> {
         let cfg = &self.config;
+        cfg.check_divisors()?;
         let weights = &self.weights;
         let dims = pixel_values.shape();
         let dims = dims.dims();
@@ -1006,5 +1018,27 @@ mod tests {
             model.forward_intermediate_layers(&img, &[999]),
             "layer_ids must all be in",
         );
+    }
+
+    /// GAP-308: a zero head count or patch size is a typed error.
+    #[test]
+    fn zero_divisors_are_declined() {
+        let cfg = tiny_config();
+        let img = tiny_image(&cfg);
+        let mut model = VitModel {
+            config: cfg.clone(),
+            weights: tiny_weights(&cfg, None),
+        };
+        model.config.num_attention_heads = 0;
+        let msg = model
+            .forward(&img)
+            .expect_err("num_attention_heads")
+            .to_string();
+        assert!(msg.contains("num_attention_heads"), "{msg}");
+        model.config.num_attention_heads = cfg.num_attention_heads;
+        model.config.patch_size = 0;
+        let msg = model.forward(&img).expect_err("patch_size").to_string();
+        assert!(msg.contains("patch_size"), "{msg}");
+        model.config.patch_size = cfg.patch_size;
     }
 }

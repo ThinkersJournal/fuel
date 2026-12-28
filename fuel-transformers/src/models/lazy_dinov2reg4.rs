@@ -57,6 +57,16 @@ pub struct Dinov2Reg4Config {
 }
 
 impl Dinov2Reg4Config {
+    pub(crate) fn check_divisors(&self) -> Result<()> {
+        if self.num_heads == 0 || self.patch_size == 0 {
+            fuel_ir::bail!(
+                "dinov2reg4: num_heads ({}) and patch_size ({}) must be non-zero",
+                self.num_heads,
+                self.patch_size,
+            );
+        }
+        Ok(())
+    }
     pub fn head_dim(&self) -> usize {
         self.embed_dim / self.num_heads
     }
@@ -156,6 +166,7 @@ impl Dinov2Reg4Model {
     /// with `H == W == cfg.image_size`. Returns `(1, num_classes)`.
     pub fn forward(&self, pixel_values: &Tensor) -> Result<Tensor> {
         let cfg = &self.config;
+        cfg.check_divisors()?;
         let weights = &self.weights;
         let dims = pixel_values.shape();
         let dims = dims.dims();
@@ -267,6 +278,7 @@ impl Dinov2Reg4Model {
         layer_ids: &[usize],
     ) -> Result<Vec<Tensor>> {
         let cfg = &self.config;
+        cfg.check_divisors()?;
         let weights = &self.weights;
         let dims = pixel_values.shape();
         let dims = dims.dims();
@@ -800,5 +812,24 @@ mod tests {
             model.forward_intermediate_layers(&img, &[1, 0]),
             "strictly increasing",
         );
+    }
+
+    /// GAP-308: a zero head count or patch size is a typed error.
+    #[test]
+    fn zero_divisors_are_declined() {
+        let cfg = tiny_cfg();
+        let img = tiny_image(&cfg);
+        let mut model = Dinov2Reg4Model {
+            config: cfg.clone(),
+            weights: tiny_weights(&cfg, 11),
+        };
+        model.config.num_heads = 0;
+        let msg = model.forward(&img).expect_err("num_heads").to_string();
+        assert!(msg.contains("num_heads"), "{msg}");
+        model.config.num_heads = cfg.num_heads;
+        model.config.patch_size = 0;
+        let msg = model.forward(&img).expect_err("patch_size").to_string();
+        assert!(msg.contains("patch_size"), "{msg}");
+        model.config.patch_size = cfg.patch_size;
     }
 }

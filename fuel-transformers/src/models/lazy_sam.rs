@@ -121,6 +121,16 @@ pub struct SamImageEncoderConfig {
 }
 
 impl SamImageEncoderConfig {
+    pub(crate) fn check_divisors(&self) -> Result<()> {
+        if self.num_heads == 0 || self.patch_size == 0 {
+            fuel_ir::bail!(
+                "sam image encoder: num_heads ({}) and patch_size ({}) must be non-zero",
+                self.num_heads,
+                self.patch_size,
+            );
+        }
+        Ok(())
+    }
     /// SAM ViT-B preset (the smallest of the three SAM ViT sizes).
     pub fn vit_b() -> Self {
         Self {
@@ -269,6 +279,7 @@ impl SamImageEncoderVit {
     /// map of shape `(1, out_chans, patches_per_side, patches_per_side)`.
     pub fn forward(&self, image_chw: &[f32]) -> Result<Tensor> {
         let cfg = &self.config;
+        cfg.check_divisors()?;
         let weights = &self.weights;
         let img = cfg.img_size;
         let ch = cfg.in_chans;
@@ -2826,5 +2837,24 @@ mod tests {
             .expect_err("must decline")
             .to_string();
         assert!(err.contains("at least 1 layer"), "{err}");
+    }
+
+    /// GAP-308: a zero head count or patch size is a typed error.
+    #[test]
+    fn zero_divisors_are_declined() {
+        let cfg = tiny_cfg();
+        let img = vec![0.0_f32; cfg.in_chans * cfg.img_size * cfg.img_size];
+        let mut model = SamImageEncoderVit {
+            config: cfg.clone(),
+            weights: tiny_weights(&cfg),
+        };
+        model.config.num_heads = 0;
+        let msg = model.forward(&img).expect_err("num_heads").to_string();
+        assert!(msg.contains("num_heads"), "{msg}");
+        model.config.num_heads = cfg.num_heads;
+        model.config.patch_size = 0;
+        let msg = model.forward(&img).expect_err("patch_size").to_string();
+        assert!(msg.contains("patch_size"), "{msg}");
+        model.config.patch_size = cfg.patch_size;
     }
 }

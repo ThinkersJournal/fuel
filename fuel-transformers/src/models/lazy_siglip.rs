@@ -62,6 +62,12 @@ pub struct SiglipTextConfig {
 }
 
 impl SiglipTextConfig {
+    pub(crate) fn check_divisors(&self) -> Result<()> {
+        if self.num_attention_heads == 0 {
+            fuel_ir::bail!("siglip text: num_attention_heads must be non-zero");
+        }
+        Ok(())
+    }
     pub fn head_dim(&self) -> usize {
         self.hidden_size / self.num_attention_heads
     }
@@ -94,6 +100,16 @@ pub struct SiglipVisionConfig {
 }
 
 impl SiglipVisionConfig {
+    pub(crate) fn check_divisors(&self) -> Result<()> {
+        if self.num_attention_heads == 0 || self.patch_size == 0 {
+            fuel_ir::bail!(
+                "siglip vision: num_attention_heads ({}) and patch_size ({}) must be non-zero",
+                self.num_attention_heads,
+                self.patch_size,
+            );
+        }
+        Ok(())
+    }
     pub fn head_dim(&self) -> usize {
         self.hidden_size / self.num_attention_heads
     }
@@ -222,6 +238,7 @@ impl SiglipTextModel {
     /// reference applies a final linear `head` after pooling.
     pub fn forward(&self, tokens: &[u32]) -> Result<Tensor> {
         let cfg = &self.config;
+        cfg.check_divisors()?;
         let weights = &self.weights;
         let seq = tokens.len();
         let batch = 1;
@@ -295,6 +312,7 @@ impl SiglipVisionModel {
     ///     patch tokens.
     pub fn forward(&self, pixel_values: &Tensor) -> Result<Tensor> {
         let cfg = &self.config;
+        cfg.check_divisors()?;
         let weights = &self.weights;
         let dims = pixel_values.shape();
         let dims = dims.dims();
@@ -395,6 +413,7 @@ impl SiglipVisionModel {
         layer_ids: &[usize],
     ) -> Result<Vec<Tensor>> {
         let cfg = &self.config;
+        cfg.check_divisors()?;
         let weights = &self.weights;
         let dims = pixel_values.shape();
         let dims = dims.dims();
@@ -1296,5 +1315,36 @@ mod tests {
             vision.forward_intermediate_layers(&img, &[999]),
             "layer_ids must all be in",
         );
+    }
+
+    /// GAP-308: a zero head count or patch size is a typed error.
+    #[test]
+    fn zero_divisors_are_declined() {
+        let t = tiny_text_cfg();
+        let mut text = SiglipTextModel {
+            config: t.clone(),
+            weights: tiny_text_weights(&t),
+        };
+        text.config.num_attention_heads = 0;
+        let msg = text.forward(&[1]).expect_err("text heads").to_string();
+        assert!(msg.contains("num_attention_heads"), "{msg}");
+
+        let cfg = tiny_vision_cfg();
+        let img = tiny_image(&cfg);
+        let mut model = SiglipVisionModel {
+            config: cfg.clone(),
+            weights: tiny_vision_weights(&cfg, false),
+        };
+        model.config.num_attention_heads = 0;
+        let msg = model
+            .forward(&img)
+            .expect_err("num_attention_heads")
+            .to_string();
+        assert!(msg.contains("num_attention_heads"), "{msg}");
+        model.config.num_attention_heads = cfg.num_attention_heads;
+        model.config.patch_size = 0;
+        let msg = model.forward(&img).expect_err("patch_size").to_string();
+        assert!(msg.contains("patch_size"), "{msg}");
+        model.config.patch_size = cfg.patch_size;
     }
 }

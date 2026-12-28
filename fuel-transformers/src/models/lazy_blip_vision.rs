@@ -45,6 +45,16 @@ pub struct BlipVisionConfig {
 }
 
 impl BlipVisionConfig {
+    pub(crate) fn check_divisors(&self) -> Result<()> {
+        if self.num_attention_heads == 0 || self.patch_size == 0 {
+            fuel_ir::bail!(
+                "blip vision: num_attention_heads ({}) and patch_size ({}) must be non-zero",
+                self.num_attention_heads,
+                self.patch_size,
+            );
+        }
+        Ok(())
+    }
     /// `Salesforce/blip-image-captioning-base` (ViT-Base).
     pub fn image_captioning_base() -> Self {
         Self {
@@ -146,6 +156,7 @@ impl BlipVisionModel {
     /// row-major order.
     pub fn forward(&self, pixel_values: &Tensor) -> Result<Tensor> {
         let cfg = &self.config;
+        cfg.check_divisors()?;
         let dims = pixel_values.shape();
         let dims = dims.dims();
         crate::models::input_guard::image_nchw(
@@ -588,5 +599,33 @@ mod tests {
         let large = BlipVisionConfig::image_captioning_large();
         assert_eq!(large.hidden_size, 1024);
         assert_eq!(large.num_hidden_layers, 24);
+    }
+
+    /// GAP-308: a zero head count or patch size is a typed error.
+    #[test]
+    fn zero_divisors_are_declined() {
+        let cfg = tiny_config();
+        let side = cfg.image_size;
+        let img = Tensor::from_f32(
+            vec![0.0_f32; 3 * side * side],
+            Shape::from_dims(&[1, 3, side, side]),
+            &Device::cpu(),
+        )
+        .unwrap();
+        let mut model = BlipVisionModel {
+            config: cfg.clone(),
+            weights: tiny_weights(&cfg),
+        };
+        model.config.num_attention_heads = 0;
+        let msg = model
+            .forward(&img)
+            .expect_err("num_attention_heads")
+            .to_string();
+        assert!(msg.contains("num_attention_heads"), "{msg}");
+        model.config.num_attention_heads = cfg.num_attention_heads;
+        model.config.patch_size = 0;
+        let msg = model.forward(&img).expect_err("patch_size").to_string();
+        assert!(msg.contains("patch_size"), "{msg}");
+        model.config.patch_size = cfg.patch_size;
     }
 }
