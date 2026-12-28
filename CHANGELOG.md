@@ -9,6 +9,10 @@ This documents the main changes to the `fuel` workspace.
 - `fuel-loaders`: `Tokenizer::from_gguf` builds the tokenizer from a `tokenizer.json` document; recorded ids and decoded text for each pre-tokenizer type are unchanged.
 - The `marian-mt` example's Python requirements use `transformers` 5.27.1 and current versions of the other packages.
 
+## 0.105.0 — **BREAKING**: dependency updates (allocated by pm-assist 2026-12-28)
+
+- Breaking: the `baracuda` family is now 0.1.0-alpha.313, `baracuda-cuda-seam` 0.166.9, `fireline-grammar` and `fireline-synth` 0.32 and `unpopped-vocab` 0.166. Their types appear in public signatures, so depend on the same versions. The JIT adoption path declines the new `S1Z4M11` element kind by name.
+
 ## 0.104.0 — **BREAKING**: dependency updates (allocated by pm-assist 2026-12-27)
 
 - Breaking: `unpopped-vocab` 0.157, `fireline-grammar` and `fireline-synth` 0.30, `baracuda-cuda-seam` 0.157, the `kiss-*` crates 0.10 and the `mlmf-*` crates 0.13. Their types appear in public signatures, so depend on the same versions.
