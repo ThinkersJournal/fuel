@@ -3,7 +3,7 @@ This documents the main changes to the `fuel` workspace.
 
 > **0.42.0 is not a `main` version.** It is reserved for a seam-only crates.io release (`fuel-kernel-seam-types` and `fuel-kernel-seam` on `unpopped-vocab` ^0.43.2) cut from the branch `seam-vocab-043`. Versions on `main` go 0.41.x, then 0.43.0 (the vocabulary bump); do not stamp 0.42.0 on `main`.
 
-## Unreleased
+## 0.105.0 — **BREAKING**: dependency updates (allocated by pm-assist 2026-12-28)
 
 - Breaking: the `baracuda` family is now 0.1.0-alpha.313, `baracuda-cuda-seam` 0.166.9, `fireline-grammar` and `fireline-synth` 0.32 and `unpopped-vocab` 0.166. Their types appear in public signatures, so depend on the same versions. The JIT adoption path declines the new `S1Z4M11` element kind by name.
 
