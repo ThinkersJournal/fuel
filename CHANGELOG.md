@@ -3,6 +3,14 @@ This documents the main changes to the `fuel` workspace.
 
 > **0.42.0 is not a `main` version.** It is reserved for a seam-only crates.io release (`fuel-kernel-seam-types` and `fuel-kernel-seam` on `unpopped-vocab` ^0.43.2) cut from the branch `seam-vocab-043`. Versions on `main` go 0.41.x, then 0.43.0 (the vocabulary bump); do not stamp 0.42.0 on `main`.
 
+## Unreleased
+
+- Changed (`fuel-transformers`): the Mimi weight-norm loader, the RWKV5 and Stable Diffusion VAE group norms and the DAC snake activation return an error that names the problem when given lengths or channel counts they cannot use.
+- Changed (`fuel-transformers`): PaliGemma and Pixtral (an odd head width), EVA-02 (an odd head width, a patch grid or block width that does not match the config) the PaddleOCR-VL vision position table (a table of the wrong size) and the Stable Diffusion UNet attention head width (zero or not dividing the channel width) return an error that names the problem instead of panicking.
+- Changed (`fuel-transformers`): the Gemma4 vision position table (a table of the wrong size), RWKV7 (a later layer without `v0`, `v1` or `v2`) and the Z-Image transformer (a latent that is not 5-dimensional, an axis list not of length 3, or zero heads) return an error that names the problem instead of panicking.
+- Changed (`fuel-transformers`): the DDIM and Euler ancestral schedulers refuse more inference steps than training timesteps, the Euler ancestral scheduler needs at least 2 training timesteps, and the DDPM step returns an error for a timestep outside the training range.
+- Changed (`fuel-transformers`): the UniPC scheduler (an unsupported or changed solver order, a sigma schedule that decreases), the LLaVA pixel input and the Z-Image VAE (an input that is not 4-dimensional) return an error that names the problem instead of panicking.
+
 ## 0.105.0 — **BREAKING**: dependency updates (allocated by pm-assist 2026-12-28)
 
 - Breaking: the `baracuda` family is now 0.1.0-alpha.313, `baracuda-cuda-seam` 0.166.9, `fireline-grammar` and `fireline-synth` 0.32 and `unpopped-vocab` 0.166. Their types appear in public signatures, so depend on the same versions. The JIT adoption path declines the new `S1Z4M11` element kind by name.
@@ -16,13 +24,6 @@ This documents the main changes to the `fuel` workspace.
 
 - Added (`fuel-quantized`): `to_float_checked`, `from_float_checked`, `from_float_imatrix_checked`, and `QuantizedType::try_from_float` / `try_from_float_imatrix` return an error that names the problem when given input they cannot use. The CPU, CUDA and Metal quantize and dequantize paths use them.
 - Changed (`fuel-tensor-tools`): requantizing a tensor that is not a whole number of target blocks now returns an error.
-
-## Unreleased
-
-- Changed (`fuel-transformers`): the Mimi weight-norm loader, the RWKV5 and Stable Diffusion VAE group norms and the DAC snake activation return an error that names the problem when given lengths or channel counts they cannot use.
-- Changed (`fuel-transformers`): PaliGemma and Pixtral (an odd head width), EVA-02 (an odd head width, a patch grid or block width that does not match the config) the PaddleOCR-VL vision position table (a table of the wrong size) and the Stable Diffusion UNet attention head width (zero or not dividing the channel width) return an error that names the problem instead of panicking.
-- Changed (`fuel-transformers`): the Gemma4 vision position table (a table of the wrong size), RWKV7 (a later layer without `v0`, `v1` or `v2`) and the Z-Image transformer (a latent that is not 5-dimensional, an axis list not of length 3, or zero heads) return an error that names the problem instead of panicking.
-- Changed (`fuel-transformers`): the DDIM and Euler ancestral schedulers refuse more inference steps than training timesteps, the Euler ancestral scheduler needs at least 2 training timesteps, and the DDPM step returns an error for a timestep outside the training range.
 
 ## 0.103.2 — Q6K quantize refuses a short slice
 
