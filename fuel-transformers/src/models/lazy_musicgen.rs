@@ -80,6 +80,12 @@ pub struct MusicGenConfig {
 }
 
 impl MusicGenConfig {
+    pub(crate) fn check_divisors(&self) -> fuel_ir::error::Result<()> {
+        if self.num_attention_heads == 0 {
+            fuel_ir::bail!("musicgen: num_attention_heads must be non-zero");
+        }
+        Ok(())
+    }
     pub fn head_dim(&self) -> usize {
         self.hidden_size / self.num_attention_heads
     }
@@ -271,6 +277,7 @@ impl MusicGenModel {
         start_pos: usize,
     ) -> Result<Tensor> {
         let cfg = &self.config;
+        cfg.check_divisors()?;
         let weights = &self.weights;
         let n_cb = cfg.num_codebooks;
         let batch = 1usize;
@@ -1033,5 +1040,23 @@ mod tests {
             .expect_err("must decline")
             .to_string();
         assert!(err.contains("hidden"), "{err}");
+    }
+
+    /// GAP-308: a zero head count is a typed error.
+    #[test]
+    fn zero_head_counts_are_declined() {
+        let mut model = tiny_model();
+        let cfg = model.config.clone();
+        let audio = vec![0_u32; cfg.num_codebooks * 3];
+        model.forward(&[1, 2], &audio, 0).expect("control");
+        model.config.num_attention_heads = 0;
+        let msg = model
+            .forward(&[1, 2], &audio, 0)
+            .expect_err("num_attention_heads")
+            .to_string();
+        assert!(
+            msg.contains("num_attention_heads") && msg.contains("non-zero"),
+            "{msg}"
+        );
     }
 }

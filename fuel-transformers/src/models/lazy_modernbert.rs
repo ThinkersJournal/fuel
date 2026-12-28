@@ -63,6 +63,12 @@ pub struct ModernBertConfig {
 }
 
 impl ModernBertConfig {
+    pub(crate) fn check_divisors(&self) -> fuel_ir::error::Result<()> {
+        if self.num_attention_heads == 0 {
+            fuel_ir::bail!("modernbert: num_attention_heads must be non-zero");
+        }
+        Ok(())
+    }
     pub fn head_dim(&self) -> usize {
         self.hidden_size / self.num_attention_heads
     }
@@ -127,6 +133,7 @@ impl ModernBertModel {
     /// Returns per-token hidden states `(1, seq, hidden_size)`.
     pub fn forward(&self, tokens: &[u32], attention_mask: Option<&Tensor>) -> Result<Tensor> {
         let cfg = &self.config;
+        cfg.check_divisors()?;
         let weights = &self.weights;
         let seq = tokens.len();
         let batch = 1;
@@ -247,6 +254,7 @@ impl ModernBertModel {
         attention_mask: Option<&Tensor>,
     ) -> Result<Vec<Tensor>> {
         let cfg = &self.config;
+        cfg.check_divisors()?;
         let weights = &self.weights;
         let seq = tokens.len();
         let batch = 1;
@@ -837,5 +845,25 @@ mod tests {
             "layer_ids must all be in",
         );
         assert!(model.forward_intermediate_layers(&[1], &[0], None).is_ok());
+    }
+
+    /// GAP-308: a zero head count is a typed error.
+    #[test]
+    fn zero_head_counts_are_declined() {
+        let cfg = tiny_cfg();
+        let mut model = ModernBertModel {
+            config: cfg.clone(),
+            weights: tiny_weights(&cfg),
+        };
+        model.forward(&[1, 2, 3], None).expect("control");
+        model.config.num_attention_heads = 0;
+        let msg = model
+            .forward(&[1, 2, 3], None)
+            .expect_err("num_attention_heads")
+            .to_string();
+        assert!(
+            msg.contains("num_attention_heads") && msg.contains("non-zero"),
+            "{msg}"
+        );
     }
 }

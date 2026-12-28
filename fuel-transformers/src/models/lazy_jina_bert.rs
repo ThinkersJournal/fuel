@@ -67,6 +67,12 @@ pub struct JinaBertConfig {
 }
 
 impl JinaBertConfig {
+    pub(crate) fn check_divisors(&self) -> fuel_ir::error::Result<()> {
+        if self.num_attention_heads == 0 {
+            fuel_ir::bail!("jina_bert: num_attention_heads must be non-zero");
+        }
+        Ok(())
+    }
     pub fn head_dim(&self) -> usize {
         self.hidden_size / self.num_attention_heads
     }
@@ -171,6 +177,7 @@ impl JinaBertModel {
     /// Returns per-token hidden states `(1, seq, hidden_size)`.
     pub fn forward(&self, tokens: &[u32], attention_mask: Option<&Tensor>) -> Result<Tensor> {
         let cfg = &self.config;
+        cfg.check_divisors()?;
         let weights = &self.weights;
         let seq = tokens.len();
         let batch = 1;
@@ -269,6 +276,7 @@ impl JinaBertModel {
         attention_mask: Option<&Tensor>,
     ) -> Result<Vec<Tensor>> {
         let cfg = &self.config;
+        cfg.check_divisors()?;
         let weights = &self.weights;
         let seq = tokens.len();
         let batch = 1;
@@ -819,6 +827,26 @@ mod tests {
         declines(
             model.forward_intermediate_layers(&[1], &[999], None),
             "layer_ids must all be in",
+        );
+    }
+
+    /// GAP-308: a zero head count is a typed error.
+    #[test]
+    fn zero_head_counts_are_declined() {
+        let cfg = tiny_cfg();
+        let mut model = JinaBertModel {
+            config: cfg.clone(),
+            weights: tiny_weights(&cfg),
+        };
+        model.forward(&[1, 2, 3], None).expect("control");
+        model.config.num_attention_heads = 0;
+        let msg = model
+            .forward(&[1, 2, 3], None)
+            .expect_err("num_attention_heads")
+            .to_string();
+        assert!(
+            msg.contains("num_attention_heads") && msg.contains("non-zero"),
+            "{msg}"
         );
     }
 }

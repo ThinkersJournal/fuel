@@ -88,6 +88,12 @@ pub struct NomicBertConfig {
 }
 
 impl NomicBertConfig {
+    pub(crate) fn check_divisors(&self) -> fuel_ir::error::Result<()> {
+        if self.n_head == 0 {
+            fuel_ir::bail!("nomic_bert: n_head must be non-zero");
+        }
+        Ok(())
+    }
     pub fn head_dim(&self) -> usize {
         self.n_embd / self.n_head
     }
@@ -194,6 +200,7 @@ impl NomicBertModel {
         attention_mask: Option<&Tensor>,
     ) -> Result<Tensor> {
         let cfg = &self.config;
+        cfg.check_divisors()?;
         let weights = &self.weights;
         let seq = tokens.len();
         let batch = 1;
@@ -276,6 +283,7 @@ impl NomicBertModel {
     /// row or a row longer than `n_positions` is a typed error.
     pub fn forward_batch(&self, batch: &[&[u32]]) -> Result<Tensor> {
         let cfg = &self.config;
+        cfg.check_divisors()?;
         let weights = &self.weights;
         let b = batch.len();
         if b == 0 || batch.iter().any(|row| row.is_empty()) {
@@ -381,6 +389,7 @@ impl NomicBertModel {
         attention_mask: Option<&Tensor>,
     ) -> Result<Vec<Tensor>> {
         let cfg = &self.config;
+        cfg.check_divisors()?;
         let weights = &self.weights;
         let seq = tokens.len();
         let batch = 1;
@@ -1424,5 +1433,22 @@ mod tests {
             model.forward_intermediate_layers(&[1, 2], &[0], Some(&[0]), None),
             "token_type_ids length",
         );
+    }
+
+    /// GAP-308: a zero head count is a typed error.
+    #[test]
+    fn zero_head_counts_are_declined() {
+        let cfg = tiny_cfg();
+        let mut model = NomicBertModel {
+            config: cfg.clone(),
+            weights: tiny_weights(&cfg),
+        };
+        model.forward(&[1, 2, 3], None, None).expect("control");
+        model.config.n_head = 0;
+        let msg = model
+            .forward(&[1, 2, 3], None, None)
+            .expect_err("n_head")
+            .to_string();
+        assert!(msg.contains("n_head") && msg.contains("non-zero"), "{msg}");
     }
 }

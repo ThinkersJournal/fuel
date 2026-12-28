@@ -57,6 +57,12 @@ pub struct MixFormerConfig {
 }
 
 impl MixFormerConfig {
+    pub(crate) fn check_divisors(&self) -> fuel_ir::error::Result<()> {
+        if self.num_attention_heads == 0 {
+            fuel_ir::bail!("mixformer: num_attention_heads must be non-zero");
+        }
+        Ok(())
+    }
     pub fn head_dim(&self) -> usize {
         self.hidden_size / self.num_attention_heads
     }
@@ -144,6 +150,7 @@ impl MixFormerModel {
     /// text embeddings.
     pub fn forward_embeds(&self, embeds: &Tensor, start_pos: usize) -> Result<Tensor> {
         let cfg = &self.config;
+        cfg.check_divisors()?;
         let weights = &self.weights;
         let dims = embeds.shape();
         let dims = dims.dims();
@@ -226,6 +233,7 @@ impl MixFormerModel {
     /// states.
     pub fn forward_hidden_embeds(&self, embeds: &Tensor, start_pos: usize) -> Result<Tensor> {
         let cfg = &self.config;
+        cfg.check_divisors()?;
         let weights = &self.weights;
         let dims = embeds.shape();
         let dims = dims.dims();
@@ -647,5 +655,25 @@ mod tests {
             let msg = model.forward(&tokens, 0).expect_err(label).to_string();
             assert!(msg.contains("rotary_dim"), "{label}: {msg}");
         }
+    }
+
+    /// GAP-308: a zero head count is a typed error.
+    #[test]
+    fn zero_head_counts_are_declined() {
+        let cfg = tiny_config();
+        let mut model = MixFormerModel {
+            config: cfg.clone(),
+            weights: tiny_weights(&cfg),
+        };
+        model.forward(&[1, 2, 3], 0).expect("control");
+        model.config.num_attention_heads = 0;
+        let msg = model
+            .forward(&[1, 2, 3], 0)
+            .expect_err("num_attention_heads")
+            .to_string();
+        assert!(
+            msg.contains("num_attention_heads") && msg.contains("non-zero"),
+            "{msg}"
+        );
     }
 }
