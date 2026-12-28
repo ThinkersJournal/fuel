@@ -5,7 +5,7 @@ This documents the main changes to the `fuel` workspace.
 
 ## Unreleased
 
-- The `baracuda` family is now 0.1.0-alpha.313, `baracuda-cuda-seam` 0.166.9, `fireline-grammar` and `fireline-synth` 0.32 and `unpopped-vocab` 0.166. The JIT adoption path declines the new `S1Z4M11` element kind by name.
+- Breaking: the `baracuda` family is now 0.1.0-alpha.313, `baracuda-cuda-seam` 0.166.9, `fireline-grammar` and `fireline-synth` 0.32 and `unpopped-vocab` 0.166. Their types appear in public signatures, so depend on the same versions. The JIT adoption path declines the new `S1Z4M11` element kind by name.
 
 ## 0.104.0 — **BREAKING**: dependency updates (allocated by pm-assist 2026-12-27)
 
