@@ -154,6 +154,13 @@ impl HFLlavaConfig {
                 t.hidden_size,
             );
         }
+        if t.hidden_size == 0 || t.num_attention_heads == 0 {
+            fuel_ir::bail!(
+                "llava: text hidden_size ({}) and num_attention_heads ({}) must be non-zero",
+                t.hidden_size,
+                t.num_attention_heads,
+            );
+        }
         if !t.hidden_size.is_multiple_of(t.num_attention_heads) {
             fuel_ir::bail!(
                 "llava: text hidden_size ({}) not divisible by num_attention_heads ({})",
@@ -172,6 +179,7 @@ impl HFLlavaConfig {
             image_size: v.image_size,
             patch_size: v.patch_size,
         };
+        vision_config.check_divisors()?;
         let _ = t.max_position_embeddings; // accepted but not modeled in LlamaConfig
         // Route the GQA head counts through the shared build-time guard rather
         // than copying num_key_value_heads verbatim: a non-dividing kv count
@@ -265,6 +273,7 @@ impl LlavaModel {
         let cfg = &self.config;
         let v_cfg = &cfg.vision_config;
         let t_cfg = &cfg.text_config;
+        v_cfg.check_divisors()?;
         if cfg.projection_dim != t_cfg.dim {
             fuel_ir::bail!("v1: projection_dim must equal text_config.dim");
         }
@@ -512,6 +521,7 @@ pub fn load_clip_vision_weights(
     cfg: &ClipVisionConfig,
     prefix: &str,
 ) -> Result<ClipVisionWeights> {
+    cfg.check_divisors()?;
     let h = cfg.embed_dim;
     let np = cfg.num_patches();
 
@@ -1498,5 +1508,22 @@ mod tests {
         )
         .unwrap();
         declines(model.forward(&two, &[1_u32]), "batch == 1");
+    }
+
+    /// GAP-308: a zero patch size or vision head count is a typed error.
+    #[test]
+    fn zero_vision_divisors_are_declined() {
+        let mut model = tiny_llava_model();
+        let img = tiny_image(&model.config.vision_config);
+        model.config.vision_config.patch_size = 0;
+        let msg = model
+            .forward(&img, &[1])
+            .expect_err("patch_size")
+            .to_string();
+        assert!(msg.contains("patch_size"), "{msg}");
+        model.config.vision_config.patch_size = 4;
+        model.config.vision_config.num_attention_heads = 0;
+        let msg = model.forward(&img, &[1]).expect_err("heads").to_string();
+        assert!(msg.contains("num_attention_heads"), "{msg}");
     }
 }

@@ -200,6 +200,13 @@ impl PixtralModel {
     fn encode_vision(&self, pixel_values: &Tensor) -> Result<Tensor> {
         let cfg = &self.config.vision;
         let weights = &self.weights.vision;
+        if cfg.num_attention_heads == 0 || cfg.patch_size == 0 {
+            fuel_ir::bail!(
+                "pixtral vision: num_attention_heads ({}) and patch_size ({}) must be non-zero",
+                cfg.num_attention_heads,
+                cfg.patch_size,
+            );
+        }
         let dims = pixel_values.shape();
         let dims = dims.dims();
         pixel_values
@@ -1100,5 +1107,36 @@ mod tests {
         )
         .unwrap();
         declines(model.forward(&two, &[1_u32]), "batch == 1");
+    }
+
+    /// GAP-308: a zero patch size or vision head count is a typed error.
+    #[test]
+    fn zero_vision_divisors_are_declined() {
+        let v_cfg = tiny_vision_cfg();
+        let t_cfg = tiny_text_cfg();
+        let p_cfg = tiny_projector_cfg(t_cfg.hidden_size);
+        let img = tiny_image(&v_cfg);
+        let mut model = PixtralModel {
+            weights: PixtralWeights {
+                vision: tiny_vision_weights(&v_cfg),
+                projector: tiny_projector_weights(&p_cfg),
+                text: tiny_text_weights(&t_cfg),
+            },
+            config: PixtralConfig {
+                vision: v_cfg,
+                projector: p_cfg,
+                text: t_cfg,
+            },
+        };
+        model.config.vision.patch_size = 0;
+        let msg = model
+            .forward(&img, &[1])
+            .expect_err("patch_size")
+            .to_string();
+        assert!(msg.contains("patch_size"), "{msg}");
+        model.config.vision.patch_size = 4;
+        model.config.vision.num_attention_heads = 0;
+        let msg = model.forward(&img, &[1]).expect_err("heads").to_string();
+        assert!(msg.contains("num_attention_heads"), "{msg}");
     }
 }
