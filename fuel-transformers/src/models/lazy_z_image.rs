@@ -1259,8 +1259,10 @@ impl AutoEncoderKL {
     pub fn encode(&self, x: &Tensor) -> fuel_ir::error::Result<Tensor> {
         let cfg = &self.config;
         let w = &self.weights;
-        let dims = x.shape().dims().to_vec();
-        let (h, wd) = (dims[2], dims[3]);
+        let (_, _, h, wd) = x
+            .shape()
+            .dims4()
+            .map_err(|e| e.context("AutoEncoderKL::encode: input"))?;
         let lc = cfg.latent_channels;
 
         let feat = conv2d_k3_s1_p1(
@@ -1304,8 +1306,10 @@ impl AutoEncoderKL {
     pub fn decode(&self, z: &Tensor) -> fuel_ir::error::Result<Tensor> {
         let cfg = &self.config;
         let w = &self.weights;
-        let dims = z.shape().dims().to_vec();
-        let (h, wd) = (dims[2], dims[3]);
+        let (_, _, h, wd) = z
+            .shape()
+            .dims4()
+            .map_err(|e| e.context("AutoEncoderKL::decode: input"))?;
 
         // (z / scale + shift).
         let z = z
@@ -2443,6 +2447,25 @@ mod tests {
             ),
             dec_conv_out_b: arc(vec![0.0; cfg.out_channels]),
         }
+    }
+
+    #[test]
+    fn a_vae_input_of_the_wrong_rank_is_a_typed_error() {
+        let cfg = tiny_vae_cfg();
+        let vae = AutoEncoderKL {
+            weights: tiny_vae_weights(&cfg),
+            config: cfg,
+        };
+        let x = Tensor::from_f32(
+            vec![0.0_f32; 4],
+            Shape::from_dims(&[2, 2]),
+            &fuel_tensor::Device::cpu(),
+        )
+        .unwrap();
+        let e = vae.encode(&x).unwrap_err().to_string();
+        assert!(e.contains("AutoEncoderKL::encode"), "{e}");
+        let e = vae.decode(&x).unwrap_err().to_string();
+        assert!(e.contains("AutoEncoderKL::decode"), "{e}");
     }
 
     #[test]

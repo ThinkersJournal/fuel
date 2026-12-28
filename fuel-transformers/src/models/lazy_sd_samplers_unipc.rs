@@ -299,10 +299,21 @@ fn build_timesteps(
             );
             let grid = linspace_f64(0.0, num_training_timesteps as f64, num_inference_steps);
             let interped = interp(&rev_log_sigmas, &query, &grid);
-            Ok(interped
+            interped
                 .into_iter()
-                .map(|f| (num_training_timesteps - 1) - (f as usize))
-                .collect())
+                .map(|f| {
+                    (num_training_timesteps - 1)
+                        .checked_sub(f as usize)
+                        .ok_or_else(|| {
+                            Error::Msg(
+                                "UniPcScheduler: the sigma schedule must increase with t \
+                                 (sigma_min below sigma_max)"
+                                    .into(),
+                            )
+                            .bt()
+                        })
+                })
+                .collect()
         }
         TimestepSchedule::Linspace => Ok(linspace_f64(
             (num_training_timesteps - 1) as f64,
@@ -313,6 +324,16 @@ fn build_timesteps(
         .map(|f| f as usize)
         .collect()),
     }
+}
+
+fn check_solver_order(solver_order: usize) -> Result<()> {
+    if solver_order == 0 || solver_order > 3 {
+        return Err(Error::Msg(format!(
+            "UniPcScheduler: solver_order must be 1, 2 or 3, got {solver_order}"
+        ))
+        .bt());
+    }
+    Ok(())
 }
 
 /// Solves `A x = b` for a small square matrix via Gauss-Jordan. `A` is `n x n` row-major.
@@ -404,13 +425,7 @@ pub struct UniPcScheduler {
 impl UniPcScheduler {
     /// Builds a UniPC scheduler ready for `inference_steps` reverse steps.
     pub fn new(inference_steps: usize, config: UniPcSchedulerConfig) -> Result<Self> {
-        if config.solver_order == 0 || config.solver_order > 3 {
-            return Err(Error::Msg(format!(
-                "UniPcScheduler: solver_order must be 1, 2 or 3, got {}",
-                config.solver_order
-            ))
-            .bt());
-        }
+        check_solver_order(config.solver_order)?;
         let schedule = Schedule::new(
             &config.timestep_schedule,
             config.sigma_schedule,
@@ -714,6 +729,7 @@ impl SdScheduler for UniPcScheduler {
     }
 
     fn set_timesteps(&mut self, num_inference_steps: usize) -> Result<()> {
+        check_solver_order(self.config.solver_order)?;
         self.schedule = Schedule::new(
             &self.config.timestep_schedule,
             self.config.sigma_schedule,
@@ -725,6 +741,14 @@ impl SdScheduler for UniPcScheduler {
     }
 
     fn step(&mut self, model_output: &Tensor, timestep: usize, sample: &Tensor) -> Result<Tensor> {
+        if self.config.solver_order != self.state.model_outputs.len() {
+            return Err(Error::Msg(format!(
+                "UniPcScheduler::step: solver_order changed from {} to {}; call set_timesteps first",
+                self.state.model_outputs.len(),
+                self.config.solver_order
+            ))
+            .bt());
+        }
         let step_index = self.step_index(timestep);
         let model_output_converted = self.convert_model_output(model_output, sample, timestep)?;
 
@@ -940,6 +964,39 @@ mod tests {
                 "latest history slot should match timestep at step {i}"
             );
         }
+    }
+
+    #[test]
+    fn a_solver_order_changed_to_an_unsupported_value_is_a_typed_error() {
+        let mut sched = UniPcScheduler::new(10, UniPcSchedulerConfig::default()).unwrap();
+        for order in [0, 4] {
+            sched.config.solver_order = order;
+            let e = sched.set_timesteps(10).unwrap_err().to_string();
+            assert!(e.contains("solver_order"), "{e}");
+        }
+    }
+
+    #[test]
+    fn a_solver_order_changed_without_new_timesteps_is_a_typed_error() {
+        let mut sched = UniPcScheduler::new(10, UniPcSchedulerConfig::default()).unwrap();
+        sched.config.solver_order = 3;
+        let x = lazy_from(&[0.5, -0.25], &[1, 2]);
+        let t = sched.timesteps()[0];
+        let e = sched.step(&x, t, &x).unwrap_err().to_string();
+        assert!(e.contains("set_timesteps"), "{e}");
+    }
+
+    #[test]
+    fn a_sigma_schedule_that_decreases_with_t_is_a_typed_error() {
+        let config = UniPcSchedulerConfig {
+            sigma_schedule: SigmaSchedule::Exponential(ExponentialSigmaSchedule {
+                sigma_min: 80.0,
+                sigma_max: 0.1,
+            }),
+            ..UniPcSchedulerConfig::default()
+        };
+        let e = UniPcScheduler::new(10, config).unwrap_err().to_string();
+        assert!(e.contains("sigma schedule"), "{e}");
     }
 
     #[test]

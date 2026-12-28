@@ -327,6 +327,10 @@ impl LlavaModel {
     fn clip_vision_per_patch(&self, pixel_values: &Tensor) -> Result<Tensor> {
         let v_cfg = &self.config.vision_config;
         let weights = &self.weights.vision;
+        pixel_values
+            .shape()
+            .dims4()
+            .map_err(|e| e.context("LlavaModel::forward: pixel_values"))?;
         let dims = pixel_values.shape();
         let dims = dims.dims();
         let batch = dims[0];
@@ -1020,6 +1024,15 @@ mod tests {
             format!("{err}").contains("image_size"),
             "expected the spatial decline naming image_size, got: {err}"
         );
+    }
+
+    #[test]
+    fn a_pixel_tensor_of_the_wrong_rank_is_a_typed_error() {
+        let model = tiny_llava_model();
+        let img =
+            Tensor::from_f32(vec![0.0_f32; 64], Shape::from_dims(&[8, 8]), &Device::cpu()).unwrap();
+        let e = model.forward(&img, &[1_u32]).unwrap_err().to_string();
+        assert!(e.contains("pixel_values"), "{e}");
     }
 
     mod load {
