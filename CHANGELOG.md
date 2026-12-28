@@ -7,6 +7,7 @@ This documents the main changes to the `fuel` workspace.
 
 - Breaking: `tokenizers` 1.0.1. Its types appear in public signatures, so depend on the same major version. A 1.0 `Tokenizer` is read-only once loaded, `encode` and `decode` take option structs, and an `Encoding` holds ids, type ids and the attention mask only.
 - `fuel-loaders`: `Tokenizer::from_gguf` builds the tokenizer from a `tokenizer.json` document; recorded ids and decoded text for each pre-tokenizer type are unchanged.
+- The `marian-mt` example's Python requirements use `transformers` 5.27.1 and current versions of the other packages.
 
 ## 0.104.0 — **BREAKING**: dependency updates (allocated by pm-assist 2026-12-27)
 
