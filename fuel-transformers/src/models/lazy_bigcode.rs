@@ -39,6 +39,12 @@ pub struct BigCodeConfig {
 }
 
 impl BigCodeConfig {
+    pub(crate) fn check_divisors(&self) -> fuel_ir::error::Result<()> {
+        if self.num_attention_heads == 0 {
+            fuel_ir::bail!("bigcode: num_attention_heads must be non-zero");
+        }
+        Ok(())
+    }
     pub fn head_dim(&self) -> usize {
         self.hidden_size / self.num_attention_heads
     }
@@ -196,6 +202,7 @@ impl BigCodeModel {
             )
             .bt());
         }
+        cfg.check_divisors()?;
         if cfg.num_attention_heads * cfg.head_dim() != cfg.hidden_size {
             return Err(fuel_ir::error::Error::Msg(
                 "BigCodeConfig: num_attention_heads * head_dim must equal hidden_size".into(),
@@ -363,6 +370,7 @@ impl BigCodeWeights {
         cfg: &BigCodeConfig,
     ) -> Result<Self> {
         let h = cfg.hidden_size;
+        cfg.check_divisors()?;
         let kv = cfg.kv_dim();
         let i_dim = cfg.intermediate_size;
         let qkv_out = h + 2 * kv;
@@ -805,5 +813,35 @@ mod tests {
         };
         let msg = model.forward(&[], 0).expect_err("must decline").to_string();
         assert!(msg.contains("non-empty"), "{msg}");
+    }
+
+    /// GAP-308: a zero head count is a typed error.
+    #[test]
+    fn zero_head_counts_are_declined() {
+        let cfg = BigCodeConfig {
+            vocab_size: 32,
+            max_position_embeddings: 64,
+            num_hidden_layers: 2,
+            hidden_size: 16,
+            num_attention_heads: 4,
+            layer_norm_epsilon: 1e-5,
+            intermediate_size: 32,
+            multi_query: true,
+        };
+        let mut model = BigCodeModel {
+            config: cfg.clone(),
+            weights: tiny_weights(&cfg),
+        };
+        model.forward(&[1, 2, 3], 0).expect("control");
+        model.config = cfg.clone();
+        model.config.num_attention_heads = 0;
+        let msg = model
+            .forward(&[1, 2, 3], 0)
+            .expect_err("num_attention_heads")
+            .to_string();
+        assert!(
+            msg.contains("num_attention_heads") && msg.contains("non-zero"),
+            "{msg}"
+        );
     }
 }

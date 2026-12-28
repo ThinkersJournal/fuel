@@ -58,6 +58,16 @@ pub struct FalconConfig {
 }
 
 impl FalconConfig {
+    pub(crate) fn check_divisors(&self) -> fuel_ir::error::Result<()> {
+        if self.num_attention_heads == 0 || self.n_head_kv == 0 {
+            fuel_ir::bail!(
+                "falcon: num_attention_heads ({}) and n_head_kv ({}) must be non-zero",
+                self.num_attention_heads,
+                self.n_head_kv,
+            );
+        }
+        Ok(())
+    }
     pub fn head_dim(&self) -> usize {
         self.hidden_size / self.num_attention_heads
     }
@@ -207,6 +217,7 @@ impl FalconModel {
             )
             .bt());
         }
+        cfg.check_divisors()?;
         let head_dim = cfg.head_dim();
         if cfg.num_attention_heads * head_dim != cfg.hidden_size {
             return Err(fuel_ir::error::Error::Msg(
@@ -395,6 +406,7 @@ impl FalconWeights {
         use fuel_tensor::{lazy::load_tensor_as_f32, lazy::load_transposed_matrix};
 
         let h = cfg.hidden_size;
+        cfg.check_divisors()?;
         let head_dim = cfg.head_dim();
         let _kv_dim = cfg.n_head_kv * head_dim;
         let q_dim = cfg.num_attention_heads * head_dim;
@@ -954,5 +966,47 @@ mod tests {
         };
         let msg = model.forward(&[], 0).expect_err("must decline").to_string();
         assert!(msg.contains("non-empty"), "{msg}");
+    }
+
+    /// GAP-308: a zero head count is a typed error.
+    #[test]
+    fn zero_head_counts_are_declined() {
+        let cfg = FalconConfig {
+            vocab_size: 32,
+            hidden_size: 16,
+            num_hidden_layers: 2,
+            num_attention_heads: 4,
+            n_head_kv: 1,
+            layer_norm_epsilon: 1e-5,
+            max_position_embeddings: 64,
+            parallel_attn: true,
+            bias: false,
+            rope_theta: 10_000.0,
+        };
+        let mut model = FalconModel {
+            config: cfg.clone(),
+            weights: tiny_weights(&cfg),
+        };
+        model.forward(&[1, 2, 3], 0).expect("control");
+        model.config = cfg.clone();
+        model.config.num_attention_heads = 0;
+        let msg = model
+            .forward(&[1, 2, 3], 0)
+            .expect_err("num_attention_heads")
+            .to_string();
+        assert!(
+            msg.contains("num_attention_heads") && msg.contains("non-zero"),
+            "{msg}"
+        );
+        model.config = cfg.clone();
+        model.config.n_head_kv = 0;
+        let msg = model
+            .forward(&[1, 2, 3], 0)
+            .expect_err("n_head_kv")
+            .to_string();
+        assert!(
+            msg.contains("n_head_kv") && msg.contains("non-zero"),
+            "{msg}"
+        );
     }
 }

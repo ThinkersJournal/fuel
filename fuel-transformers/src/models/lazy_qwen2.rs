@@ -80,6 +80,16 @@ pub struct Qwen2Config {
 }
 
 impl Qwen2Config {
+    pub(crate) fn check_divisors(&self) -> fuel_ir::error::Result<()> {
+        if self.num_attention_heads == 0 || self.num_key_value_heads == 0 {
+            fuel_ir::bail!(
+                "qwen2: num_attention_heads ({}) and num_key_value_heads ({}) must be non-zero",
+                self.num_attention_heads,
+                self.num_key_value_heads,
+            );
+        }
+        Ok(())
+    }
     /// `head_dim = hidden_size / num_attention_heads`. Convenience
     /// accessor — every Qwen2 size derives head_dim this way.
     pub fn head_dim(&self) -> usize {
@@ -250,6 +260,7 @@ impl Qwen2Model {
             .dims3()
             .map_err(|e| e.context("Qwen2Model::forward_hidden_embeds_with_mask: embeds"))?;
         let seq = dims[1];
+        cfg.check_divisors()?;
         let head_dim = cfg.head_dim();
         // GAP-281: a typed decline, not a panic. `head_dim()` is integer
         // division, so a config whose hidden_size is not divisible by the head
@@ -331,6 +342,7 @@ impl Qwen2Model {
             .dims3()
             .map_err(|e| e.context("Qwen2Model::run_backbone_embeds: embeds"))?;
         let seq = dims[1];
+        cfg.check_divisors()?;
         let head_dim = cfg.head_dim();
         // GAP-281: a typed decline, not a panic. `head_dim()` is integer
         // division, so a config whose hidden_size is not divisible by the head
@@ -632,6 +644,7 @@ impl Qwen2Model {
         attn_window: Option<usize>,
     ) -> Result<Tensor> {
         let cfg = &self.config;
+        cfg.check_divisors()?;
         let head_dim = cfg.head_dim();
         let x_shape = x.shape();
         let dims = x_shape.dims();
@@ -864,6 +877,7 @@ impl Qwen2Weights {
     ) -> Result<Self> {
         use fuel_tensor::{lazy::load_tensor_as_f32, lazy::load_transposed_matrix_preserve_dtype};
         let h = cfg.hidden_size;
+        cfg.check_divisors()?;
         let head_dim = cfg.head_dim();
         let q_dim = cfg.num_attention_heads * head_dim;
         let kv_dim = cfg.num_key_value_heads * head_dim;
@@ -2010,5 +2024,36 @@ mod tests {
         };
         let msg = model.forward(&[], 0).expect_err("must decline").to_string();
         assert!(msg.contains("non-empty"), "{msg}");
+    }
+
+    /// GAP-308: a zero head count is a typed error.
+    #[test]
+    fn zero_head_counts_are_declined() {
+        let cfg = mixed_window_cfg();
+        let mut model = Qwen2Model {
+            config: cfg.clone(),
+            weights: tiny_weights(&cfg),
+        };
+        model.forward(&[1, 2, 3], 0).expect("control");
+        model.config = cfg.clone();
+        model.config.num_attention_heads = 0;
+        let msg = model
+            .forward(&[1, 2, 3], 0)
+            .expect_err("num_attention_heads")
+            .to_string();
+        assert!(
+            msg.contains("num_attention_heads") && msg.contains("non-zero"),
+            "{msg}"
+        );
+        model.config = cfg.clone();
+        model.config.num_key_value_heads = 0;
+        let msg = model
+            .forward(&[1, 2, 3], 0)
+            .expect_err("num_key_value_heads")
+            .to_string();
+        assert!(
+            msg.contains("num_key_value_heads") && msg.contains("non-zero"),
+            "{msg}"
+        );
     }
 }

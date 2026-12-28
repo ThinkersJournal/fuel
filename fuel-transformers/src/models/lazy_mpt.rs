@@ -44,6 +44,16 @@ pub struct MptConfig {
 }
 
 impl MptConfig {
+    pub(crate) fn check_divisors(&self) -> fuel_ir::error::Result<()> {
+        if self.n_heads == 0 || self.kv_n_heads == 0 {
+            fuel_ir::bail!(
+                "mpt: n_heads ({}) and kv_n_heads ({}) must be non-zero",
+                self.n_heads,
+                self.kv_n_heads,
+            );
+        }
+        Ok(())
+    }
     pub fn head_dim(&self) -> usize {
         self.d_model / self.n_heads
     }
@@ -231,6 +241,7 @@ impl MptModel {
             )
             .bt());
         }
+        cfg.check_divisors()?;
         if cfg.n_heads * cfg.head_dim() != cfg.d_model {
             return Err(fuel_ir::error::Error::Msg(
                 "MptConfig: n_heads * head_dim must equal d_model".into(),
@@ -336,6 +347,7 @@ impl MptWeights {
     ) -> Result<Self> {
         use fuel_tensor::{lazy::load_tensor_as_f32, lazy::load_transposed_matrix};
         let d = cfg.d_model;
+        cfg.check_divisors()?;
         let head_dim = cfg.head_dim();
         let q_dim = cfg.n_heads * head_dim; // == d_model
         let kv_dim = cfg.kv_n_heads * head_dim;
@@ -692,5 +704,30 @@ mod tests {
         };
         let msg = model.forward(&[]).expect_err("must decline").to_string();
         assert!(msg.contains("non-empty"), "{msg}");
+    }
+
+    /// GAP-308: a zero head count is a typed error.
+    #[test]
+    fn zero_head_counts_are_declined() {
+        let cfg = forward_embeds_test_cfg();
+        let mut model = MptModel {
+            config: cfg.clone(),
+            weights: tiny_weights(&cfg),
+        };
+        model.forward(&[1, 2, 3]).expect("control");
+        model.config = cfg.clone();
+        model.config.n_heads = 0;
+        let msg = model.forward(&[1, 2, 3]).expect_err("n_heads").to_string();
+        assert!(msg.contains("n_heads") && msg.contains("non-zero"), "{msg}");
+        model.config = cfg.clone();
+        model.config.kv_n_heads = 0;
+        let msg = model
+            .forward(&[1, 2, 3])
+            .expect_err("kv_n_heads")
+            .to_string();
+        assert!(
+            msg.contains("kv_n_heads") && msg.contains("non-zero"),
+            "{msg}"
+        );
     }
 }

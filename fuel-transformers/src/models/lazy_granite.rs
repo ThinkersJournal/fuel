@@ -29,6 +29,16 @@ pub struct GraniteConfig {
 }
 
 impl GraniteConfig {
+    pub(crate) fn check_divisors(&self) -> fuel_ir::error::Result<()> {
+        if self.num_attention_heads == 0 || self.num_key_value_heads == 0 {
+            fuel_ir::bail!(
+                "granite: num_attention_heads ({}) and num_key_value_heads ({}) must be non-zero",
+                self.num_attention_heads,
+                self.num_key_value_heads,
+            );
+        }
+        Ok(())
+    }
     pub fn head_dim(&self) -> usize {
         self.hidden_size / self.num_attention_heads
     }
@@ -190,6 +200,7 @@ impl GraniteModel {
             )
             .bt());
         }
+        cfg.check_divisors()?;
         let head_dim = cfg.head_dim();
         if cfg.num_attention_heads * head_dim != cfg.hidden_size {
             return Err(fuel_ir::error::Error::Msg(
@@ -309,6 +320,7 @@ impl GraniteWeights {
             lazy::load_tensor_as_f32, lazy::load_transposed_matrix_preserve_dtype as ltm,
         };
         let h = cfg.hidden_size;
+        cfg.check_divisors()?;
         let q_dim = cfg.num_attention_heads * cfg.head_dim();
         let kv_dim = cfg.num_key_value_heads * cfg.head_dim();
         let inter = cfg.intermediate_size;
@@ -656,5 +668,36 @@ mod tests {
         };
         let msg = model.forward(&[], 0).expect_err("must decline").to_string();
         assert!(msg.contains("non-empty"), "{msg}");
+    }
+
+    /// GAP-308: a zero head count is a typed error.
+    #[test]
+    fn zero_head_counts_are_declined() {
+        let cfg = forward_embeds_test_cfg();
+        let mut model = GraniteModel {
+            config: cfg.clone(),
+            weights: tiny_weights(&cfg),
+        };
+        model.forward(&[1, 2, 3], 0).expect("control");
+        model.config = cfg.clone();
+        model.config.num_attention_heads = 0;
+        let msg = model
+            .forward(&[1, 2, 3], 0)
+            .expect_err("num_attention_heads")
+            .to_string();
+        assert!(
+            msg.contains("num_attention_heads") && msg.contains("non-zero"),
+            "{msg}"
+        );
+        model.config = cfg.clone();
+        model.config.num_key_value_heads = 0;
+        let msg = model
+            .forward(&[1, 2, 3], 0)
+            .expect_err("num_key_value_heads")
+            .to_string();
+        assert!(
+            msg.contains("num_key_value_heads") && msg.contains("non-zero"),
+            "{msg}"
+        );
     }
 }
