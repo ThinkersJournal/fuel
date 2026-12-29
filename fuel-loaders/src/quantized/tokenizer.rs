@@ -252,21 +252,25 @@ impl TokenizerFromGguf for Tokenizer {
             None => pipeline.post_processor,
         };
 
-        // Added tokens by id; the first registration of an id wins.
+        // Added tokens by id; a special registration of an id wins over a
+        // non-special one.
         let mut added: BTreeMap<u32, Json> = BTreeMap::new();
         let mut add = |token: &String, special: bool| {
             if let Some(&id) = vocab.get(token.as_str()) {
-                added.entry(id).or_insert_with(|| {
-                    json!({
-                        "id": id,
-                        "content": token,
-                        "single_word": false,
-                        "lstrip": false,
-                        "rstrip": false,
-                        "normalized": false,
-                        "special": special,
-                    })
+                let entry = json!({
+                    "id": id,
+                    "content": token,
+                    "single_word": false,
+                    "lstrip": false,
+                    "rstrip": false,
+                    "normalized": false,
+                    "special": special,
                 });
+                if special {
+                    added.insert(id, entry);
+                } else {
+                    added.entry(id).or_insert(entry);
+                }
             }
         };
 
@@ -505,6 +509,37 @@ mod tests {
     fn gold_decode(t: &Tokenizer, ids: &[u32], skip_special: bool) -> String {
         let options = DecodeOptions::default().with_skip_special_tokens(skip_special);
         t.decode(ids, &options).unwrap()
+    }
+
+    /// A Laguna user-defined token that is also the EOS id is special.
+    #[test]
+    fn an_explicit_special_id_overrides_a_user_defined_token() {
+        let strings =
+            |v: &[&str]| Value::Array(v.iter().map(|s| Value::String(s.to_string())).collect());
+        let metadata = [
+            ("tokenizer.ggml.model", Value::String("gpt2".into())),
+            ("tokenizer.ggml.pre", Value::String("laguna".into())),
+            ("tokenizer.ggml.tokens", strings(&["a", "b", "<think>"])),
+            ("tokenizer.ggml.merges", strings(&[])),
+            (
+                "tokenizer.ggml.token_type",
+                Value::Array([1, 1, 4].map(Value::I32).to_vec()),
+            ),
+            ("tokenizer.ggml.eos_token_id", Value::U32(2)),
+        ];
+        let content = gguf_file::Content {
+            magic: fuel_formats::gguf::VersionedMagic::GgufV3,
+            metadata: metadata
+                .into_iter()
+                .map(|(k, v)| (k.to_string(), v))
+                .collect(),
+            tensor_infos: Default::default(),
+            unsupported_tensors: Default::default(),
+            tensor_data_offset: 0,
+        };
+        let t = Tokenizer::from_gguf(&content).unwrap();
+        assert_eq!(gold_decode(&t, &[0, 2, 1], true), "ab");
+        assert_eq!(gold_decode(&t, &[0, 2, 1], false), "a<think>b");
     }
 
     /// Ids and decoded text for every pre-tokenizer type and BOS/EOS setting,
