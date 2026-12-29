@@ -5,6 +5,7 @@ extern crate accelerate_src;
 
 use anyhow::Error as E;
 use clap::Parser;
+use fuel_examples::tokenizer_ext::TokenizerExt;
 
 use fuel::lazy::Tensor;
 use fuel::lazy_siglip::{
@@ -354,7 +355,7 @@ pub fn get_tokenizer(hf_repo: &str, tokenizer: Option<String>) -> anyhow::Result
         Some(file) => file.into(),
     };
 
-    Tokenizer::from_file(tokenizer).map_err(E::msg)
+    tokenizers::from_file(tokenizer).map_err(E::msg)
 }
 
 pub fn tokenize_sequences(
@@ -376,8 +377,8 @@ pub fn tokenize_sequences(
     };
     let mut tokens: Vec<Vec<u32>> = vec![];
     for seq in vec_seq.clone() {
-        let encoding = tokenizer.encode(seq, true).map_err(E::msg)?;
-        tokens.push(encoding.get_ids().to_vec());
+        let encoding = tokenizer.encode_one(seq, true).map_err(E::msg)?;
+        tokens.push(encoding.ids().to_vec());
     }
     let max_len = config.max_position_embeddings;
     for token_vec in tokens.iter_mut() {

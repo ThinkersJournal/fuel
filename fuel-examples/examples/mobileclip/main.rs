@@ -5,6 +5,7 @@ extern crate accelerate_src;
 
 use anyhow::{Error as E, Result};
 use clap::{Parser, ValueEnum};
+use fuel_examples::tokenizer_ext::TokenizerExt;
 use std::sync::Arc;
 
 use fuel::lazy::Tensor;
@@ -94,7 +95,7 @@ pub fn main() -> Result<()> {
     }
     let model_file = api.get("open_clip_model.safetensors")?;
     let tokenizer = api.get("tokenizer.json")?;
-    let tokenizer = Tokenizer::from_file(tokenizer).map_err(E::msg)?;
+    let tokenizer = tokenizers::from_file(tokenizer).map_err(E::msg)?;
     let config = args.which.config();
 
     // `--cpu` is preserved for parity; lazy realize lives on CPU by
@@ -224,8 +225,8 @@ pub fn tokenize_sequences(
 
     let mut tokens = vec![];
     for seq in vec_seq.clone() {
-        let encoding = tokenizer.encode(seq, true).map_err(E::msg)?;
-        tokens.push(encoding.get_ids().to_vec());
+        let encoding = tokenizer.encode_one(seq, true).map_err(E::msg)?;
+        tokens.push(encoding.ids().to_vec());
     }
 
     let max_len = tokens.iter().map(|v| v.len()).max().unwrap_or(0);

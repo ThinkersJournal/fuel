@@ -20,6 +20,7 @@ extern crate accelerate_src;
 
 use anyhow::{Context, Error as E, Result};
 use clap::{Parser, ValueEnum};
+use fuel_examples::tokenizer_ext::TokenizerExt;
 use std::path::PathBuf;
 
 use fuel::lazy_xlm_roberta::{XlmrConfig, XlmrForMaskedLM, XlmrForSequenceClassification};
@@ -100,14 +101,10 @@ fn download_files(model_id: &str, revision: &str) -> Result<(PathBuf, PathBuf)> 
 }
 
 fn tokenize(tokenizer: &mut Tokenizer, prompt: &str) -> Result<Vec<u32>> {
-    let tokenizer = tokenizer
-        .with_padding(None)
-        .with_truncation(None)
-        .map_err(E::msg)?;
     let ids = tokenizer
-        .encode(prompt, true)
+        .encode_unpadded(prompt)
         .map_err(E::msg)?
-        .get_ids()
+        .ids()
         .to_vec();
     Ok(ids)
 }
@@ -126,7 +123,7 @@ fn main() -> Result<()> {
         .unwrap_or_else(|| default_prompt(args.task).to_string());
 
     let (tokenizer_path, weights_path) = download_files(&model_id, &args.revision)?;
-    let mut tokenizer = Tokenizer::from_file(&tokenizer_path).map_err(E::msg)?;
+    let mut tokenizer = tokenizers::from_file(&tokenizer_path).map_err(E::msg)?;
     let token_ids = tokenize(&mut tokenizer, &prompt)?;
     println!("model:  {model_id}");
     println!("prompt: {prompt:?}");
@@ -171,7 +168,9 @@ fn main() -> Result<()> {
                     .fold((0_usize, f32::NEG_INFINITY), |(bi, bv), (i, &v)| {
                         if v > bv { (i, v) } else { (bi, bv) }
                     });
-            let decoded = tokenizer.decode(&[best_id as u32], true).map_err(E::msg)?;
+            let decoded = tokenizer
+                .decode_ids(&[best_id as u32], true)
+                .map_err(E::msg)?;
             println!(
                 "fill-mask: position {mask_pos} -> id {best_id} (logit {best_logit:.4}) -> {decoded:?}",
             );

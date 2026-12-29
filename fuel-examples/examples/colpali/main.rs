@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 use anyhow::{Error as E, Result};
 use clap::Parser;
+use fuel_examples::tokenizer_ext::TokenizerExt;
 use image::DynamicImage;
 use pdf2image::{PDF, RenderOptionsBuilder};
 use std::sync::Arc;
-use tokenizers::Tokenizer;
 
 use fuel::lazy::Tensor;
 use fuel::lazy_colpali::{ColPaliModel, ColPaliWeights};
@@ -164,16 +164,16 @@ fn main() -> Result<()> {
     };
     println!("loaded the model in {:?}", start.elapsed());
 
-    let tokenizer = Tokenizer::from_file(tokenizer_filename).map_err(E::msg)?;
+    let tokenizer = tokenizers::from_file(tokenizer_filename).map_err(E::msg)?;
     let prompt_tokens = tokenizer
-        .encode(args.prompt.as_str(), true)
+        .encode_one(args.prompt.as_str(), true)
         .map_err(E::msg)?
-        .get_ids()
+        .ids()
         .to_vec();
     let dummy_tokens = tokenizer
-        .encode("Describe the image", true)
+        .encode_one("Describe the image", true)
         .map_err(E::msg)?
-        .get_ids()
+        .ids()
         .to_vec();
 
     let pdf = PDF::from_file(args.pdf)?;

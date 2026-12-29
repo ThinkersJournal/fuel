@@ -14,8 +14,6 @@ use fuel::safetensors::MmapedSafetensors;
 use fuel::{Device, Shape};
 use fuel_examples::token_output_stream::TokenOutputStream;
 
-use tokenizers::Tokenizer;
-
 #[derive(Clone, Debug, Copy, ValueEnum)]
 enum Which {
     #[value(name = "base")]
@@ -288,7 +286,7 @@ pub fn main() -> Result<()> {
             repo.get("tokenizer.json")?
         }
     };
-    let tokenizer = Tokenizer::from_file(&tokenizer_file).map_err(E::msg)?;
+    let tokenizer = tokenizers::from_file(&tokenizer_file).map_err(E::msg)?;
     let mut tokenizer = TokenOutputStream::new(tokenizer);
 
     // ---- Lazy realizes via the default executor; --cpu is parity-only ----

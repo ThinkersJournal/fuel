@@ -395,9 +395,10 @@ fn verify_against_cpu_fixture(
             reference.prompt
         );
         let prompt = tokenizer
-            .encode(formatted, true)
-            .expect("encode")
-            .get_ids()
+            .encode(formatted, &tokenizers::EncodeOptions::default())
+            .wait()
+            .expect("encode")[0]
+            .ids()
             .to_vec();
         let mut cache = KvCache::with_capacity(
             cfg.num_hidden_layers,
@@ -513,9 +514,10 @@ fn main() {
         PROMPTS[0]
     );
     let prompt_tokens = tokenizer
-        .encode(formatted, true)
-        .expect("encode")
-        .get_ids()
+        .encode(formatted, &tokenizers::EncodeOptions::default())
+        .wait()
+        .expect("encode")[0]
+        .ids()
         .to_vec();
 
     let _ = one_run(&model, &cfg, &dev, &prompt_tokens, steady); // warm-up, discarded

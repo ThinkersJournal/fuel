@@ -43,10 +43,10 @@
 # `gguf_mmap` and `tokenizer` are both `#[cfg(not(target_arch = "wasm32"))]`
 # (fuel-core/src/quantized/mod.rs's original gating, preserved on the move).
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
-    tokenizers = { workspace = true, features = ["fancy-regex"] }
+    serde_json = { workspace = true }
+    tokenizers = { workspace = true, features = ["regex", "serialize", "convert", "normalizers", "bpe", "unigram", "wordpiece", "wordlevel", "unicode-scripts", "parallelism"] }
 
 [dev-dependencies]
     byteorder = { workspace = true }
     tempfile  = { workspace = true }
     fuel-test-support = { path = "../fuel-test-support" }
-    serde_json = { workspace = true }

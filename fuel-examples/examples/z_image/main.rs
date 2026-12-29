@@ -24,8 +24,8 @@
 
 use anyhow::{Error as E, Result};
 use clap::Parser;
+use fuel_examples::tokenizer_ext::TokenizerExt;
 use fuel_hub::api::sync::Api;
-use tokenizers::Tokenizer;
 
 use fuel::lazy_z_image::{
     AutoEncoderKL, TextEncoderConfig, TextEncoderWeights, VaeConfig, VaeWeights, ZImageConfig,
@@ -144,7 +144,7 @@ fn run(args: Args) -> Result<()> {
     } else {
         repo.get("tokenizer/tokenizer.json")?
     };
-    let tokenizer = Tokenizer::from_file(&tokenizer_path).map_err(E::msg)?;
+    let tokenizer = tokenizers::from_file(&tokenizer_path).map_err(E::msg)?;
 
     // ==================== Load text encoder ====================
     println!("Loading text encoder...");
@@ -248,9 +248,9 @@ fn run(args: Args) -> Result<()> {
     println!("\nTokenizing prompt...");
     let formatted_prompt = format_prompt_for_qwen3(&args.prompt);
     let tokens = tokenizer
-        .encode(formatted_prompt.as_str(), true)
+        .encode_one(formatted_prompt.as_str(), true)
         .map_err(E::msg)?
-        .get_ids()
+        .ids()
         .to_vec();
     println!("Token count: {}", tokens.len());
 

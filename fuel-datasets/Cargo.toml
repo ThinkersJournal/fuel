@@ -15,7 +15,7 @@ byteorder = { workspace = true }
 fuel-ir = { workspace = true }
 fuel-hub = { workspace = true }
 memmap2 = { workspace = true }
-tokenizers = { workspace = true, features = ["fancy-regex"] }
+tokenizers = { workspace = true, features = ["regex", "serialize", "convert", "normalizers", "bpe", "unigram", "wordpiece", "wordlevel", "unicode-scripts", "parallelism"] }
 rand = { workspace = true }
 thiserror = { workspace = true }
 parquet = { workspace = true}

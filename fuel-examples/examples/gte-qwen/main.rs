@@ -10,6 +10,7 @@
 #[cfg(feature = "accelerate")]
 extern crate accelerate_src;
 
+use fuel_examples::tokenizer_ext::TokenizerExt;
 use std::sync::Arc;
 
 use anyhow::{Error as E, Result, anyhow};
@@ -19,7 +20,6 @@ use fuel::lazy::{
 };
 use fuel::lazy_qwen2::{Qwen2Config, Qwen2Model, Qwen2Weights};
 use fuel_hub::{Repo, RepoType, api::sync::Api};
-use tokenizers::Tokenizer;
 
 // gte-Qwen1.5-7B-instruct uses EOS token as padding token (kept for
 // parity with the eager binary; the lazy single-prompt path doesn't
@@ -321,7 +321,7 @@ fn main() -> Result<()> {
     println!("Model file retrieved in {:?}", start.elapsed());
 
     // Tokenizer setup (no padding — we run one prompt at a time).
-    let tokenizer = Tokenizer::from_file(config_files.tokenizer).map_err(E::msg)?;
+    let tokenizer = tokenizers::from_file(config_files.tokenizer).map_err(E::msg)?;
 
     let _device = fuel_examples::device(args.cpu)?;
     let config_str = std::fs::read_to_string(config_files.config)?;
@@ -356,8 +356,8 @@ fn main() -> Result<()> {
     let h = cfg.hidden_size;
     let mut embeds: Vec<Vec<f32>> = Vec::with_capacity(documents.len());
     for doc in &documents {
-        let encoded = tokenizer.encode(doc.as_str(), true).map_err(E::msg)?;
-        let tokens: Vec<u32> = encoded.get_ids().to_vec();
+        let encoded = tokenizer.encode_one(doc.as_str(), true).map_err(E::msg)?;
+        let tokens: Vec<u32> = encoded.ids().to_vec();
         let hidden = model.forward_hidden(&tokens, 0)?;
         let data = hidden.realize_f32();
         let seq = tokens.len();

@@ -5,13 +5,13 @@ extern crate accelerate_src;
 
 use anyhow::{Error as E, Result};
 use clap::{Parser, ValueEnum};
+use fuel_examples::tokenizer_ext::TokenizerExt;
 
 use fuel::lazy_based::{
     BasedConfig, BasedLinearAttentionParams, BasedModel, BasedSlidingWindowParams, BasedWeights,
 };
 use fuel_hub::{Repo, RepoType, api::sync::Api};
 use std::io::Write;
-use tokenizers::Tokenizer;
 
 #[derive(Clone, Debug, Copy, PartialEq, Eq, ValueEnum)]
 enum Which {
@@ -135,7 +135,7 @@ fn main() -> Result<()> {
     };
 
     println!("retrieved the files in {:?}", start.elapsed());
-    let tokenizer = Tokenizer::from_file(tokenizer_file).map_err(E::msg)?;
+    let tokenizer = tokenizers::from_file(tokenizer_file).map_err(E::msg)?;
 
     let start = std::time::Instant::now();
     let config_json = std::fs::read_to_string(&config_file)?;
@@ -159,9 +159,9 @@ fn main() -> Result<()> {
 
     let mut tokens = tok_stream
         .tokenizer()
-        .encode(args.prompt.clone(), true)
+        .encode_one(args.prompt.clone(), true)
         .map_err(E::msg)?
-        .get_ids()
+        .ids()
         .to_vec();
     for &t in tokens.iter() {
         if let Some(t) = tok_stream.next_token(t)? {

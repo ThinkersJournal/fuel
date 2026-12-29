@@ -16,6 +16,7 @@
 //!            inserted line taken from file C (deterministic, seeded)
 //!   control  B = file C, which shares nothing with A (no gain expected)
 
+use fuel_examples::tokenizer_ext::TokenizerExt;
 use std::path::PathBuf;
 use std::time::Instant;
 
@@ -158,8 +159,8 @@ fn print_row(name: &str, cfg: (usize, usize, usize), o: &Outcome) {
 }
 
 fn encode(tok: &Tokenizer, text: &str) -> anyhow::Result<Vec<u32>> {
-    let encoding = tok.encode(text, false).map_err(anyhow::Error::msg)?;
-    Ok(encoding.get_ids().to_vec())
+    let encoding = tok.encode_one(text, false).map_err(anyhow::Error::msg)?;
+    Ok(encoding.ids().to_vec())
 }
 
 /// Run every scenario against every drafter setting and print the table.
@@ -191,7 +192,7 @@ fn report(tok: &Tokenizer, a: &str, c: &str) -> anyhow::Result<()> {
 
 fn main() -> anyhow::Result<()> {
     let cli = Cli::parse();
-    let tok = Tokenizer::from_file(&cli.tokenizer).map_err(anyhow::Error::msg)?;
+    let tok = tokenizers::from_file(&cli.tokenizer).map_err(anyhow::Error::msg)?;
     let a = std::fs::read_to_string(&cli.prompt_file)?;
     let c = std::fs::read_to_string(&cli.other_file)?;
     report(&tok, &a, &c)

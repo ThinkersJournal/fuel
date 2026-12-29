@@ -5,12 +5,12 @@ extern crate accelerate_src;
 
 use anyhow::{Error as E, Result};
 use clap::{Parser, ValueEnum};
+use fuel_examples::tokenizer_ext::TokenizerExt;
 
 use fuel::lazy_yi::{YiConfig, YiModel, YiWeights};
 use fuel_hub::{Repo, RepoType, api::sync::Api};
 use fuel_model_llama::{LlamaConfig, LlamaWeights};
 use std::io::Write;
-use tokenizers::Tokenizer;
 
 #[derive(Clone, Debug, Copy, PartialEq, Eq, ValueEnum)]
 enum Which {
@@ -87,7 +87,7 @@ fn main() -> Result<()> {
         Some(f) => f.split(',').map(std::path::PathBuf::from).collect(),
         None => fuel_examples::hub_load_safetensors(&repo, "model.safetensors.index.json")?,
     };
-    let tokenizer = Tokenizer::from_file(tokenizer_filename).map_err(E::msg)?;
+    let tokenizer = tokenizers::from_file(tokenizer_filename).map_err(E::msg)?;
     let config_file = match args.config_file.as_ref() {
         Some(f) => std::path::PathBuf::from(f),
         None => repo.get("config.json")?,
@@ -126,9 +126,9 @@ fn main() -> Result<()> {
     std::io::stdout().flush()?;
     let mut tokens = tok_stream
         .tokenizer()
-        .encode(args.prompt.clone(), true)
+        .encode_one(args.prompt.clone(), true)
         .map_err(E::msg)?
-        .get_ids()
+        .ids()
         .to_vec();
     let mut generated = 0usize;
     let start_gen = std::time::Instant::now();

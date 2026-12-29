@@ -40,6 +40,7 @@ extern crate accelerate_src;
 
 use anyhow::{Error as E, Result};
 use clap::Parser;
+use fuel_examples::tokenizer_ext::TokenizerExt;
 use std::sync::Arc;
 use tokenizers::Tokenizer;
 
@@ -139,9 +140,9 @@ impl<'a> Sd3Denoiser for MmDitFullDenoiser<'a> {
 /// convention: tokenizers either truncate to 76 + EOS or pad to 77.
 fn tokenize_padded(tokenizer: &Tokenizer, prompt: &str, pad_id: u32) -> Result<Vec<u32>> {
     let mut tokens = tokenizer
-        .encode(prompt, true)
+        .encode_one(prompt, true)
         .map_err(E::msg)?
-        .get_ids()
+        .ids()
         .to_vec();
     if tokens.len() > SD3_MAX_POSITION_EMBEDDINGS {
         tokens.truncate(SD3_MAX_POSITION_EMBEDDINGS);
@@ -280,11 +281,11 @@ fn main() -> Result<()> {
     let clip_tokenizer_file = api
         .model("laion/CLIP-ViT-L-14-laion2B-s32B-b82K".to_string())
         .get("tokenizer.json")?;
-    let clip_tokenizer = Tokenizer::from_file(clip_tokenizer_file).map_err(E::msg)?;
+    let clip_tokenizer = tokenizers::from_file(clip_tokenizer_file).map_err(E::msg)?;
     let t5_tokenizer_file = api
         .model("lmz/mt5-tokenizers".to_string())
         .get("t5-v1_1-xxl.tokenizer.json")?;
-    let t5_tokenizer = Tokenizer::from_file(t5_tokenizer_file).map_err(E::msg)?;
+    let t5_tokenizer = tokenizers::from_file(t5_tokenizer_file).map_err(E::msg)?;
 
     // CLIP pads with end-of-text (49407); T5 pads with 0.
     let clip_pad_id: u32 = 49407;

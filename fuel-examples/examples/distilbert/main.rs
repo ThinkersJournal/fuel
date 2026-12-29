@@ -5,6 +5,7 @@ extern crate accelerate_src;
 
 use anyhow::{Context, Error as E, Result};
 use clap::{Parser, ValueEnum};
+use fuel_examples::tokenizer_ext::TokenizerExt;
 use std::path::PathBuf;
 
 use fuel::lazy_distilbert::{DistilBertConfig, DistilBertModel, DistilBertWeights};
@@ -103,7 +104,7 @@ fn main() -> Result<()> {
 
     let (model_id, revision) = resolve_model_and_revision(&args);
     let (_config_path, tokenizer_path, weights_path) = download_model_files(&model_id, &revision)?;
-    let tokenizer = Tokenizer::from_file(tokenizer_path).map_err(E::msg)?;
+    let tokenizer = tokenizers::from_file(tokenizer_path).map_err(E::msg)?;
 
     // distilbert-base-uncased preset matches the default model_id; the lazy
     // module currently only ships the base preset, which covers the canonical
@@ -161,16 +162,10 @@ fn main() -> Result<()> {
 }
 
 fn prepare_inputs(args: &Args, tokenizer: &Tokenizer) -> Result<(Vec<u32>, Vec<u8>)> {
-    let mut binding = tokenizer.clone();
-    let tokenizer_configured = binding
-        .with_padding(None)
-        .with_truncation(None)
-        .map_err(E::msg)?;
-
-    let tokens = tokenizer_configured
-        .encode(args.prompt.clone(), true)
+    let tokens = tokenizer
+        .encode_unpadded(args.prompt.clone())
         .map_err(E::msg)?
-        .get_ids()
+        .ids()
         .to_vec();
 
     let mask = match args.model {
@@ -187,15 +182,15 @@ fn attention_mask(size: usize) -> Vec<u8> {
 }
 
 fn attention_mask_maskedlm(tokenizer: &Tokenizer, input: &str) -> Result<Vec<u8>> {
-    let tokens = tokenizer.encode(input, true).map_err(E::msg)?;
-    let seq_len = tokens.get_attention_mask().to_vec().len();
+    let tokens = tokenizer.encode_one(input, true).map_err(E::msg)?;
+    let seq_len = tokens.len();
 
     let mask_token_id = tokenizer
         .token_to_id("[MASK]")
         .context("Mask token, \"[MASK]\", not found in tokenizer.")?;
 
     let mut attention_mask_vec = Vec::with_capacity(seq_len * seq_len);
-    let ids = tokens.get_ids();
+    let ids = tokens.ids();
     for _ in 0..seq_len {
         for id in ids.iter() {
             let mask_value = if id == &mask_token_id { 1u8 } else { 0u8 };

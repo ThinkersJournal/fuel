@@ -5,6 +5,7 @@ extern crate accelerate_src;
 
 use anyhow::Result;
 use clap::Parser;
+use fuel_examples::tokenizer_ext::TokenizerExt;
 use std::sync::Arc;
 
 use fuel::lazy::Tensor;
@@ -161,7 +162,7 @@ pub fn load_tokenizer() -> Result<Tokenizer> {
         api.get("tokenizer.json")?
     };
 
-    Tokenizer::from_file(tokenizer_file).map_err(anyhow::Error::msg)
+    tokenizers::from_file(tokenizer_file).map_err(anyhow::Error::msg)
 }
 
 /// Tokenize each sequence and pad to `max_len` with [PAD]. Returns
@@ -183,16 +184,17 @@ pub fn tokenize_sequences(
     let mut max_len = 0;
 
     for seq in vec_seq.clone() {
-        let encoding = tokenizer.encode(seq, true).map_err(anyhow::Error::msg)?;
-        input_ids.push(encoding.get_ids().to_vec());
-        if encoding.get_ids().len() > max_len {
-            max_len = encoding.get_ids().len();
+        let encoding = tokenizer
+            .encode_one(seq, true)
+            .map_err(anyhow::Error::msg)?;
+        input_ids.push(encoding.ids().to_vec());
+        if encoding.ids().len() > max_len {
+            max_len = encoding.ids().len();
         }
     }
 
-    let pad_id = *tokenizer
-        .get_vocab(true)
-        .get("[PAD]")
+    let pad_id = tokenizer
+        .token_to_id("[PAD]")
         .ok_or(anyhow::Error::msg("No pad token"))?;
 
     let input_ids: Vec<Vec<u32>> = input_ids

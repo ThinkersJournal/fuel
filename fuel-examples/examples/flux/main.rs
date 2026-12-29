@@ -28,8 +28,8 @@ extern crate accelerate_src;
 
 use anyhow::{Error as E, Result};
 use clap::Parser;
+use fuel_examples::tokenizer_ext::TokenizerExt;
 use std::sync::Arc;
-use tokenizers::Tokenizer;
 
 use fuel::lazy::Tensor;
 use fuel::lazy_clip::{ClipTextConfig, ClipTextModel, ClipTextWeights};
@@ -321,11 +321,11 @@ fn run(args: Args) -> Result<()> {
                 let tokenizer_filename = api
                     .model("lmz/mt5-tokenizers".to_string())
                     .get("t5-v1_1-xxl.tokenizer.json")?;
-                let tokenizer = Tokenizer::from_file(tokenizer_filename).map_err(E::msg)?;
+                let tokenizer = tokenizers::from_file(tokenizer_filename).map_err(E::msg)?;
                 let mut tokens = tokenizer
-                    .encode(prompt.as_str(), true)
+                    .encode_one(prompt.as_str(), true)
                     .map_err(E::msg)?
-                    .get_ids()
+                    .ids()
                     .to_vec();
                 tokens.resize(256, 0);
                 t5_model
@@ -358,11 +358,11 @@ fn run(args: Args) -> Result<()> {
                     weights: clip_weights,
                 };
                 let tokenizer_filename = repo.get("tokenizer.json")?;
-                let tokenizer = Tokenizer::from_file(tokenizer_filename).map_err(E::msg)?;
+                let tokenizer = tokenizers::from_file(tokenizer_filename).map_err(E::msg)?;
                 let tokens = tokenizer
-                    .encode(prompt.as_str(), true)
+                    .encode_one(prompt.as_str(), true)
                     .map_err(E::msg)?
-                    .get_ids()
+                    .ids()
                     .to_vec();
                 let eos_pos = argmax_u32(&tokens);
                 clip_text_model

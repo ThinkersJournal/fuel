@@ -5,6 +5,7 @@ extern crate accelerate_src;
 
 use anyhow::{Error as E, Result};
 use clap::Parser;
+use fuel_examples::tokenizer_ext::TokenizerExt;
 use std::sync::Arc;
 
 use fuel::lazy::{load_tensor_as_f32, load_transposed_matrix_preserve_dtype};
@@ -80,7 +81,7 @@ fn main() -> Result<()> {
             ))
             .get("tokenizer.json")?,
     };
-    let mut tokenizer = tokenizers::Tokenizer::from_file(tokenizer_path).map_err(E::msg)?;
+    let tokenizer = tokenizers::from_file(tokenizer_path).map_err(E::msg)?;
 
     let cfg = JinaBertConfig::jina_v2_base();
     let st = unsafe { fuel::safetensors::MmapedSafetensors::multi(&[model_path]) }
@@ -94,14 +95,10 @@ fn main() -> Result<()> {
     let start = std::time::Instant::now();
 
     if let Some(prompt) = args.prompt.clone() {
-        let tokenizer = tokenizer
-            .with_padding(None)
-            .with_truncation(None)
-            .map_err(E::msg)?;
         let tokens = tokenizer
-            .encode(prompt, true)
+            .encode_unpadded(prompt)
             .map_err(E::msg)?
-            .get_ids()
+            .ids()
             .to_vec();
         println!("Loaded and encoded {:?}", start.elapsed());
         let start = std::time::Instant::now();
@@ -149,9 +146,9 @@ fn main() -> Result<()> {
         let mut all_embeds: Vec<Vec<f32>> = Vec::with_capacity(n_sentences);
         for sentence in &sentences {
             let toks = tokenizer
-                .encode(*sentence, true)
+                .encode_one(*sentence, true)
                 .map_err(E::msg)?
-                .get_ids()
+                .ids()
                 .to_vec();
             let emb = model.forward(&toks, None)?;
             let realized = emb.realize_f32();

@@ -26,6 +26,7 @@ extern crate accelerate_src;
 
 use anyhow::{Error as E, Result};
 use clap::Parser;
+use fuel_examples::tokenizer_ext::TokenizerExt;
 use std::io::Write;
 use std::sync::Arc;
 
@@ -35,7 +36,6 @@ use fuel::safetensors::MmapedSafetensors;
 use fuel::{Device, Shape};
 
 use fuel_hub::{Repo, RepoType, api::sync::Api};
-use tokenizers::Tokenizer;
 
 #[derive(Parser, Debug)]
 #[command(author, version, about, long_about = None)]
@@ -194,7 +194,7 @@ fn main() -> Result<()> {
     }
 
     // ---- Tokenizer ---------------------------------------------------------
-    let tokenizer = Tokenizer::from_file(&tokenizer_path).map_err(E::msg)?;
+    let tokenizer = tokenizers::from_file(&tokenizer_path).map_err(E::msg)?;
 
     // ---- Image -------------------------------------------------------------
     let pixel_chw = load_image_chw(&args.image, img_size)?;
@@ -222,9 +222,9 @@ fn main() -> Result<()> {
     print!("{prompt}");
     std::io::stdout().flush()?;
     let mut tokens: Vec<u32> = tokenizer
-        .encode(prompt, true)
+        .encode_one(prompt, true)
         .map_err(E::msg)?
-        .get_ids()
+        .ids()
         .to_vec();
     let np = config.vision_config.num_patches();
     let vocab_size = config.text_config.vocab_size;
@@ -258,7 +258,7 @@ fn main() -> Result<()> {
         }
         tokens.push(next);
         generated += 1;
-        let piece = tokenizer.decode(&[next], true).map_err(E::msg)?;
+        let piece = tokenizer.decode_ids(&[next], true).map_err(E::msg)?;
         print!("{piece}");
         std::io::stdout().flush()?;
     }

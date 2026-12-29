@@ -7,11 +7,11 @@ use anyhow::Result;
 use clap::{Parser, ValueEnum};
 use fuel::Device;
 use fuel::lazy::Tensor;
+use fuel_examples::tokenizer_ext::TokenizerExt;
 use fuel_hub::api::sync::Api;
 use serde::Deserialize;
 use std::io::Write;
 use std::sync::Arc;
-use tokenizers::Tokenizer;
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 pub struct Config {
@@ -158,12 +158,12 @@ pub fn main() -> Result<()> {
     let config: Config = serde_json::from_reader(std::fs::File::open(config_file)?)?;
 
     let tokenizer_path = tokenizer_repo.get("tokenizer.json")?;
-    let tokenizer = Tokenizer::from_file(tokenizer_path).map_err(anyhow::Error::msg)?;
+    let tokenizer = tokenizers::from_file(tokenizer_path).map_err(anyhow::Error::msg)?;
 
     let tokens_u32 = tokenizer
-        .encode(args.prompt.as_str(), true)
+        .encode_one(args.prompt.as_str(), true)
         .map_err(anyhow::Error::msg)?
-        .get_ids()
+        .ids()
         .to_vec();
 
     let tokens: Vec<i64> = tokens_u32.iter().map(|&t| t as i64).collect();
@@ -274,7 +274,7 @@ pub fn main() -> Result<()> {
         let next_token_id = next_id as u32;
         generated_tokens.push(next_token_id as i64);
 
-        if let Some(token_str) = tokenizer.decode(&[next_token_id], true).ok() {
+        if let Some(token_str) = tokenizer.decode_ids(&[next_token_id], true).ok() {
             print!("{}", token_str);
             std::io::stdout().flush()?;
         }

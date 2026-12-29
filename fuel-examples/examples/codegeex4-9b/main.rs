@@ -5,11 +5,11 @@ extern crate accelerate_src;
 
 use anyhow::{Error as E, Result};
 use clap::Parser;
+use fuel_examples::tokenizer_ext::TokenizerExt;
 
 use fuel::lazy_chatglm::{ChatGlmConfig, ChatGlmModel, ChatGlmNorm, ChatGlmWeights};
 use fuel_hub::{Repo, RepoType, api::sync::Api};
 use std::io::Write;
-use tokenizers::Tokenizer;
 
 #[derive(Parser, Debug)]
 #[command(author, version, about, long_about = None)]
@@ -114,7 +114,7 @@ fn main() -> Result<()> {
         _ => fuel_examples::hub_load_safetensors(&repo, "model.safetensors.index.json")?,
     };
     println!("retrieved the files in {:?}", start.elapsed());
-    let tokenizer = Tokenizer::from_file(tokenizer_filename).map_err(E::msg)?;
+    let tokenizer = tokenizers::from_file(tokenizer_filename).map_err(E::msg)?;
 
     let start = std::time::Instant::now();
     let config_json = std::fs::read_to_string(&config_filename)?;
@@ -131,25 +131,26 @@ fn main() -> Result<()> {
 
     println!("loaded the model in {:?}", start.elapsed());
 
-    let eos_token = match tokenizer.get_vocab(true).get("<|endoftext|>") {
-        Some(token) => *token,
+    let eos_token = match tokenizer.token_to_id("<|endoftext|>") {
+        Some(token) => token,
         None => panic!("cannot find the endoftext token"),
     };
 
     let encoded = tokenizer
-        .encode(args.prompt.clone(), true)
+        .encode_one(args.prompt.clone(), true)
         .map_err(E::msg)?;
     if encoded.is_empty() {
         panic!("Empty prompts are not supported in the chatglm model.")
     }
     if args.verbose {
-        for (token, id) in encoded.get_tokens().iter().zip(encoded.get_ids().iter()) {
+        for &id in encoded.ids() {
+            let token = tokenizer.id_to_token(id).unwrap_or_default();
             let token = token.replace('\u{2581}', " ").replace("<0x0A>", "\n");
             println!("{id:7} -> '{token}'");
         }
     }
 
-    let mut tokens = encoded.get_ids().to_vec();
+    let mut tokens = encoded.ids().to_vec();
     let mut generated = 0usize;
 
     print!("{}", args.prompt);
@@ -183,7 +184,7 @@ fn main() -> Result<()> {
         if next == eos_token {
             break;
         }
-        let token = tokenizer.decode(&[next], true).map_err(E::msg)?;
+        let token = tokenizer.decode_ids(&[next], true).map_err(E::msg)?;
         if args.verbose {
             println!(
                 "[Count: {}] [Raw Token: {next}] [Decode Token: {token}]",

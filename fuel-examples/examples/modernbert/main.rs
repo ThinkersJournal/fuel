@@ -6,6 +6,7 @@
 // decoder + decoder.bias — is reconstructed here in main.rs from the
 // raw safetensors weights.
 
+use fuel_examples::tokenizer_ext::TokenizerExt;
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -17,7 +18,6 @@ use fuel::lazy_modernbert::{
     ModernBertConfig, ModernBertLayerWeights, ModernBertModel, ModernBertWeights,
 };
 use fuel_hub::{Repo, RepoType, api::sync::Api};
-use tokenizers::Tokenizer;
 
 #[derive(Debug, Clone, ValueEnum)]
 enum Model {
@@ -283,7 +283,7 @@ fn main() -> Result<()> {
     let hf_cfg: HfConfig = serde_json::from_str(&config_str)?;
     let cfg: ModernBertConfig = hf_cfg.into();
 
-    let tokenizer = Tokenizer::from_file(tokenizer_filename).map_err(E::msg)?;
+    let tokenizer = tokenizers::from_file(tokenizer_filename).map_err(E::msg)?;
 
     let st = unsafe { fuel::safetensors::MmapedSafetensors::multi(&[weights_filename]) }
         .map_err(|e| anyhow!("mmap safetensors: {e}"))?;
@@ -306,8 +306,10 @@ fn main() -> Result<()> {
     };
 
     for (i, prompt) in prompts.iter().enumerate() {
-        let encoded = tokenizer.encode(prompt.as_str(), true).map_err(E::msg)?;
-        let tokens: Vec<u32> = encoded.get_ids().to_vec();
+        let encoded = tokenizer
+            .encode_one(prompt.as_str(), true)
+            .map_err(E::msg)?;
+        let tokens: Vec<u32> = encoded.ids().to_vec();
 
         let hidden = model.forward(&tokens, None)?;
         let logits = apply_mlm_head(&hidden, &mlm, &model.weights.word_embedding, &cfg)?;
@@ -315,7 +317,7 @@ fn main() -> Result<()> {
         let argmax_data = argmax.realize_u32();
 
         let decoded = tokenizer
-            .decode(argmax_data.as_slice(), true)
+            .decode_ids(argmax_data.as_slice(), true)
             .map_err(E::msg)?;
         println!("Sentence: {} : {}", i + 1, decoded);
     }

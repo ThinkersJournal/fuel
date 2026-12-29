@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 use anyhow::{Error as E, Result};
 use clap::Parser;
+use fuel_examples::tokenizer_ext::TokenizerExt;
 use std::io::Write;
 use std::sync::Arc;
 
@@ -9,7 +10,6 @@ use fuel::lazy_glm4_new::{
     Glm4NewActivation, Glm4NewConfig, Glm4NewLayerWeights, Glm4NewModel, Glm4NewWeights,
 };
 use fuel_hub::{Repo, RepoType};
-use tokenizers::Tokenizer;
 
 #[derive(Clone, Debug, Copy, PartialEq, Eq, clap::ValueEnum)]
 enum Which {
@@ -137,7 +137,7 @@ fn main() -> Result<()> {
         _ => fuel_examples::hub_load_safetensors(&repo, "model.safetensors.index.json")?,
     };
 
-    let tokenizer = Tokenizer::from_file(tokenizer_filename).expect("Tokenizer Error");
+    let tokenizer = tokenizers::from_file(tokenizer_filename).expect("Tokenizer Error");
 
     let config_json = std::fs::read_to_string(&config_filename)?;
     let cfg = glm4_new_config_from_hf_json_str(&config_json)?;
@@ -145,9 +145,7 @@ fn main() -> Result<()> {
         Some(ids) => ids,
         None => {
             let fallback = tokenizer
-                .get_vocab(true)
-                .get("<|user|>")
-                .copied()
+                .token_to_id("<|user|>")
                 .or_else(|| tokenizer.token_to_id("<|endoftext|>"))
                 .ok_or_else(|| E::msg("cannot find an EOS token for glm4-new"))?;
             vec![fallback]
@@ -171,9 +169,9 @@ fn main() -> Result<()> {
     }
     let mut tokens = tok_stream
         .tokenizer()
-        .encode(args.prompt.clone(), true)
+        .encode_one(args.prompt.clone(), true)
         .map_err(E::msg)?
-        .get_ids()
+        .ids()
         .to_vec();
 
     let mut generated_tokens: usize = 0;

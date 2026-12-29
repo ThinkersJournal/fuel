@@ -5,6 +5,7 @@ extern crate accelerate_src;
 
 use anyhow::Error as E;
 use clap::{Parser, ValueEnum};
+use fuel_examples::tokenizer_ext::TokenizerExt;
 use std::io::Write;
 use tokenizers::Tokenizer;
 
@@ -96,7 +97,7 @@ impl Args {
             }
         };
         println!("DEBUG: Loading tokenizer from {tokenizer_path:?}");
-        let tokenizer = Tokenizer::from_file(tokenizer_path).map_err(anyhow::Error::msg)?;
+        let tokenizer = tokenizers::from_file(tokenizer_path).map_err(anyhow::Error::msg)?;
 
         Ok(tokenizer)
     }
@@ -380,7 +381,7 @@ fn main() -> anyhow::Result<()> {
     let mut tos = TokenOutputStream::new(tokenizer);
     println!(
         "DEBUG: Tokenizer vocabulary size: {}",
-        tos.tokenizer().get_vocab(true).len()
+        tos.tokenizer().get_vocab_size(true)
     );
 
     let prompt = match args.prompt.as_deref() {
@@ -413,9 +414,9 @@ fn main() -> anyhow::Result<()> {
 
         let tokens = tos
             .tokenizer()
-            .encode(prompt_str, true)
+            .encode_one(prompt_str, true)
             .map_err(anyhow::Error::msg)?;
-        let prompt_tokens = [&pre_prompt_tokens, tokens.get_ids()].concat();
+        let prompt_tokens = [&pre_prompt_tokens, tokens.ids()].concat();
 
         let to_sample = args.sample_len.saturating_sub(1);
         let max_seq_len = 8192; // Gemma 3 context length
@@ -474,11 +475,7 @@ fn main() -> anyhow::Result<()> {
         }
 
         // For Gemma 3, use the correct end of sequence token
-        let eos_token = *tos
-            .tokenizer()
-            .get_vocab(true)
-            .get("<end_of_turn>")
-            .unwrap();
+        let eos_token = tos.tokenizer().token_to_id("<end_of_turn>").unwrap();
 
         let start_post_prompt = std::time::Instant::now();
         let mut sampled = 0;

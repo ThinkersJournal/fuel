@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
+use fuel_examples::tokenizer_ext::TokenizerExt;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
@@ -34,21 +35,32 @@ fn main() -> Result<()> {
         Tokenizer::from_gguf(&content).context("failed to initialize tokenizer from GGUF")?;
 
     let encoding = tokenizer
-        .encode(args.prompt.clone(), true)
+        .encode_one(args.prompt.clone(), true)
         .map_err(anyhow::Error::msg)
         .context("failed to tokenize prompt")?;
 
     println!("Prompt: {}", args.prompt);
     println!("Source: {}", gguf_path.display());
-    println!("Token ids: {:?}", encoding.get_ids());
-    println!("Tokens: {:?}", encoding.get_tokens());
+    println!("Token ids: {:?}", encoding.ids());
+    println!(
+        "Tokens: {:?}",
+        encoding
+            .ids()
+            .iter()
+            .map(|&id| tokenizer.id_to_token(id).unwrap_or_default())
+            .collect::<Vec<_>>()
+    );
     println!(
         "Special tokens mask: {:?}",
-        encoding.get_special_tokens_mask()
+        encoding
+            .ids()
+            .iter()
+            .map(|&id| u32::from(tokenizer.is_special(id)))
+            .collect::<Vec<_>>()
     );
 
     let decoded = tokenizer
-        .decode(encoding.get_ids(), true)
+        .decode_ids(encoding.ids(), true)
         .map_err(anyhow::Error::msg)
         .context("failed to decode tokens")?;
 

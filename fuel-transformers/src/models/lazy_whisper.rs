@@ -954,7 +954,7 @@ pub struct WhisperTokenizer {
 
 impl WhisperTokenizer {
     pub fn from_file<P: AsRef<std::path::Path>>(path: P) -> fuel_ir::error::Result<Self> {
-        let inner = tokenizers::Tokenizer::from_file(path)
+        let inner = tokenizers::from_file(path)
             .map_err(|e| fuel_ir::error::Error::Msg(format!("whisper tokenizer: {e}")))?;
         Ok(Self { inner })
     }
@@ -971,7 +971,10 @@ impl WhisperTokenizer {
 
     pub fn decode(&self, ids: &[u32], skip_special_tokens: bool) -> fuel_ir::error::Result<String> {
         self.inner
-            .decode(ids, skip_special_tokens)
+            .decode(
+                ids,
+                &tokenizers::DecodeOptions::default().with_skip_special_tokens(skip_special_tokens),
+            )
             .map_err(|e| fuel_ir::error::Error::Msg(format!("whisper decode: {e}")))
     }
 

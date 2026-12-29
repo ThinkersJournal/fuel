@@ -23,6 +23,7 @@ extern crate accelerate_src;
 
 use anyhow::{Error as E, Result};
 use clap::Parser;
+use fuel_examples::tokenizer_ext::TokenizerExt;
 use std::io::Write;
 
 use fuel::lazy_paddleocr_vl::bilinear_resize_to_grid;
@@ -35,7 +36,6 @@ use fuel::lazy_paddleocr_vl_vision::{
 use fuel::safetensors::MmapedSafetensors;
 
 use fuel_hub::{Repo, RepoType, api::sync::Api};
-use tokenizers::Tokenizer;
 
 #[derive(Parser, Debug)]
 #[command(author, version, about, long_about = None)]
@@ -183,7 +183,7 @@ fn main() -> Result<()> {
     );
 
     // ---- Tokenizer ---------------------------------------------------------
-    let tokenizer = Tokenizer::from_file(&tokenizer_path).map_err(E::msg)?;
+    let tokenizer = tokenizers::from_file(&tokenizer_path).map_err(E::msg)?;
 
     // ---- Image preprocessing via the bilinear NaViT resizer ----------------
     let img = image::ImageReader::open(&args.image)?
@@ -250,9 +250,9 @@ fn main() -> Result<()> {
     print!("{prompt}");
     std::io::stdout().flush()?;
     let mut tokens: Vec<u32> = tokenizer
-        .encode(prompt, true)
+        .encode_one(prompt, true)
         .map_err(E::msg)?
-        .get_ids()
+        .ids()
         .to_vec();
     let vocab_size = text_cfg.vocab_size;
     let eos_token_id = tokenizer
@@ -305,7 +305,7 @@ fn main() -> Result<()> {
         }
         tokens.push(next);
         generated += 1;
-        let piece = tokenizer.decode(&[next], true).map_err(E::msg)?;
+        let piece = tokenizer.decode_ids(&[next], true).map_err(E::msg)?;
         print!("{piece}");
         std::io::stdout().flush()?;
     }

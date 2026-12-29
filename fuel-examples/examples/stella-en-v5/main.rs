@@ -9,7 +9,8 @@
 #[cfg(feature = "accelerate")]
 extern crate accelerate_src;
 
-use std::path::Path;
+use fuel_examples::tokenizer_ext::TokenizerExt;
+use fuel_examples::tokenizer_ext::attention_mask;
 
 use anyhow::{Error as E, Result, anyhow};
 use clap::Parser;
@@ -21,7 +22,7 @@ use fuel::lazy_qwen2::{Qwen2Config, Qwen2Weights};
 use fuel::lazy_stella_v5::{StellaEmbedDim, StellaV5Config, StellaV5Model, StellaV5Weights};
 use fuel_hub::{Repo, api::sync::Api};
 use std::sync::Arc;
-use tokenizers::{PaddingDirection, PaddingParams, PaddingStrategy, Tokenizer};
+use tokenizers::EncodeOptions;
 
 #[derive(Clone, Copy, Debug, clap::ValueEnum, PartialEq, Eq)]
 pub enum EmbedDim {
@@ -130,36 +131,6 @@ struct Args {
     /// `s2s`: Semantic textual similarity; `s2p`: Retrieval task (default).
     #[arg(long, default_value = "s2p")]
     task: Option<EncodeTask>,
-}
-
-// Stella's Large variant uses left padding with <|endoftext|> as the
-// pad token (the model card asks for last-token mean pool over the
-// right-most valid positions).
-fn create_tokenizer(tokenizer_file: &Path, which: Which) -> Result<Tokenizer> {
-    let mut tokenizer = Tokenizer::from_file(tokenizer_file).map_err(E::msg)?;
-    if which == Which::Large {
-        let pad_id = if let Some(pad_id) = tokenizer.token_to_id("<|endoftext|>") {
-            pad_id
-        } else {
-            return Err(anyhow!(
-                "Tokenizer doesn't contain expected `<|endoftext|>` token"
-            ));
-        };
-        tokenizer.with_padding(Some(PaddingParams {
-            strategy: PaddingStrategy::BatchLongest,
-            direction: PaddingDirection::Left,
-            pad_id,
-            pad_token: "<|endoftext|>".to_string(),
-            ..Default::default()
-        }));
-    } else {
-        tokenizer.with_padding(Some(PaddingParams {
-            strategy: PaddingStrategy::BatchLongest,
-            direction: PaddingDirection::Right,
-            ..Default::default()
-        }));
-    }
-    Ok(tokenizer)
 }
 
 /// Build [`Qwen2Weights`] from a memory-mapped Stella safetensors
@@ -358,7 +329,7 @@ fn main() -> Result<()> {
 
     println!("retrieved the files in {:?}", start.elapsed());
 
-    let tokenizer = create_tokenizer(tokenizer_filename.as_path(), args.which)?;
+    let tokenizer = tokenizers::from_file(tokenizer_filename).map_err(E::msg)?;
 
     let start = std::time::Instant::now();
 
@@ -395,10 +366,10 @@ fn main() -> Result<()> {
     if let Some(text) = args.query {
         let qry = task.query_preproc(&[text]);
         let encoding = tokenizer
-            .encode(qry[0].clone(), true)
+            .encode_with(qry[0].clone(), &EncodeOptions::default().without_padding())
             .map_err(|e| anyhow!(e))?;
-        let tokens: Vec<u32> = encoding.get_ids().to_vec();
-        let mask: Vec<u32> = encoding.get_attention_mask().to_vec();
+        let tokens: Vec<u32> = encoding.ids().to_vec();
+        let mask: Vec<u32> = attention_mask(&encoding);
         let out = model.forward_with_mask(&tokens, &mask)?;
         let out_data = out.realize_f32();
         println!("embeddings: {:?}", &out_data[..out_data.len().min(8)]);
@@ -411,9 +382,11 @@ fn main() -> Result<()> {
         ];
         let qry = task.query_preproc(&queries);
         for q in &qry {
-            let encoding = tokenizer.encode(q.clone(), true).map_err(|e| anyhow!(e))?;
-            let tokens: Vec<u32> = encoding.get_ids().to_vec();
-            let mask: Vec<u32> = encoding.get_attention_mask().to_vec();
+            let encoding = tokenizer
+                .encode_with(q.clone(), &EncodeOptions::default().without_padding())
+                .map_err(|e| anyhow!(e))?;
+            let tokens: Vec<u32> = encoding.ids().to_vec();
+            let mask: Vec<u32> = attention_mask(&encoding);
             let out = model.forward_with_mask(&tokens, &mask)?;
             let out_data = out.realize_f32();
             println!(

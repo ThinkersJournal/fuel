@@ -5,6 +5,7 @@ extern crate accelerate_src;
 
 use anyhow::{Error as E, Result};
 use clap::Parser;
+use fuel_examples::tokenizer_ext::TokenizerExt;
 use std::sync::Arc;
 
 use fuel::lazy::Tensor;
@@ -199,16 +200,15 @@ pub fn get_tokenizer(tokenizer: Option<String>) -> Result<Tokenizer> {
         }
         Some(file) => file.into(),
     };
-    Tokenizer::from_file(tokenizer).map_err(E::msg)
+    tokenizers::from_file(tokenizer).map_err(E::msg)
 }
 
 pub fn tokenize_sequences(
     sequences: Option<Vec<String>>,
     tokenizer: &Tokenizer,
 ) -> Result<(Vec<Vec<u32>>, Vec<String>)> {
-    let pad_id = *tokenizer
-        .get_vocab(true)
-        .get("<|endoftext|>")
+    let pad_id = tokenizer
+        .token_to_id("<|endoftext|>")
         .ok_or(E::msg("No pad token"))?;
     let vec_seq = match sequences {
         Some(seq) => seq,
@@ -220,8 +220,8 @@ pub fn tokenize_sequences(
     };
     let mut tokens = vec![];
     for seq in vec_seq.clone() {
-        let encoding = tokenizer.encode(seq, true).map_err(E::msg)?;
-        tokens.push(encoding.get_ids().to_vec());
+        let encoding = tokenizer.encode_one(seq, true).map_err(E::msg)?;
+        tokens.push(encoding.ids().to_vec());
     }
     let max_len = tokens.iter().map(|v| v.len()).max().unwrap_or(0);
     for token_vec in tokens.iter_mut() {

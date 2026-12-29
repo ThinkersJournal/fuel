@@ -2,6 +2,7 @@
 
 #[cfg(feature = "accelerate")]
 extern crate accelerate_src;
+use fuel_examples::tokenizer_ext::TokenizerExt;
 use std::io::Write;
 use std::path::PathBuf;
 
@@ -214,7 +215,7 @@ impl T5ModelBuilder {
         };
         let config_json = std::fs::read_to_string(config_filename)?;
         let loaded = parse_t5_config(&config_json)?;
-        let tokenizer = Tokenizer::from_file(tokenizer_filename).map_err(E::msg)?;
+        let tokenizer = tokenizers::from_file(tokenizer_filename).map_err(E::msg)?;
         Ok((
             Self {
                 loaded,
@@ -258,15 +259,11 @@ fn main() -> Result<()> {
     // a no-op.
     let _ = args.disable_cache;
 
-    let (builder, mut tokenizer) = T5ModelBuilder::load(&args)?;
-    let tokenizer = tokenizer
-        .with_padding(None)
-        .with_truncation(None)
-        .map_err(E::msg)?;
+    let (builder, tokenizer) = T5ModelBuilder::load(&args)?;
     let tokens: Vec<u32> = tokenizer
-        .encode(args.prompt.clone(), true)
+        .encode_unpadded(args.prompt.clone())
         .map_err(E::msg)?
-        .get_ids()
+        .ids()
         .to_vec();
     let model = builder.build_model()?;
     let decoder_start = builder

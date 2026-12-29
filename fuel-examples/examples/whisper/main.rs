@@ -10,6 +10,7 @@ extern crate accelerate_src;
 
 use anyhow::{Error as E, Result};
 use clap::{Parser, ValueEnum};
+use fuel_examples::tokenizer_ext::TokenizerExt;
 use fuel_hub::{Repo, RepoType, api::sync::Api};
 use rand::SeedableRng;
 use rand::distr::Distribution;
@@ -300,7 +301,7 @@ impl Decoder {
             }
             sum_logprob += prob.ln();
         }
-        let text = self.tokenizer.decode(&tokens, true).map_err(E::msg)?;
+        let text = self.tokenizer.decode_ids(&tokens, true).map_err(E::msg)?;
         let avg_logprob = sum_logprob / tokens.len() as f64;
 
         Ok(DecodingResult {
@@ -487,7 +488,7 @@ impl Decoder {
                         if !tokens_to_decode.is_empty() {
                             let text = self
                                 .tokenizer
-                                .decode(&tokens_to_decode, true)
+                                .decode_ids(&tokens_to_decode, true)
                                 .map_err(E::msg)?;
                             println!("  {:.1}s-{:.1}s: {}", prev_timestamp_s, timestamp_s, text);
                             tokens_to_decode.clear()
@@ -500,7 +501,7 @@ impl Decoder {
                 if !tokens_to_decode.is_empty() {
                     let text = self
                         .tokenizer
-                        .decode(&tokens_to_decode, true)
+                        .decode_ids(&tokens_to_decode, true)
                         .map_err(E::msg)?;
                     if !text.is_empty() {
                         println!("  {:.1}s-...: {}", prev_timestamp_s, text);
@@ -772,7 +773,7 @@ fn main() -> Result<()> {
     let config: WhisperConfig = WhisperConfig::from_hf_json_str(&config_json)
         .map_err(|e| E::msg(format!("parse whisper config: {e}")))?;
     let suppress_tokens_ids = parse_suppress_tokens(&config_json);
-    let tokenizer = Tokenizer::from_file(tokenizer_filename).map_err(E::msg)?;
+    let tokenizer = tokenizers::from_file(tokenizer_filename).map_err(E::msg)?;
 
     let mel_bytes = match config.num_mel_bins {
         80 => include_bytes!("melfilters.bytes").as_slice(),
